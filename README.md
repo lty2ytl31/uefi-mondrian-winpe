@@ -1,145 +1,105 @@
-# uefi-mondrian
+# K60 WinPE
 
-## 接手 / Handoff
+本项目为 Redmi K60（`mondrian`，高通 SM8475）适配 ARM64 WinPE。固件沿用设备的
+ABL 与 BootShim，以只读方式访问内置 UFS，从 `userdata` 启动 Windows Boot Manager，
+供后续调试 PE 驱动和准备 Windows 11 安装使用。
 
-- [`HANDOFF.md`](HANDOFF.md) —— 本仓库职责与交接入口
-- [移植总方案](https://github.com/Emilelu/UniXNU-mondrian/blob/main/docs/engineering/PORTING-PLAN.md)
-- [工作流](https://github.com/Emilelu/UniXNU-mondrian/blob/main/docs/engineering/WORKFLOW.md)
+## 实机结果
 
+2026-12-10，K60 从 `boot_b` 上的 UEFI 固件正常重启，进入 **BYDJ PE V4.0.3** 桌面。
+该版本基于 **Windows 11 26H1 ARM64（28000.1450）**。PE 启动卷位于 `userdata`，
+使用 4096 字节逻辑扇区的 FAT32。固件从中加载 `\EFI\BOOT\BOOTAA64.EFI`，再由
+Windows Boot Manager 把 WIM 装入内存。[BYDJ PE 官方发布](https://github.com/bydjpe-support/BYDJPE/releases/tag/20261112)
 
-Redmi K60（代号 **mondrian**，高通 **SM8475**）的 UEFI 固件，用于 UniXNU 移植。
-派生自 Project-Silicium / Mu-Silicium；平台包位于 `Platforms/Xiaomi/mondrianPkg`。
+此前的只读探测已枚举 UFS LUN 0–5，六个 LUN 的主备 GPT 均通过 CRC 校验。
+当前 WinPE 采用单核 ACPI 配置，枚举 CPU0。实机镜像与 A/B 槽的交接记录见 [HANDOFF.md](HANDOFF.md)。
 
-[English](README_EN.md)
+## 构建固件
 
-K60 移植由三个仓库组成：本仓库（UEFI 固件）、
-[UniXNU-mondrian](https://github.com/Emilelu/UniXNU-mondrian)（设备支持与移植记录）、
-[Emilelu/UniXNU](https://github.com/Emilelu/UniXNU)（核心框架与 `unixnu` CLI；官方上游 [UniXNU/UniXNU](https://github.com/UniXNU/UniXNU)）。
+以下命令使用 Debian 13 上的 EDK II `build` 和 LLVM 19，构建实机测试所用的 OTG 配置。
+子模块检出使用仓库固定的版本。
 
-> 最后更新：2026-11-12。构建与烧录只走 `fastboot boot`，不写任何分区。
+```bash
+sudo apt-get install git python3 build-essential clang-19 lld-19 llvm-19 \
+  acpica-tools nasm binutils-aarch64-linux-gnu
 
-## 状态（2026-11-12）
+git clone --recurse-submodules https://github.com/lty2ytl31/uefi-mondrian-winpe.git
+cd uefi-mondrian-winpe
 
-| 区域 | 状态 | 说明 |
-| --- | --- | --- |
-| UEFI 启动链 | ✅ | ABL → `fastboot boot` → BootShim → SEC/PEI/DXE/BDS → UniXNU 菜单 |
-| 显示 | ✅ | ABL splash framebuffer + `SimpleFbDxe` GOP；无 GPU 驱动 |
-| 按键 | ✅ | 官方 `KeypadDeviceDxe`/`KeypadDxe` + `K60KeypadDeviceLib`（SPMI PON/GPIO） |
-| 工具 → Advanced Logger | ✅ | `AdvLogDxe` 生产者 + `AdvancedLogDxe` QR 插件；4 MB 缓冲区 |
-| 自动复位 | ✅ | 60 s 无按键冷复位回 fastboot；复位返回则菜单继续存活 |
-| XNU payload | ⬜ | 本仓库不携带 `kernel.macho`；可引导 payload 由设备仓库的 `unixnu build payload` 生成 |
-| 厂商 Android 栈 | 已移除 | SMEM/时钟/PMIC/UFS/充电等不在最小 DXE 中 |
+export WORKSPACE="$PWD"
+export EDK_TOOLS_PATH="$WORKSPACE/Mu_Basecore/BaseTools"
+export CONF_PATH="$WORKSPACE/Conf"
+export PYTHON_COMMAND=python3
+export CLANG_BIN=/usr/lib/llvm-19/bin/
+export GCC5_AARCH64_PREFIX=aarch64-linux-gnu-
+export PATH="$CLANG_BIN:$EDK_TOOLS_PATH/BinWrappers/PosixLike:$EDK_TOOLS_PATH/Source/C/bin:$PATH"
 
-2026-11-12 在 `bd5cfa6` 上做过一次全量验证：`./unixnu build firmware` 约 2 分 30 秒完成，
-产物 `Build/mondrianPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd` 为 **3,145,728 字节（固定 3 MiB）**。
-`scripts/unixnu/firmware.py` 会校验产物字节数，不符即构建失败。
+export PACKAGES_PATH="$WORKSPACE/Platforms/Xiaomi:$WORKSPACE/Common/Mu:$WORKSPACE/Common/Mu_OEM_Sample"
+PACKAGES_PATH="$PACKAGES_PATH:$WORKSPACE/Mu_Basecore:$WORKSPACE/Silicon/Qualcomm:$WORKSPACE/Silicon/Silicium"
+PACKAGES_PATH="$PACKAGES_PATH:$WORKSPACE/Silicium-ACPI:$WORKSPACE/Silicium-ACPI/Platforms/Xiaomi:$WORKSPACE/Silicium-ACPI/Silicon/Qualcomm"
 
-## 构建
+mkdir -p "$CONF_PATH"
+for config in target tools_def build_rule; do
+  if [ ! -f "$CONF_PATH/$config.txt" ]; then
+    cp "$EDK_TOOLS_PATH/Conf/$config.template" "$CONF_PATH/$config.txt"
+  fi
+done
 
-用 UniXNU 的构建驱动，不要直接调 `build_uefi.py`（它缺少 UniXNU 的包路径）：
+make -C "$EDK_TOOLS_PATH/Source/C" -j"$(nproc)"
 
-```sh
-git clone --recurse-submodules https://github.com/Emilelu/uefi-mondrian
-git clone https://github.com/Emilelu/UniXNU-mondrian
-git clone https://github.com/Emilelu/UniXNU
-cd UniXNU
-../UniXNU-mondrian/scripts/apply-core-patches.sh .
-./unixnu defconfig mondrian_defconfig -D ../UniXNU-mondrian
-./unixnu build firmware --uefi ../uefi-mondrian -D ../UniXNU-mondrian
+ufs_patch="$WORKSPACE/Resources/MuPatches/K60-Ufs-Handoff.patch"
+if ! git -C Mu_Basecore apply --reverse --check "$ufs_patch" 2>/dev/null; then
+  git -C Mu_Basecore apply "$ufs_patch"
+fi
+
+build -a AARCH64 -p mondrianPkg/mondrian.dsc -b DEBUG -t CLANGPDB \
+  -D FD_BASE=0xA7400000 -D FD_SIZE=0x300000 -D FD_BLOCKS=0x300 \
+  -D DEVICE_MODEL=0 -D ENABLE_SECUREBOOT=0 \
+  -D MONDRIAN_WINPE=1 -D MONDRIAN_UEFI_UFS=1 -D MONDRIAN_WINPE_USB=1
 ```
 
-不要写死框架 commit：固件构建只依赖 `scripts/unixnu/` 与
-`patches/unixnu-core/k60-unixnu-core.patch`。构建记录里保存实际使用的版本：
+### 打包与临时启动
 
-```sh
-git -C ../UniXNU rev-parse HEAD
-git -C ../UniXNU log -1 --format='%h %s'
+将生成的 3 MiB 固件与 BootShim 打包，再追加 `Resources/DTBs/mondrian.dtb`，
+生成 Android boot image v4。
+
+```bash
+mkdir -p out
+fd=Build/mondrianWinPeUsbPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+cat BootShim/BootShim.bin "$fd" | gzip -n -9 > out/mondrian-winpe-usb.kernel
+cat Resources/DTBs/mondrian.dtb >> out/mondrian-winpe-usb.kernel
+python3 Resources/Scripts/mkbootimg.py --header_version 4 \
+  --kernel out/mondrian-winpe-usb.kernel --output out/mondrian-winpe-usb.img
 ```
 
-产物：`Build/mondrianPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`。
+实机测试时，`userdata` 须已有兼容的 PE 启动卷。V4.0.3 使用官方发布包内
+`data/BYDJ-PE.iso` 的引导文件，并将 `data/boot/BOOT/boot.wim` 放在卷内的
+`sources/boot.wim`。手机进入 bootloader fastboot 后，先确认产品名为 `mondrian`，
+再临时启动上面的固件镜像。
 
-### 自包含构建
-
-`UniXNUPkg` 与 `DarwinBootPkg` 已 vendor 到 `Platforms/Xiaomi` 下，因此固件也能在没有
-UniXNU 框架检出、且 `PACKAGES_PATH` 上没有设备仓库 `DarwinBoot22` 副本的情况下，从干净 clone 构建：
-
-```sh
-stuart_build -c Platforms/Xiaomi/mondrianPkg/DeviceBuild.py \
-  TARGET=DEBUG FD_BASE=0xA7400000 FD_SIZE=0x300000 FD_BLOCKS=0x300 \
-  DEVICE_MODEL=0 ENABLE_SECUREBOOT=0
+```bash
+fastboot getvar product
+fastboot boot out/mondrian-winpe-usb.img
 ```
 
-重复构建不是逐字节一致：PE 头带构建时间戳，同一份源码两次构建的 `.fd` 哈希不同。
-识别镜像请用源码 commit，不要沿用别的构建带过来的哈希。
+其他构建配置、Stuart 命令和 UFS 探测方法见 [WinPE 构建与实测记录](docs/K60-WINPE.md)。
 
-需要可引导 payload 时仍走上面的 UniXNU 驱动，因为它同时生成 payload FAT 与 Android boot image。
-`apply-core-patches.sh` 对 `scripts/unixnu/bootimg.py` 那半边补丁仍是必需的；固件那半边已内联进
-vendored 的 `UniXNUPkg`（见 `Platforms/Xiaomi/UniXNUPkg/VENDORED.md`）。
+## USB OTG 待测项
 
-## 启动镜像
+实验版固件沿用 ABL 初始化的 eUSB2 PHY 和 PTN3222 中继器，将 DWC3 切换到 USB 2.0
+主机模式。xHCI 和 DMA 就绪后，固件发布 `PNP0D10`，供 PE 自带的 ARM64 xHCI 驱动绑定。
+板级参数来自 [linux-mondrian 的 USB 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L114)。
 
-bring-up 阶段是 boot 一个镜像，不是 flash：
+- [ ] 检查 Type-C VBUS 和外设供电。
+- [ ] 确认 PE 能枚举 xHCI 控制器和 USB 根集线器。
+- [ ] 验证键盘能输入文字，鼠标能移动和点击。
+- [ ] 验证 U 盘能枚举并打开已有文件。
 
-```powershell
-D:\Android\platform-tools\fastboot.exe boot <payload.img>
-```
+如果外设无响应，记录设备指示灯和启动时的 `K60 USB clocks`、`K60 xHCI handoff`、
+`K60 USB DMA`、`K60 USB ACPI` 四项。
 
-payload 里的固件镜像是 `SILICIUM_UEFI.fd-bootshim`（`BootShim.bin` + FD）。
-**永远不要 `fastboot flash boot`，永远不要写 Android 分区。**
+## 上游与许可
 
-⚠️ 不要拿 `Platforms/Xiaomi/mondrianPkg/FdtBlob/sm8475-xiaomi-mondrian.dtb`（全量 DTB，480 KB）
-去 `unixnu bootimg --dtb`：那会让镜像起不来。`bootimg` 用的 DTB 是 kernel 区尾部那一个
-（由 `unixnu build payload` 生成）。
-
-失败交接后排障读日志的流程见 [`docs/QR-ADVLOGGER.md`](docs/QR-ADVLOGGER.md)。
-
-## 子模块与版本固定
-
-`git submodule status` 是唯一权威查询入口（下表为 2026-11-12 的快照）：
-
-| 子模块 | commit |
-| --- | --- |
-| `Binaries` | `9f4dbfd` |
-| `Common/Mu` | `b8d46c7` |
-| `Common/Mu_OEM_Sample` | `b70b4b7` |
-| `Mu_Basecore` | `6f805f2`（`release/202608`） |
-| `Silicium-ACPI` | `f50bc11` |
-| `Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl` | `67b5686` |
-
-查询某个 pin 在上游是否还存在（不存在则干净 clone 会失败）：
-
-```sh
-git ls-remote https://github.com/microsoft/mu_basecore <sha>
-```
-
-`Mu_Basecore` 原 pin `3d2a9fa` 已从上游消失，clean clone 会直接失败；`bd5cfa6` 重签到
-`6f805f2`（`release/202608` 上的提交），见 issue #4。子模块克隆必须用完整历史，不要加 `--depth`。
-
-## 相对上游的改动
-
-见 [`docs/K60-CHANGES.md`](docs/K60-CHANGES.md)。简版：K60 平台包与内存映射、最小开源
-DXE/BDS、官方 KeypadDevice 链加 SPMI K60 后端、Advanced Logger 生产者/插件对，以及
-UniXNU/DarwinBoot 集成。`Binaries` 为未改动的官方 Project-Silicium 子模块。
-
-## 文档索引
-
-| 文档 | 内容 |
-| --- | --- |
-| [`Status.md`](Status.md) | 固件状态快照 |
-| [`Building.md`](Building.md) | 上游通用构建说明（Windows/Linux 依赖、`build_uefi.py`） |
-| [`docs/K60-CHANGES.md`](docs/K60-CHANGES.md) | 相对上游的平台改动与已知限制 |
-| [`docs/QR-ADVLOGGER.md`](docs/QR-ADVLOGGER.md) | Advanced Logger / QR 取日志与失败交接排障 |
-| [`AGENTS.md`](AGENTS.md) | 仓库工作规则（分支、提交规范、构建前置条件） |
-
-CI 说明：UEFI 镜像工作流（`active_devices.yml`）只在手动 `workflow_dispatch` 触发，
-push 不会自动跑 GitHub Actions。
-
-## 数据安全
-
-bring-up 只用 `fastboot boot`，不写任何分区。不要 flash `persist`，不要 `flash all`。
-Root/Data 会使用独立的 `unixnu` 分区（双系统），见设备仓库 `docs/DUAL-SYSTEM.md`。
-
-## 许可
-
-平台代码为 BSD-2-Clause-Patent。上游组件保留各自许可；`Binaries` 仍是官方
-Project-Silicium 子模块。
+固件基于 Project Silicium / Mu-Silicium 和原 K60 固件项目，平台包位于
+`Platforms/Xiaomi/mondrianPkg`。平台代码采用 BSD-2-Clause-Patent，上游组件保留各自许可。
+[原 K60 固件项目](https://github.com/Emilelu/uefi-mondrian) · [仓库许可](LICENSE)
