@@ -1,16 +1,38 @@
 diff --git a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
-index 5bba6ea816..40199b54ae 100644
+index 5bba6ea816..41c711640e 100644
 --- a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
 +++ b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
-@@ -7,6 +7,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+@@ -7,6 +7,8 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
  **/
  
  #include "BootManagerMenu.h"
 +#include <Library/BaseLib.h>
++#include <Library/ConsoleScaleLib.h>
  
  EFI_HII_HANDLE  gStringPackHandle;
  
-@@ -976,6 +977,55 @@ BdsSetConsoleMode (
+@@ -572,7 +574,8 @@ BootMenuSelectItem (
+ **/
+ EFI_STATUS
+ DrawBootPopupMenu (
+-  IN  BOOT_MENU_POPUP_DATA  *BootMenuData
++  IN  BOOT_MENU_POPUP_DATA  *BootMenuData,
++  IN  BOOLEAN               ScaleMenu
+   )
+ {
+   EFI_STRING  String;
+@@ -722,6 +725,10 @@ DrawBootPopupMenu (
+   // Print Selected item
+   //
+   BootMenuSelectItem (BootMenuData->SelectItem, BootMenuData);
++  if (ScaleMenu) {
++    ScaleConsoleRegion (StartCol, StartRow, Width, BootMenuData->MenuScreen.Height);
++  }
++
+   return EFI_SUCCESS;
+ }
+ 
+@@ -976,6 +983,55 @@ BdsSetConsoleMode (
    return EFI_SUCCESS;
  }
  
@@ -66,7 +88,7 @@ index 5bba6ea816..40199b54ae 100644
  /**
    Display the boot popup menu and allow user select boot item.
  
-@@ -1006,6 +1056,11 @@ BootManagerMenuEntry (
+@@ -1006,6 +1062,11 @@ BootManagerMenuEntry (
    EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *SimpleTextOut;
    UINTN                            BootTextColumn;
    UINTN                            BootTextRow;
@@ -78,13 +100,16 @@ index 5bba6ea816..40199b54ae 100644
  
    //
    // Set Logo status invalid when boot manager menu is launched
-@@ -1106,14 +1161,57 @@ BootManagerMenuEntry (
+@@ -1104,27 +1165,78 @@ BootManagerMenuEntry (
    //
-   DrawBootPopupMenu (&BootMenuData);
- 
+   // According to boot menu data to draw boot popup menu
+   //
+-  DrawBootPopupMenu (&BootMenuData);
++  RefreshOnReturn = GetK60DefaultOption (ImageHandle, &DefaultNumber);
++  DrawBootPopupMenu (&BootMenuData, RefreshOnReturn);
++
 +  Timer           = NULL;
 +  DefaultOption   = NULL;
-+  RefreshOnReturn = GetK60DefaultOption (ImageHandle, &DefaultNumber);
 +  if (RefreshOnReturn) {
 +    for (Index = 0; Index < BootOptionCount; Index++) {
 +      if ((BootOption[Index].OptionNumber == DefaultNumber) && !IgnoreBootOption (&BootOption[Index])) {
@@ -102,7 +127,7 @@ index 5bba6ea816..40199b54ae 100644
 +      }
 +    }
 +  }
-+
+ 
    //
    // check user input to determine want to re-draw or boot from user selected item
    //
@@ -123,7 +148,7 @@ index 5bba6ea816..40199b54ae 100644
 +      BdsSetConsoleMode (FALSE);
 +      EfiBootManagerBoot (DefaultOption);
 +      BdsSetConsoleMode (TRUE);
-+      DrawBootPopupMenu (&BootMenuData);
++      DrawBootPopupMenu (&BootMenuData, RefreshOnReturn);
 +      continue;
 +    }
 +
@@ -137,10 +162,30 @@ index 5bba6ea816..40199b54ae 100644
        switch (Key.UnicodeChar) {
          case CHAR_NULL:
            switch (Key.ScanCode) {
-@@ -1153,6 +1251,14 @@ BootManagerMenuEntry (
+             case SCAN_UP:
+               SelectItem = BootMenuData.SelectItem == 0 ? BootMenuData.ItemCount - 1 : BootMenuData.SelectItem - 1;
+               BootMenuSelectItem (SelectItem, &BootMenuData);
++              if (RefreshOnReturn) {
++                DrawBootPopupMenu (&BootMenuData, TRUE);
++              }
++
+               break;
+ 
+             case SCAN_DOWN:
+               SelectItem = BootMenuData.SelectItem == BootMenuData.ItemCount - 1 ? 0 : BootMenuData.SelectItem + 1;
+               BootMenuSelectItem (SelectItem, &BootMenuData);
++              if (RefreshOnReturn) {
++                DrawBootPopupMenu (&BootMenuData, TRUE);
++              }
++
+               break;
+ 
+             case SCAN_ESC:
+@@ -1153,7 +1265,15 @@ BootManagerMenuEntry (
            // Back to boot manager menu again, set back to setup resolution
            //
            BdsSetConsoleMode (TRUE);
+-          DrawBootPopupMenu (&BootMenuData);
 +          if (RefreshOnReturn) {
 +            Status = RefreshK60BootMenu (ImageHandle, &BootOption, &BootOptionCount, &BootMenuData);
 +            if (EFI_ERROR (Status)) {
@@ -149,10 +194,11 @@ index 5bba6ea816..40199b54ae 100644
 +            }
 +          }
 +
-           DrawBootPopupMenu (&BootMenuData);
++          DrawBootPopupMenu (&BootMenuData, RefreshOnReturn);
            break;
  
-@@ -1162,10 +1268,18 @@ BootManagerMenuEntry (
+         default:
+@@ -1162,10 +1282,18 @@ BootManagerMenuEntry (
      }
    }
  
@@ -174,18 +220,22 @@ index 5bba6ea816..40199b54ae 100644
    return Status;
  }
 diff --git a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf
-index 3dee2480d0..a096259950 100644
+index 3dee2480d0..66e0372e86 100644
 --- a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf
 +++ b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf
-@@ -34,6 +34,7 @@
+@@ -32,8 +32,11 @@
+ [Packages]
+   MdePkg/MdePkg.dec
    MdeModulePkg/MdeModulePkg.dec
++  SiliciumPkg/SiliciumPkg.dec
  
  [LibraryClasses]
 +  BaseLib
++  ConsoleScaleLib
    HiiLib
    DebugLib
    UefiLib
-@@ -46,6 +47,7 @@
+@@ -46,6 +49,7 @@
  
  [Protocols]
    gEfiBootLogoProtocolGuid                      ## SOMETIMES_CONSUMES

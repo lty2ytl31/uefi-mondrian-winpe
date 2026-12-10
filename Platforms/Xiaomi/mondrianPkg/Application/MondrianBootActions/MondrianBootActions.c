@@ -6,6 +6,7 @@
 
 #include <Uefi.h>
 #include <Guid/MondrianBootActions.h>
+#include <Library/ConsoleScaleLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/K60BootMode.h>
 #include <Library/MemoryAllocationLib.h>
@@ -17,6 +18,34 @@
 #include <Protocol/LoadedImage.h>
 #include <Protocol/MondrianUsbHost.h>
 #include <Protocol/Usb2HostController.h>
+
+STATIC
+VOID
+ReportUsbPorts (
+  IN EFI_HANDLE  Controller
+  )
+{
+  EFI_USB2_HC_PROTOCOL  *Usb2Host;
+  EFI_USB_PORT_STATUS   PortStatus;
+  UINT8                 Speed;
+  UINT8                 Ports;
+  UINT8                 Dma64;
+  EFI_STATUS            Status;
+
+  Status = gBS->HandleProtocol (Controller, &gEfiUsb2HcProtocolGuid, (VOID **)&Usb2Host);
+  if (EFI_ERROR (Status) || EFI_ERROR (Usb2Host->GetCapability (Usb2Host, &Speed, &Ports, &Dma64))) {
+    return;
+  }
+
+  for (UINT8 Port = 0; Port < Ports; Port++) {
+    Status = Usb2Host->GetRootHubPortStatus (Usb2Host, Port, &PortStatus);
+    if (!EFI_ERROR (Status)) {
+      Print (L"USB port %u: %s, status %04x/%04x\r\n", Port + 1,
+             ((PortStatus.PortStatus & USB_PORT_STAT_CONNECTION) != 0) ? L"connected" : L"no device",
+             PortStatus.PortStatus, PortStatus.PortChangeStatus);
+    }
+  }
+}
 
 STATIC
 EFI_STATUS
@@ -36,11 +65,12 @@ RescanUsbStorage (
   }
 
   Status = UsbHost->GetController (UsbHost, &Controller);
+  Print (L"K60 UEFI USB host: %r\r\n", Status);
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
-  Print (L"K60 UEFI USB host: Success\r\n");
+  ReportUsbPorts (Controller);
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Disks);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -102,6 +132,8 @@ MondrianBootActionsEntry (
   EFI_STATUS                 Status;
   EFI_INPUT_KEY              Key;
   UINTN                      Signal;
+  UINTN                      Columns;
+  UINTN                      Rows;
   UINT8                      Action;
 
   Status = gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Image);
@@ -146,6 +178,10 @@ MondrianBootActionsEntry (
   }
 
   Print (L"Press Power to return to the Boot Manager.\r\n");
+  if (!EFI_ERROR (gST->ConOut->QueryMode (gST->ConOut, gST->ConOut->Mode->Mode, &Columns, &Rows))) {
+    ScaleConsoleRegion (0, 0, MIN (Columns, 76), MIN (Rows, (UINTN)gST->ConOut->Mode->CursorRow + 1));
+  }
+
   if (!EFI_ERROR (gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &Signal))) {
     gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
   }

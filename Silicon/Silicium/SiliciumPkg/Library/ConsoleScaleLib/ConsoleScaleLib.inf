@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  INF_VERSION   = 0x00010005
+  BASE_NAME     = ConsoleScaleLib
+  FILE_GUID     = 68E7079F-2E65-49C1-A9A3-0E7897D18568
+  MODULE_TYPE   = UEFI_APPLICATION
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS = ConsoleScaleLib|UEFI_APPLICATION
+
+[Sources]
+  ConsoleScaleLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+
+[LibraryClasses]
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid

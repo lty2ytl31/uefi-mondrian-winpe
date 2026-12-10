@@ -18,6 +18,7 @@
   SiliciumPkg/SiliciumPkg.dec
 
 [LibraryClasses]
+  ConsoleScaleLib
   DevicePathLib
   KeypadDeviceLib
   MemoryAllocationLib
