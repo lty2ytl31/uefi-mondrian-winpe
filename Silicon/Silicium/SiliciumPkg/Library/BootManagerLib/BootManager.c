@@ -44,6 +44,10 @@ STATIC CONST EFI_GUID gUniXNUAppFileGuid = { 0x9B665204, 0xA133, 0x47A2, { 0x93,
 #define MONDRIAN_UFS_HCI  0x01D84000
 #define MONDRIAN_SMMU     0x15000000
 #define MONDRIAN_UFS_SID  0xE0
+#define WINPE_BOOT_DELAY  5
+#define WINPE_MENU_ROWS   8
+
+STATIC BOOLEAN mWinPeUfsReportInstalled = FALSE;
 
 typedef struct {
   EFI_ACPI_DESCRIPTION_HEADER Header;
@@ -119,13 +123,15 @@ ReportMondrianUfs (
     }
   }
 
-  if (FeaturePcdGet (PcdMondrianWinPeUfs)) {
+  if (FeaturePcdGet (PcdMondrianWinPeUfs) && !mWinPeUfsReportInstalled) {
     Status = gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&AcpiTable);
     if (!EFI_ERROR (Status)) {
       Status = AcpiTable->InstallAcpiTable (AcpiTable, &Report, sizeof (Report), &TableKey);
     }
     if (EFI_ERROR (Status)) {
       Print (L"K60 UFS: could not publish handoff snapshot (%r).\r\n", Status);
+    } else {
+      mWinPeUfsReportInstalled = TRUE;
     }
   }
 
@@ -225,7 +231,7 @@ GetWinPeUfsPath (
 }
 
 STATIC
-VOID
+EFI_STATUS
 BootWinPe (
   VOID
   )
@@ -246,18 +252,18 @@ BootWinPe (
   Status = EfiGetSystemConfigurationTable (&gEfiAcpi20TableGuid, &Rsdp);
   if (EFI_ERROR (Status) || (Rsdp == NULL)) {
     Print (L"K60 WinPE: ACPI 2.0 tables are unavailable.\r\n");
-    return;
+    return EFI_NOT_FOUND;
   }
 
   if (FeaturePcdGet (PcdMondrianWinPeUfs) && !ReportMondrianUfs ()) {
-    return;
+    return EFI_NOT_READY;
   }
 
   if (FeaturePcdGet (PcdMondrianUefiUfs)) {
     Status = GetWinPeUfsPath (&Path);
     if (EFI_ERROR (Status)) {
       Print (L"K60 WinPE: UFS userdata boot volume unavailable (%r).\r\n", Status);
-      return;
+      return Status;
     }
     Print (L"K60 WinPE: read-only UFS userdata volume ready.\r\n");
   } else {
@@ -266,14 +272,14 @@ BootWinPe (
     Status = gBS->LocateDevicePath (&gEfiBlockIoProtocolGuid, &Path, &Disk);
     if (EFI_ERROR (Status)) {
       Print (L"K60 WinPE: RAM disk unavailable (%r).\r\n", Status);
-      return;
+      return Status;
     }
 
     // Expand the parent disk to its EFI System Partition and ARM64 boot file.
     Path = EfiBootManagerGetNextLoadOptionDevicePath (&DiskPath.Vendor.Header, NULL);
     if (Path == NULL) {
       Print (L"K60 WinPE: no EFI boot volume on the RAM disk.\r\n");
-      return;
+      return EFI_NOT_FOUND;
     }
   }
 
@@ -284,13 +290,51 @@ BootWinPe (
   FreePool (Path);
   if (EFI_ERROR (Status)) {
     Print (L"K60 WinPE: cannot create boot option (%r).\r\n", Status);
-    return;
+    return Status;
   }
 
   Print (L"K60 WinPE: loading \\EFI\\BOOT\\BOOTAA64.EFI.\r\n");
   EfiBootManagerBoot (&Option);
-  Print (L"K60 WinPE: boot option returned (%r).\r\n", Option.Status);
+  Status = Option.Status;
+  Print (L"K60 WinPE: boot option returned (%r).\r\n", Status);
   EfiBootManagerFreeLoadOption (&Option);
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+StartK60FirmwareApp (
+  IN CONST EFI_GUID  *FileGuid
+  )
+{
+  EFI_STATUS                         Status;
+  EFI_LOADED_IMAGE_PROTOCOL          *BootManagerImage;
+  EFI_DEVICE_PATH_PROTOCOL           *Path;
+  MEDIA_FW_VOL_FILEPATH_DEVICE_PATH  FileNode;
+  EFI_HANDLE                         Image;
+
+  Status = gBS->HandleProtocol (
+                  gImageHandle,
+                  &gEfiLoadedImageProtocolGuid,
+                  (VOID **)&BootManagerImage
+                  );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  EfiInitializeFwVolDevicepathNode (&FileNode, FileGuid);
+  Path = AppendDevicePathNode (DevicePathFromHandle (BootManagerImage->DeviceHandle), &FileNode.Header);
+  if (Path == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  Status = gBS->LoadImage (TRUE, gImageHandle, Path, NULL, 0, &Image);
+  FreePool (Path);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  return gBS->StartImage (Image, NULL, NULL);
 }
 
 //
@@ -438,6 +482,250 @@ FinishUfsProbe (
   CpuDeadLoop ();
 }
 
+typedef struct {
+  CONST CHAR16                  *Title;
+  EFI_BOOT_MANAGER_LOAD_OPTION  *Option;
+} WINPE_MENU_ENTRY;
+
+STATIC
+EFI_STATUS
+SelectWinPeEntry (
+  IN     EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop,
+  IN     CONST WINPE_MENU_ENTRY        *Entries,
+  IN     UINTN                         Count,
+  IN     BOOLEAN                       AutoBoot,
+  IN OUT UINTN                         *Selected,
+  IN     EFI_STATUS                    LastStatus
+  )
+{
+  EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *Console;
+  EFI_EVENT                        Events[2];
+  EFI_INPUT_KEY                    Key;
+  EFI_STATUS                       Status;
+  UINTN                            Columns;
+  UINTN                            Rows;
+  UINTN                            Visible;
+  UINTN                            First;
+  UINTN                            Signal;
+  UINTN                            Seconds;
+  INT32                            OriginalAttribute;
+  BOOLEAN                          OriginalCursor;
+
+  Console = gST->ConOut;
+  if ((Console == NULL) || (Console->Mode == NULL) || (gST->ConIn == NULL) ||
+      (gST->ConIn->WaitForKey == NULL) ||
+      EFI_ERROR (Console->QueryMode (Console, Console->Mode->Mode, &Columns, &Rows)) ||
+      (Columns < 40) || (Rows < 8))
+  {
+    return EFI_NOT_READY;
+  }
+
+  Events[0] = gST->ConIn->WaitForKey;
+  Events[1] = NULL;
+  Seconds   = AutoBoot ? WINPE_BOOT_DELAY : 0;
+  if (AutoBoot) {
+    Status = gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, NULL, NULL, &Events[1]);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+
+    Status = gBS->SetTimer (Events[1], TimerPeriodic, EFI_TIMER_PERIOD_SECONDS (1));
+    if (EFI_ERROR (Status)) {
+      gBS->CloseEvent (Events[1]);
+      return Status;
+    }
+  }
+
+  OriginalAttribute = Console->Mode->Attribute;
+  OriginalCursor    = Console->Mode->CursorVisible;
+  Visible           = MIN (Rows - 7, WINPE_MENU_ROWS);
+  Columns           = MIN (Columns, 80);
+  Console->EnableCursor (Console, FALSE);
+
+  // The K60 keypad reports volume as Up/Down and Power as Enter. Use the
+  // console and the boot-services timer as in UniXNUPkg/Library/UniXNULib/Menu.c.
+  for (;;) {
+    Console->SetAttribute (Console, EFI_TEXT_ATTR (EFI_WHITE, EFI_BLACK));
+    Console->ClearScreen (Console);
+    Print (L"K60 UEFI Boot Menu\r\n\r\n");
+
+    First = (*Selected / Visible) * Visible;
+    for (UINTN Index = First; Index < MIN (First + Visible, Count); Index++) {
+      BOOLEAN  Current;
+      CHAR16   Label[80];
+      UINTN    Offset;
+
+      Current = (Index == *Selected);
+      for (Offset = 0; Offset < Columns - 3 && Entries[Index].Title[Offset] != CHAR_NULL; Offset++) {
+        CHAR16 Character = Entries[Index].Title[Offset];
+
+        Label[Offset] = (Character < L' ') ? L' ' : Character;
+      }
+      Label[Offset] = CHAR_NULL;
+
+      Console->SetAttribute (
+                 Console,
+                 Current ? EFI_TEXT_ATTR (EFI_BLACK, EFI_LIGHTGRAY)
+                         : EFI_TEXT_ATTR (EFI_WHITE, EFI_BLACK)
+                 );
+      Print (L"%c %s\r\n", Current ? (UINTN)L'>' : (UINTN)L' ', Label);
+    }
+
+    Console->SetAttribute (Console, EFI_TEXT_ATTR (EFI_WHITE, EFI_BLACK));
+    Print (L"\r\nVolume: Select    Power: Boot\r\n");
+    if (Seconds != 0) {
+      Print (L"Starting BYDJ PE in %u s\r\n", Seconds);
+    } else if (EFI_ERROR (LastStatus)) {
+      Print (L"Last boot: %.*r\r\n", Columns - 12, LastStatus);
+    }
+
+    MagnifyConsole (Gop);
+
+    Status = gBS->WaitForEvent ((Seconds != 0) ? 2 : 1, Events, &Signal);
+    if (EFI_ERROR (Status)) {
+      break;
+    }
+
+    if (Signal == 1) {
+      if (--Seconds == 0) {
+        break;
+      }
+
+      continue;
+    }
+
+    Status = gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
+    if (Status == EFI_NOT_READY) {
+      continue;
+    }
+    if (EFI_ERROR (Status)) {
+      break;
+    }
+
+    if (Key.UnicodeChar == CHAR_CARRIAGE_RETURN) {
+      break;
+    }
+
+    if (Key.ScanCode == SCAN_UP) {
+      *Selected = (*Selected == 0) ? Count - 1 : *Selected - 1;
+    } else if (Key.ScanCode == SCAN_DOWN) {
+      *Selected = (*Selected + 1) % Count;
+    } else {
+      continue;
+    }
+
+    // Leave the menu on screen after a manual selection until Power is pressed.
+    Seconds = 0;
+  }
+
+  if (Events[1] != NULL) {
+    gBS->CloseEvent (Events[1]);
+  }
+
+  Console->SetAttribute (Console, OriginalAttribute);
+  Console->ClearScreen (Console);
+  Console->EnableCursor (Console, OriginalCursor);
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+ShowWinPeUfsDiagnostics (
+  IN EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop
+  )
+{
+  EFI_INPUT_KEY  Key;
+  EFI_STATUS     Status;
+  UINTN          Signal;
+
+  Status = ReportMondrianUfs () ? StartK60FirmwareApp (&gSiliciumMondrianUfsProbeGuid) : EFI_NOT_READY;
+  Print (L"\r\nK60 UFS diagnostics: %r\r\n", Status);
+  Print (L"Press Power to return to the boot menu.\r\n");
+  MagnifyConsole (Gop);
+
+  Status = gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &Signal);
+  if (!EFI_ERROR (Status)) {
+    // Consume the return key before the boot menu can use it as a selection.
+    Status = gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
+  }
+
+  return Status;
+}
+
+STATIC
+VOID
+BootWinPeMenu (
+  VOID
+  )
+{
+  EFI_BOOT_MANAGER_LOAD_OPTION  *Options;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop;
+  WINPE_MENU_ENTRY              *Entries;
+  UINTN                         OptionCount;
+  UINTN                         Count;
+  UINTN                         Selected;
+  EFI_STATUS                    LastStatus;
+  BOOLEAN                       AutoBoot;
+
+  Options = EfiBootManagerGetLoadOptions (&OptionCount, LoadOptionTypeBoot);
+  if (Options == NULL) {
+    OptionCount = 0;
+  }
+  Entries = AllocateZeroPool ((OptionCount + 2) * sizeof (*Entries));
+  if (Entries == NULL) {
+    EfiBootManagerFreeLoadOptions (Options, OptionCount);
+    BootWinPe ();
+    return;
+  }
+
+  Entries[0].Title = L"BYDJ PE";
+  Count = 1;
+
+  for (UINTN Index = 0; Index < OptionCount; Index++) {
+    if ((Options[Index].Attributes & (LOAD_OPTION_ACTIVE | LOAD_OPTION_HIDDEN | LOAD_OPTION_CATEGORY))
+        == LOAD_OPTION_ACTIVE)
+    {
+      Entries[Count].Title  = (Options[Index].Description == NULL ||
+                               Options[Index].Description[0] == CHAR_NULL)
+                              ? L"Configured boot option"
+                              : Options[Index].Description;
+      Entries[Count].Option = &Options[Index];
+      Count++;
+    }
+  }
+
+  if (FeaturePcdGet (PcdMondrianUefiUfs)) {
+    Entries[Count++].Title = L"UFS diagnostics (read-only)";
+  }
+
+  Gop = NULL;
+  PostGopSetup (&Gop);
+  Selected   = 0;
+  LastStatus = EFI_SUCCESS;
+  AutoBoot   = TRUE;
+  while (!EFI_ERROR (SelectWinPeEntry (Gop, Entries, Count, AutoBoot, &Selected, LastStatus))) {
+    AutoBoot = FALSE;
+    if (Selected == 0) {
+      LastStatus = BootWinPe ();
+    } else if (Entries[Selected].Option != NULL) {
+      EfiBootManagerBoot (Entries[Selected].Option);
+      LastStatus = Entries[Selected].Option->Status;
+    } else {
+      if (EFI_ERROR (ShowWinPeUfsDiagnostics (Gop))) {
+        break;
+      }
+
+      LastStatus = EFI_SUCCESS;
+    }
+  }
+
+  FreePool (Entries);
+  EfiBootManagerFreeLoadOptions (Options, OptionCount);
+  if (AutoBoot) {
+    BootWinPe ();
+  }
+}
+
 VOID
 EFIAPI
 PlatformBootManagerAfterConsole ()
@@ -457,21 +745,8 @@ PlatformBootManagerAfterConsole ()
   // Run the selected K60 application from the firmware volume.
   // Standard BdsDxe only scans FAT partitions for \EFI\BOOT\BOOTAA64.EFI and
   // never runs FV-internal applications, so launch it here explicitly.
-  // (Mu's UefiBootManagerLib lacks EfiBootManagerGetFvFileDevicePath, so build
-  //  the device path from this driver's own LoadedImage->DeviceHandle.)
   if (!FeaturePcdGet (PcdMondrianWinPeBoot)) {
-    EFI_LOADED_IMAGE_PROTOCOL *SelfLI;
-    EFI_DEVICE_PATH_PROTOCOL  *SelfDp;
-    EFI_DEVICE_PATH_PROTOCOL  *AppDp;
-    EFI_HANDLE                AppImageHandle = NULL;
-    BOOLEAN                   UfsProbe = FeaturePcdGet (PcdMondrianUefiUfs);
-
-    typedef struct {
-      EFI_DEVICE_PATH_PROTOCOL Header;
-      EFI_GUID                 FvFileName;
-    } K60_FW_VOL_FILE_DP;
-
-    K60_FW_VOL_FILE_DP FvNode;
+    BOOLEAN UfsProbe = FeaturePcdGet (PcdMondrianUefiUfs);
 
     if (UfsProbe) {
       gBS->SetWatchdogTimer (0, 0, 0, NULL);
@@ -483,24 +758,7 @@ PlatformBootManagerAfterConsole ()
       }
     }
 
-    Status = gBS->HandleProtocol (gImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&SelfLI);
-    if (!EFI_ERROR (Status)) {
-      SelfDp = DevicePathFromHandle (SelfLI->DeviceHandle);
-
-      FvNode.Header.Type    = MEDIA_DEVICE_PATH;
-      FvNode.Header.SubType = MEDIA_PIWG_FW_FILE_DP;
-      SetDevicePathNodeLength (&FvNode.Header, sizeof (FvNode));
-      CopyGuid (&FvNode.FvFileName, UfsProbe ? &gSiliciumMondrianUfsProbeGuid : &gUniXNUAppFileGuid);
-      AppDp = AppendDevicePathNode (SelfDp, (EFI_DEVICE_PATH_PROTOCOL *)&FvNode);
-      Status = EFI_OUT_OF_RESOURCES;
-      if (AppDp != NULL) {
-        Status = gBS->LoadImage (TRUE, gImageHandle, AppDp, NULL, 0, &AppImageHandle);
-        FreePool (AppDp);
-        if (!EFI_ERROR (Status)) {
-          Status = gBS->StartImage (AppImageHandle, NULL, NULL);
-        }
-      }
-    }
+    Status = StartK60FirmwareApp (UfsProbe ? &gSiliciumMondrianUfsProbeGuid : &gUniXNUAppFileGuid);
     if (UfsProbe) {
       FinishUfsProbe (GopProtocol, Status);
       return;
@@ -509,9 +767,12 @@ PlatformBootManagerAfterConsole ()
             "%a: UniXNU app returned %r\n", __FUNCTION__, Status));
   }
 
-  // Register Key Callback
-  Status = RegisterKeyCallback ((EFI_DEVICE_PATH_PROTOCOL *)&KeypadDevicePath);
-  if (!EFI_ERROR (Status) && GopProtocol != NULL) {
+  if (FeaturePcdGet (PcdMondrianWinPeBoot)) {
+    SetupKeypad ((EFI_DEVICE_PATH_PROTOCOL *)&KeypadDevicePath);
+    EfiBootManagerConnectConsoleVariable (ConIn);
+  } else if (!EFI_ERROR (RegisterKeyCallback ((EFI_DEVICE_PATH_PROTOCOL *)&KeypadDevicePath)) &&
+             (GopProtocol != NULL))
+  {
     // Set Screen Resolution
     UINT32 ScreenWidth  = GopProtocol->Mode->Info->HorizontalResolution;
     UINT32 ScreenHeight = GopProtocol->Mode->Info->VerticalResolution;
@@ -551,12 +812,17 @@ PlatformBootManagerPriorityBoot (IN OUT UINT16 **BootNext)
   // Unregister Key Callback
   UnregisterKeyCallback ();
 
+  if (FeaturePcdGet (PcdMondrianWinPeBoot)) {
+    if ((BootNext == NULL) || (*BootNext == NULL)) {
+      BootWinPeMenu ();
+    }
+
+    return;
+  }
+
   // Get Boot Manager Flag
   BootManagerFlag = EnterBootManager ();
   if (BootManagerFlag == FALSE) {
-    if (FeaturePcdGet (PcdMondrianWinPeBoot)) {
-      BootWinPe ();
-    }
     return;
   }
 

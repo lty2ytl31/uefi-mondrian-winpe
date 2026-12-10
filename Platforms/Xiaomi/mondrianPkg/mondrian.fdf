@@ -90,9 +90,7 @@ READ_LOCK_STATUS   = TRUE
 !if $(MONDRIAN_UEFI_UFS) == 1
   INF mondrianPkg/Drivers/MondrianUfsDxe/MondrianUfsDxe.inf
   INF MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruDxe.inf
-!if $(MONDRIAN_WINPE) != 1
   INF mondrianPkg/Test/MondrianUfsProbe/MondrianUfsProbe.inf
-!endif
 !elseif $(MONDRIAN_WINPE) == 1
   INF mondrianPkg/Drivers/MondrianBootMemoryDxe/MondrianBootMemoryDxe.inf
 !else
