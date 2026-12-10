@@ -265,5 +265,10 @@ K60 竖屏上的选择框等比例放大并居中，以便直接阅读和拍摄�
 固件连接 xHCI、USB 总线和大容量存储驱动，原生 Boot Manager 随后刷新启动项。
 在可读的 FAT 卷中发现 `\EFI\BOOT\BOOTAA64.EFI` 后，菜单会出现 **USB boot** 项。
 使用 Ventoy 时也应准备 ARM64 入口。扫描失败时，结果页显示 xHCI 状态和可读取的根端口状态。
-U 盘启动和电源项等待实机验证。
+2026-12-10，K60 已从 `boot_b` 显示放大的原生菜单，并通过 **Reboot to Fastboot**
+回到 bootloader fastboot。关机和普通重启待验证。
+
+实测的 Ventoy `VTOYEFI` 分区含 ARM64 `BOOTAA64.EFI`。K60 的 xHCI 已启动，两个根端口
+报告 `PORTSC=000002A0`，电源位为 1、连接位为 0，USB 存储枚举为 0。
+排查点在 Type-C 供电或 USB 数据连接，仍需实测确认。
 [Ventoy 支持的 UEFI 架构](https://ventoy.net/en/faq.html)
