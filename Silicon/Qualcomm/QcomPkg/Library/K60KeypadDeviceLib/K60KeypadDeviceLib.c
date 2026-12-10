@@ -165,6 +165,7 @@ AutoResetToFastboot (
 
   DEBUG ((DEBUG_ERROR, "K60KEY AUTO: cold reset to fastboot (reason=77665500)\n"));
 
+  __asm__ volatile ("dmb oshst" ::: "memory");
   MmioWrite32 (IMEM_RESTART_REASON_PA, RESTART_REASON_BOOTLOADER);
   __asm__ volatile ("dsb osh" ::: "memory");
 

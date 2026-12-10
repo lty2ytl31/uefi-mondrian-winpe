@@ -35,6 +35,32 @@
 #define SPMI_READ                15
 #define SPMI_TIMEOUT_US          1000
 
+// Preserve the ordering used by the K60 keypad and SDAM transactions.
+STATIC
+UINT32
+ReadArbiterRegister (
+  IN UINTN  Address
+  )
+{
+  UINT32  Value;
+
+  Value = MmioRead32 (Address);
+  __asm__ volatile ("dmb oshld" ::: "memory");
+  return Value;
+}
+
+STATIC
+VOID
+WriteArbiterRegister (
+  IN UINTN   Address,
+  IN UINT32  Value
+  )
+{
+  __asm__ volatile ("dmb oshst" ::: "memory");
+  MmioWrite32 (Address, Value);
+  __asm__ volatile ("dsb osh" ::: "memory");
+}
+
 EFI_STATUS
 EFIAPI
 K60SpmiFindChannel (
@@ -52,22 +78,22 @@ K60SpmiFindChannel (
     return EFI_INVALID_PARAMETER;
   }
 
-  if ((MmioRead32 (SPMI_CORE_BASE) & SPMI_VERSION_MASK) != SPMI_VERSION_7) {
+  if ((ReadArbiterRegister (SPMI_CORE_BASE) & SPMI_VERSION_MASK) != SPMI_VERSION_7) {
     return EFI_UNSUPPORTED;
   }
 
-  Count = MmioRead32 (SPMI_CORE_BASE + SPMI_FEATURES) & SPMI_APID_COUNT_MASK;
+  Count = ReadArbiterRegister (SPMI_CORE_BASE + SPMI_FEATURES) & SPMI_APID_COUNT_MASK;
   if ((Count == 0) || (Count > SPMI_MAX_APIDS)) {
     return EFI_UNSUPPORTED;
   }
 
   for (UINT16 Index = 0; Index < Count; Index++) {
-    Map = MmioRead32 (SPMI_CORE_BASE + SPMI_APID_MAP + sizeof (Map) * Index);
+    Map = ReadArbiterRegister (SPMI_CORE_BASE + SPMI_APID_MAP + sizeof (Map) * Index);
     if ((Map == 0) || (((Map >> 8) & SPMI_PPID_MASK) != Ppid)) {
       continue;
     }
 
-    Owner = MmioRead32 (SPMI_OWNER_BASE + sizeof (Map) * Index) & SPMI_OWNER_MASK;
+    Owner = ReadArbiterRegister (SPMI_OWNER_BASE + sizeof (Map) * Index) & SPMI_OWNER_MASK;
     if (RequireAppsOwner && (Owner != SPMI_APPS_EE)) {
       continue;
     }
@@ -90,7 +116,7 @@ WaitForSpmiCompletion (
   )
 {
   for (UINTN Elapsed = 0; Elapsed < SPMI_TIMEOUT_US; Elapsed++) {
-    UINT32  Status = MmioRead32 (Channel + SPMI_STATUS);
+    UINT32  Status = ReadArbiterRegister (Channel + SPMI_STATUS);
 
     if ((Status & SPMI_DONE) != 0) {
       return ((Status & SPMI_ERROR_BITS) != 0) ? EFI_DEVICE_ERROR : EFI_SUCCESS;
@@ -120,15 +146,15 @@ K60SpmiReadByte (
 
   Channel = SPMI_OBSERVER_BASE + SPMI_OBSERVER_STRIDE * (UINTN)Apid;
   Address = (UINT32)Register << 4;
-  MmioWrite32 (Channel, (SPMI_READ << 27) | Address);
+  WriteArbiterRegister (Channel, (SPMI_READ << 27) | Address);
   Status = WaitForSpmiCompletion (Channel);
   if (EFI_ERROR (Status)) {
-    MmioWrite32 (Channel, (SPMI_EXT_READL << 27) | Address);
+    WriteArbiterRegister (Channel, (SPMI_EXT_READL << 27) | Address);
     Status = WaitForSpmiCompletion (Channel);
   }
 
   if (!EFI_ERROR (Status)) {
-    *Value = (UINT8)MmioRead32 (Channel + SPMI_READ_DATA);
+    *Value = (UINT8)ReadArbiterRegister (Channel + SPMI_READ_DATA);
   }
 
   return Status;
@@ -148,13 +174,13 @@ K60SpmiWriteByte (
     return EFI_INVALID_PARAMETER;
   }
 
-  if ((MmioRead32 (SPMI_OWNER_BASE + sizeof (UINT32) * Apid) & SPMI_OWNER_MASK) != SPMI_APPS_EE) {
+  if ((ReadArbiterRegister (SPMI_OWNER_BASE + sizeof (UINT32) * Apid) & SPMI_OWNER_MASK) != SPMI_APPS_EE) {
     return EFI_ACCESS_DENIED;
   }
 
   Channel = SPMI_CHANNEL_BASE + SPMI_CHANNEL_STRIDE * (UINTN)Apid;
-  MmioWrite32 (Channel + SPMI_WRITE_DATA, Value);
+  WriteArbiterRegister (Channel + SPMI_WRITE_DATA, Value);
   // EXT_WRITEL uses opcode zero and a length field of zero for one byte.
-  MmioWrite32 (Channel, (UINT32)Register << 4);
+  WriteArbiterRegister (Channel, (UINT32)Register << 4);
   return WaitForSpmiCompletion (Channel);
 }
