@@ -1,5 +1,5 @@
 /** @file
-  Transfer the K60 USB 2.0 port from ABL to the WinPE xHCI driver.
+  Prepare the K60 USB 2.0 port for UEFI boot and WinPE.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -10,10 +10,12 @@
 #include <Library/DxeServicesLib.h>
 #include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/NonDiscoverableDeviceRegistrationLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Protocol/AcpiTable.h>
+#include <Protocol/MondrianUsbHost.h>
 
 // linux-mondrian: sm8450.dtsi (usb_1), gcc-sm8450.c (usb30_prim).
 #define GCC_USB30_PRIM_BCR           0x00149000
@@ -92,6 +94,9 @@
 
 #define USB_POLL_STEP_US            10
 #define USB_POLL_TIMEOUT_US         100000
+
+STATIC BOOLEAN     mHostReady;
+STATIC EFI_HANDLE  mController;
 
 STATIC
 EFI_STATUS
@@ -223,7 +228,7 @@ HaltXhci (
     return Status;
   }
 
-  // Windows owns the rings and interrupts. Hand over a halted controller.
+  // Clear any previous ownership before UEFI or Windows programs the rings.
   MmioAnd32 (Operational + XHCI_USBCMD, ~(UINT32)(XHCI_RUN | XHCI_INTERRUPTS_ENABLE));
   return WaitForRegister (Operational + XHCI_USBSTS, XHCI_HALTED, XHCI_HALTED);
 }
@@ -327,6 +332,70 @@ PublishUsbSsdt (
 }
 
 STATIC
+EFI_STATUS
+PrepareUsbHost (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+  UINT32      Capability;
+
+  if (mHostReady) {
+    return EFI_SUCCESS;
+  }
+
+  Capability = 0;
+  Status = StartUsbHost (&Capability);
+  Print (L"K60 xHCI handoff: %r (cap %08x)\r\n", Status, Capability);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = ArmSmmuSetIdentityStream (USB_DMA_STREAM_ID);
+  Print (L"K60 USB DMA: %r\r\n", Status);
+  mHostReady = !EFI_ERROR (Status);
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+GetUsbController (
+  IN  MONDRIAN_USB_HOST_PROTOCOL  *This,
+  OUT EFI_HANDLE                  *Controller
+  )
+{
+  EFI_STATUS  Status;
+
+  *Controller = NULL;
+  Status = PrepareUsbHost ();
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (mController == NULL) {
+    Status = RegisterNonDiscoverableMmioDevice (
+               DWC3_BASE,
+               NonDiscoverableDeviceTypeXhci,
+               NonDiscoverableDeviceDmaTypeNonCoherent,
+               NULL,
+               &mController,
+               1,
+               (UINTN)DWC3_BASE,
+               (UINTN)XHCI_REG_SIZE
+               );
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+  }
+
+  *Controller = mController;
+  return EFI_SUCCESS;
+}
+
+STATIC MONDRIAN_USB_HOST_PROTOCOL  mUsbHost = { GetUsbController };
+
+STATIC
 VOID
 EFIAPI
 PrepareWinPeUsb (
@@ -335,20 +404,15 @@ PrepareWinPeUsb (
   )
 {
   EFI_STATUS  Status;
-  UINT32      Capability;
 
   gBS->CloseEvent (Event);
 
-  Capability = 0;
-  Status     = StartUsbHost (&Capability);
-  Print (L"K60 xHCI handoff: %r (cap %08x)\r\n", Status, Capability);
+  // The UEFI xHCI driver halts the controller at ExitBootServices. Leave
+  // its transfers intact while the boot loader still needs the USB volume.
+  Status = PrepareUsbHost ();
   if (!EFI_ERROR (Status)) {
-    Status = ArmSmmuSetIdentityStream (USB_DMA_STREAM_ID);
-    Print (L"K60 USB DMA: %r\r\n", Status);
-    if (!EFI_ERROR (Status)) {
-      Status = PublishUsbSsdt ();
-      Print (L"K60 USB ACPI: %r\r\n", Status);
-    }
+    Status = PublishUsbSsdt ();
+    Print (L"K60 USB ACPI: %r\r\n", Status);
   }
 
   // Allow the handoff result to be photographed before Windows draws over it.
@@ -362,14 +426,30 @@ MondrianWinPeUsbEntry (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  EFI_EVENT  Event;
+  EFI_STATUS  Status;
+  EFI_EVENT   Event;
 
-  return gBS->CreateEventEx (
-                EVT_NOTIFY_SIGNAL,
-                TPL_CALLBACK,
-                PrepareWinPeUsb,
-                NULL,
-                &gEfiEventReadyToBootGuid,
-                &Event
-                );
+  Status = gBS->CreateEventEx (
+                  EVT_NOTIFY_SIGNAL,
+                  TPL_CALLBACK,
+                  PrepareWinPeUsb,
+                  NULL,
+                  &gEfiEventReadyToBootGuid,
+                  &Event
+                  );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = gBS->InstallMultipleProtocolInterfaces (
+                  &ImageHandle,
+                  &gMondrianUsbHostProtocolGuid,
+                  &mUsbHost,
+                  NULL
+                  );
+  if (EFI_ERROR (Status)) {
+    gBS->CloseEvent (Event);
+  }
+
+  return Status;
 }

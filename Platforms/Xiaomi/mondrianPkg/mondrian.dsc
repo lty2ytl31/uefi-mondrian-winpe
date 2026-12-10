@@ -156,9 +156,21 @@
   AdvancedLoggerLib|AdvLoggerPkg/Library/AdvancedLoggerLib/Dxe/AdvancedLoggerLib.inf
 
 [Components]
+!if $(MONDRIAN_WINPE) == 1
+  mondrianPkg/Application/MondrianBootActions/MondrianBootActions.inf
+!endif
 !if $(MONDRIAN_WINPE_USB) == 1
   mondrian/WinPeUsbAcpi.inf
-  mondrianPkg/Drivers/MondrianWinPeUsbDxe/MondrianWinPeUsbDxe.inf
+  mondrianPkg/Drivers/MondrianWinPeUsbDxe/MondrianWinPeUsbDxe.inf {
+    <LibraryClasses>
+      NonDiscoverableDeviceRegistrationLib|MdeModulePkg/Library/NonDiscoverableDeviceRegistrationLib/NonDiscoverableDeviceRegistrationLib.inf
+  }
+  MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf {
+    <LibraryClasses>
+      # MondrianWinPeUsbDxe configures the xHCI stream's identity mapping.
+      IoMmuLib|MdeModulePkg/Library/IoMmuLibNull/IoMmuLibNull.inf
+  }
+  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
 !endif
 !if $(MONDRIAN_UEFI_UFS) == 1
   mondrian/WinPeAcpiTables.inf
@@ -218,6 +230,9 @@
 # K60 debug: ASSERT prints and continues (vendor EnvDxe ctor ASSERT, no RamPartitionDxe)
 [PcdsFixedAtBuild]
   gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x03
+!if $(MONDRIAN_WINPE) == 1
+  gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|5
+!endif
   # K60 bring-up: ERROR only. DEBUG_LOAD (0x4) makes DxeCore print one
   # "Loading driver at 0x... EntryPoint=0x..." line per image, which scrolls
   # the UniXNU ERROR lines off the screen. Turn 0x4 back on only while

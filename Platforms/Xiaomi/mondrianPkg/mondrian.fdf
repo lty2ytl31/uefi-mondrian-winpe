@@ -83,9 +83,16 @@ READ_LOCK_STATUS   = TRUE
   !include Include/DXE.inc
 
   INF mondrianPkg/Drivers/AdvLogDxe/AdvLogDxe.inf
+!if $(MONDRIAN_WINPE) == 1
+  INF mondrianPkg/Application/MondrianBootActions/MondrianBootActions.inf
+!endif
 !if $(MONDRIAN_WINPE_USB) == 1
   INF mondrianPkg/Drivers/MondrianWinPeUsbDxe/MondrianWinPeUsbDxe.inf
   INF RuleOverride = ACPITABLE mondrian/WinPeUsbAcpi.inf
+  INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
+  INF MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
+  INF MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
+  INF MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassStorageDxe.inf
 !endif
 !if $(MONDRIAN_UEFI_UFS) == 1
   INF mondrianPkg/Drivers/MondrianUfsDxe/MondrianUfsDxe.inf

@@ -52,6 +52,7 @@
 [Guids]
   gEfiEndOfDxeEventGroupGuid
   gEfiAcpi20TableGuid
+  gMondrianBootActionsFileGuid
   gSiliciumMondrianBootDiskGuid
   gSiliciumMondrianUfsControllerGuid
   gSiliciumMondrianUfsProbeGuid
@@ -66,3 +67,5 @@
   gEfiPartitionInfoProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
   gEfiSimpleTextInputExProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gMondrianUsbHostProtocolGuid
