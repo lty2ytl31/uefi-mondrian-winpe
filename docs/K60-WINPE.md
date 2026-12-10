@@ -249,21 +249,19 @@ fastboot boot out/mondrian-winpe-usb.img
 
 ### UEFI 启动项菜单
 
-WinPE 固件在启动系统前显示 `K60 UEFI Boot Menu`。默认项是 **BYDJ PE**，
-5 秒内没有选择操作时会自动启动。按音量上或音量下移动光标并暂停倒计时，
-按电源键确认。已连接的 UEFI 键盘也可以用方向键和 Enter 操作。
+WinPE 固件在开机时等待 5 秒。按一下音量加进入 Mu/EDK II 的原生 **Boot Manager**，
+也可以等待系统自动启动 **BYDJ PE**。菜单内按音量加减选项，按电源键确认。
+如果默认启动返回固件，也会打开 Boot Manager。设置了一次性 `BootNext` 时，由标准 UEFI BDS 处理。
 
-菜单显示已启用的普通 UEFI 启动项。启用 `MONDRIAN_UEFI_UFS=1` 时还会显示
-`UFS diagnostics (read-only)`，用于运行六个 LUN 的 GPT 检查。读完诊断页后，
-按电源键回到菜单。启动项失败返回时，菜单会保留选择并显示错误。
-设置了一次性 `BootNext` 时，由标准 UEFI BDS 处理该次启动。
+除普通 UEFI 启动项外，菜单提供 **Power off**、**Restart** 和 **Reboot to Fastboot**。
+进入 Fastboot 使用 PMK8350 的启动原因字段，写入后校验，再执行冷重启。
+启用 `MONDRIAN_UEFI_UFS=1` 时，**UFS diagnostics (read-only)** 可检查六个 LUN 的 GPT，按电源键返回。
+[K60 启动原因设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/pmk8350.dtsi#L17)
 
-按键与倒计时沿用仓库内的菜单逻辑和 K60 实体按键映射。
-[菜单参考](../Platforms/Xiaomi/UniXNUPkg/Library/UniXNULib/Menu.c#L150) ·
-[K60 按键映射](../Silicon/Qualcomm/QcomPkg/Library/K60KeypadDeviceLib/K60KeypadDeviceLib.c#L389)
+### U 盘启动
 
-### Ventoy U 盘启动
-
-使用 Ventoy 时，ARM64 USB 启动入口为 `\EFI\BOOT\BOOTAA64.EFI`。
-该路径需要 K60 的 UEFI USB 主机和 USB 大容量存储驱动，尚未实机验证。
+启用 `MONDRIAN_WINPE_USB=1` 时，固件会在打开 Boot Manager 前连接 xHCI、USB 总线和大容量存储驱动。
+先通过 OTG 接入 U 盘，再按音量加打开菜单，UEFI 会在进入菜单时枚举 U 盘启动项。
+可启动的 ARM64 FAT 卷需有 `\EFI\BOOT\BOOTAA64.EFI`，使用 Ventoy 时也应准备 ARM64 入口。
+U 盘启动和电源项等待实机验证。
 [Ventoy 支持的 UEFI 架构](https://ventoy.net/en/faq.html)
