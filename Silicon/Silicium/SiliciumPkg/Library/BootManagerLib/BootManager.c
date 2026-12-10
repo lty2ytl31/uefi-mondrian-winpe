@@ -38,7 +38,6 @@
 #include <Protocol/PartitionInfo.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/UfsHostController.h>
-#include <Protocol/Usb2HostController.h>
 
 // UniXNU application FFS GUID (UniXNUPkg/Application/UniXNU/UniXNU.inf)
 STATIC CONST EFI_GUID gUniXNUAppFileGuid = { 0x9B665204, 0xA133, 0x47A2, { 0x93, 0x96, 0x9E, 0x2B, 0x37, 0x0A, 0x4E, 0x25 } };
@@ -364,7 +363,7 @@ StartK60FirmwareApp (
 }
 
 STATIC
-VOID
+UINTN
 RegisterWinPeBootOption (
   IN OUT EFI_BOOT_MANAGER_LOAD_OPTION  *Option,
   IN     UINTN                         Position
@@ -372,11 +371,17 @@ RegisterWinPeBootOption (
 {
   EFI_BOOT_MANAGER_LOAD_OPTION  *Options;
   UINTN                         Count;
+  UINTN                         Number;
+  INTN                          Index;
   EFI_STATUS                    Status;
 
   Options = EfiBootManagerGetLoadOptions (&Count, LoadOptionTypeBoot);
-  if (EfiBootManagerFindLoadOption (Option, Options, Count) == -1) {
+  Index = EfiBootManagerFindLoadOption (Option, Options, Count);
+  if (Index >= 0) {
+    Number = Options[Index].OptionNumber;
+  } else {
     Status = EfiBootManagerAddLoadOptionVariable (Option, Position);
+    Number = EFI_ERROR (Status) ? LoadOptionNumberUnassigned : Option->OptionNumber;
     if (EFI_ERROR (Status)) {
       Print (L"K60 Boot Manager: %s (%r)\r\n", Option->Description, Status);
     }
@@ -384,10 +389,11 @@ RegisterWinPeBootOption (
 
   EfiBootManagerFreeLoadOptions (Options, Count);
   EfiBootManagerFreeLoadOption (Option);
+  return Number;
 }
 
 STATIC
-VOID
+UINTN
 RegisterWinPeMenuOptions (
   VOID
   )
@@ -396,6 +402,7 @@ RegisterWinPeMenuOptions (
     CHAR16  *Title;
     UINT8   Action;
   } Actions[] = {
+    { L"Rescan USB storage", MondrianBootActionUsbRescan },
     { L"UFS diagnostics (read-only)", MondrianBootActionUfsDiagnostics },
     { L"Power off", MondrianBootActionShutdown },
     { L"Restart", MondrianBootActionRestart },
@@ -403,21 +410,29 @@ RegisterWinPeMenuOptions (
   };
   EFI_BOOT_MANAGER_LOAD_OPTION  Option;
   EFI_DEVICE_PATH_PROTOCOL      *Path;
+  MONDRIAN_USB_HOST_PROTOCOL    *UsbHost;
+  BOOLEAN                       UsbEnabled;
+  UINTN                         DefaultNumber;
   EFI_STATUS                    Status;
 
+  DefaultNumber = LoadOptionNumberUnassigned;
   if (!EFI_ERROR (GetWinPeBootOption (&Option))) {
-    RegisterWinPeBootOption (&Option, 0);
+    DefaultNumber = RegisterWinPeBootOption (&Option, 0);
   }
 
   Status = GetK60FirmwareAppPath (&gMondrianBootActionsFileGuid, &Path);
   if (EFI_ERROR (Status)) {
-    return;
+    return DefaultNumber;
   }
 
+  UsbEnabled = !EFI_ERROR (gBS->LocateProtocol (&gMondrianUsbHostProtocolGuid, NULL, (VOID **)&UsbHost));
   for (UINTN Index = 0; Index < ARRAY_SIZE (Actions); Index++) {
     UINT8 Action = Actions[Index].Action;
 
     if ((Action == MondrianBootActionUfsDiagnostics) && !FeaturePcdGet (PcdMondrianUefiUfs)) {
+      continue;
+    }
+    if ((Action == MondrianBootActionUsbRescan) && !UsbEnabled) {
       continue;
     }
 
@@ -432,33 +447,7 @@ RegisterWinPeMenuOptions (
   }
 
   FreePool (Path);
-}
-
-STATIC
-VOID
-ConnectWinPeUsbForMenu (
-  VOID
-  )
-{
-  MONDRIAN_USB_HOST_PROTOCOL  *UsbHost;
-  EFI_USB2_HC_PROTOCOL        *Usb2Host;
-  EFI_HANDLE                  Controller;
-  EFI_STATUS                  Status;
-
-  Status = gBS->LocateProtocol (&gMondrianUsbHostProtocolGuid, NULL, (VOID **)&UsbHost);
-  if (EFI_ERROR (Status)) {
-    return;
-  }
-
-  Status = UsbHost->GetController (UsbHost, &Controller);
-  if (!EFI_ERROR (Status)) {
-    gBS->ConnectController (Controller, NULL, NULL, TRUE);
-    Status = gBS->HandleProtocol (Controller, &gEfiUsb2HcProtocolGuid, (VOID **)&Usb2Host);
-  }
-
-  Print (L"K60 UEFI USB host: %r\r\n", Status);
-  // Give the USB bus time to enumerate hubs before BootManagerMenuApp refreshes BootOrder.
-  gBS->Stall (1500000);
+  return DefaultNumber;
 }
 
 //
@@ -647,11 +636,11 @@ PlatformBootManagerAfterConsole ()
             "%a: UniXNU app returned %r\n", __FUNCTION__, Status));
   }
 
-  Status = RegisterKeyCallback ((EFI_DEVICE_PATH_PROTOCOL *)&KeypadDevicePath);
   if (FeaturePcdGet (PcdMondrianWinPeBoot)) {
+    SetupKeypad ((EFI_DEVICE_PATH_PROTOCOL *)&KeypadDevicePath);
     EfiBootManagerConnectConsoleVariable (ConIn);
-  }
-  if (!EFI_ERROR (Status) && (GopProtocol != NULL)) {
+  } else if (!EFI_ERROR (RegisterKeyCallback ((EFI_DEVICE_PATH_PROTOCOL *)&KeypadDevicePath)) &&
+             (GopProtocol != NULL)) {
     // Set Screen Resolution
     UINT32 ScreenWidth  = GopProtocol->Mode->Info->HorizontalResolution;
     UINT32 ScreenHeight = GopProtocol->Mode->Info->VerticalResolution;
@@ -686,40 +675,36 @@ PlatformBootManagerPriorityBoot (IN OUT UINT16 **BootNext)
 {
   EFI_STATUS                   Status;
   EFI_BOOT_MANAGER_LOAD_OPTION LoadOption;
-  BOOLEAN                      BootManagerFlag;
+  CHAR8                        WinPeMenuArgs[sizeof ("K60:00000")];
+  CHAR8                        *Arguments;
 
   // Unregister Key Callback
   UnregisterKeyCallback ();
 
-  BootManagerFlag = EnterBootManager ();
+  Arguments = NULL;
   if (FeaturePcdGet (PcdMondrianWinPeBoot)) {
     if ((BootNext != NULL) && (*BootNext != NULL)) {
       return;
     }
 
-    if (!BootManagerFlag) {
-      BootWinPe ();
-    }
+    UINTN DefaultNumber = RegisterWinPeMenuOptions ();
 
-    // A requested menu, or an automatic boot that returned to BDS.
-    RegisterWinPeMenuOptions ();
-    ConnectWinPeUsbForMenu ();
-  } else if (!BootManagerFlag) {
+    AsciiSPrint (WinPeMenuArgs, sizeof (WinPeMenuArgs), "K60:%05u", DefaultNumber);
+    Arguments = WinPeMenuArgs;
+  } else if (!EnterBootManager ()) {
     return;
   }
 
   // Get Boot Manager Load Option
-  Status = MsBootOptionsLibGetBootManagerMenu (&LoadOption, NULL);
+  Status = MsBootOptionsLibGetBootManagerMenu (&LoadOption, Arguments);
   if (EFI_ERROR (Status)) {
     DEBUG ((EFI_D_ERROR, "%a: Failed to get Boot Manager Load Option! Status = %r", __FUNCTION__, Status));
-    return;
+  } else {
+    EfiBootManagerBoot (&LoadOption);
+    EfiBootManagerFreeLoadOption (&LoadOption);
   }
 
-  // Execute Boot Manager Load Option
-  EfiBootManagerBoot           (&LoadOption);
-  EfiBootManagerFreeLoadOption (&LoadOption);
-
-  if (FeaturePcdGet (PcdMondrianWinPeBoot) && BootManagerFlag) {
+  if (FeaturePcdGet (PcdMondrianWinPeBoot)) {
     BootWinPe ();
   }
 }

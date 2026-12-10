@@ -1,0 +1,195 @@
+diff --git a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
+index 5bba6ea816..40199b54ae 100644
+--- a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
++++ b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
+@@ -7,6 +7,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ **/
+ 
+ #include "BootManagerMenu.h"
++#include <Library/BaseLib.h>
+ 
+ EFI_HII_HANDLE  gStringPackHandle;
+ 
+@@ -976,6 +977,55 @@ BdsSetConsoleMode (
+   return EFI_SUCCESS;
+ }
+ 
++STATIC
++BOOLEAN
++GetK60DefaultOption (
++  IN  EFI_HANDLE  ImageHandle,
++  OUT UINTN       *OptionNumber
++  )
++{
++  EFI_LOADED_IMAGE_PROTOCOL  *Image;
++  EFI_STATUS                 Status;
++  CONST CHAR8                *Args;
++  CHAR8                      *End;
++
++  Status = gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Image);
++  if (EFI_ERROR (Status) || (Image->LoadOptions == NULL) ||
++      (Image->LoadOptionsSize != sizeof ("K60:00000"))) {
++    return FALSE;
++  }
++
++  Args = Image->LoadOptions;
++  return (CompareMem (Args, "K60:", sizeof ("K60:") - 1) == 0) &&
++         (Args[sizeof ("K60:00000") - 1] == '\0') &&
++         !RETURN_ERROR (AsciiStrDecimalToUintnS (Args + sizeof ("K60:") - 1, &End, OptionNumber)) &&
++         (*End == '\0');
++}
++
++STATIC
++EFI_STATUS
++RefreshK60BootMenu (
++  IN     EFI_HANDLE                    ImageHandle,
++  IN OUT EFI_BOOT_MANAGER_LOAD_OPTION  **BootOptions,
++  IN OUT UINTN                         *BootOptionCount,
++  IN OUT BOOT_MENU_POPUP_DATA          *BootMenuData
++  )
++{
++  FreePool (BootMenuData->PtrTokens);
++  BootMenuData->PtrTokens = NULL;
++  EfiBootManagerFreeLoadOptions (*BootOptions, *BootOptionCount);
++  HiiRemovePackages (gStringPackHandle);
++  gStringPackHandle = HiiAddPackages (&gEfiCallerIdGuid, ImageHandle, BootManagerMenuAppStrings, NULL);
++
++  EfiBootManagerRefreshAllBootOption ();
++  *BootOptions = EfiBootManagerGetLoadOptions (BootOptionCount, LoadOptionTypeBoot);
++  if (gStringPackHandle == NULL) {
++    return EFI_OUT_OF_RESOURCES;
++  }
++
++  return InitializeBootMenuData (*BootOptions, *BootOptionCount, BootMenuData);
++}
++
+ /**
+   Display the boot popup menu and allow user select boot item.
+ 
+@@ -1006,6 +1056,11 @@ BootManagerMenuEntry (
+   EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *SimpleTextOut;
+   UINTN                            BootTextColumn;
+   UINTN                            BootTextRow;
++  EFI_EVENT                        WaitEvents[2];
++  EFI_EVENT                        Timer;
++  BOOLEAN                          RefreshOnReturn;
++  UINTN                            DefaultNumber;
++  EFI_BOOT_MANAGER_LOAD_OPTION     *DefaultOption;
+ 
+   //
+   // Set Logo status invalid when boot manager menu is launched
+@@ -1106,14 +1161,57 @@ BootManagerMenuEntry (
+   //
+   DrawBootPopupMenu (&BootMenuData);
+ 
++  Timer           = NULL;
++  DefaultOption   = NULL;
++  RefreshOnReturn = GetK60DefaultOption (ImageHandle, &DefaultNumber);
++  if (RefreshOnReturn) {
++    for (Index = 0; Index < BootOptionCount; Index++) {
++      if ((BootOption[Index].OptionNumber == DefaultNumber) && !IgnoreBootOption (&BootOption[Index])) {
++        DefaultOption = &BootOption[Index];
++        break;
++      }
++    }
++
++    if ((DefaultOption != NULL) &&
++        !EFI_ERROR (gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, NULL, NULL, &Timer))) {
++      Status = gBS->SetTimer (Timer, TimerRelative, EFI_TIMER_PERIOD_SECONDS (5));
++      if (EFI_ERROR (Status)) {
++        gBS->CloseEvent (Timer);
++        Timer = NULL;
++      }
++    }
++  }
++
+   //
+   // check user input to determine want to re-draw or boot from user selected item
+   //
+   ExitApplication = FALSE;
+   while (!ExitApplication) {
+-    gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &Index);
++    WaitEvents[0] = gST->ConIn->WaitForKey;
++    WaitEvents[1] = Timer;
++    Status = gBS->WaitForEvent ((Timer != NULL) ? 2 : 1, WaitEvents, &Index);
++    if (EFI_ERROR (Status)) {
++      break;
++    }
++
++    if (Index == 1) {
++      gBS->CloseEvent (Timer);
++      Timer = NULL;
++      gST->ConOut->ClearScreen (gST->ConOut);
++      BdsSetConsoleMode (FALSE);
++      EfiBootManagerBoot (DefaultOption);
++      BdsSetConsoleMode (TRUE);
++      DrawBootPopupMenu (&BootMenuData);
++      continue;
++    }
++
+     Status = gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
+     if (!EFI_ERROR (Status)) {
++      if (Timer != NULL) {
++        gBS->CloseEvent (Timer);
++        Timer = NULL;
++      }
++
+       switch (Key.UnicodeChar) {
+         case CHAR_NULL:
+           switch (Key.ScanCode) {
+@@ -1153,6 +1251,14 @@ BootManagerMenuEntry (
+           // Back to boot manager menu again, set back to setup resolution
+           //
+           BdsSetConsoleMode (TRUE);
++          if (RefreshOnReturn) {
++            Status = RefreshK60BootMenu (ImageHandle, &BootOption, &BootOptionCount, &BootMenuData);
++            if (EFI_ERROR (Status)) {
++              ExitApplication = TRUE;
++              break;
++            }
++          }
++
+           DrawBootPopupMenu (&BootMenuData);
+           break;
+ 
+@@ -1162,10 +1268,18 @@ BootManagerMenuEntry (
+     }
+   }
+ 
++  if (Timer != NULL) {
++    gBS->CloseEvent (Timer);
++  }
++
+   EfiBootManagerFreeLoadOptions (BootOption, BootOptionCount);
+-  FreePool (BootMenuData.PtrTokens);
++  if (BootMenuData.PtrTokens != NULL) {
++    FreePool (BootMenuData.PtrTokens);
++  }
+ 
+-  HiiRemovePackages (gStringPackHandle);
++  if (gStringPackHandle != NULL) {
++    HiiRemovePackages (gStringPackHandle);
++  }
+ 
+   return Status;
+ }
+diff --git a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf
+index 3dee2480d0..a096259950 100644
+--- a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf
++++ b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf
+@@ -34,6 +34,7 @@
+   MdeModulePkg/MdeModulePkg.dec
+ 
+ [LibraryClasses]
++  BaseLib
+   HiiLib
+   DebugLib
+   UefiLib
+@@ -46,6 +47,7 @@
+ 
+ [Protocols]
+   gEfiBootLogoProtocolGuid                      ## SOMETIMES_CONSUMES
++  gEfiLoadedImageProtocolGuid                   ## CONSUMES
+   gEfiLoadedImageDevicePathProtocolGuid         ## CONSUMES
+ 
+ [Pcd]

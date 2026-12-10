@@ -13,7 +13,56 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
+#include <Protocol/BlockIo.h>
 #include <Protocol/LoadedImage.h>
+#include <Protocol/MondrianUsbHost.h>
+#include <Protocol/Usb2HostController.h>
+
+STATIC
+EFI_STATUS
+RescanUsbStorage (
+  VOID
+  )
+{
+  MONDRIAN_USB_HOST_PROTOCOL  *UsbHost;
+  EFI_HANDLE                  Controller;
+  EFI_HANDLE                  *Disks;
+  UINTN                       Count;
+  EFI_STATUS                  Status;
+
+  Status = gBS->LocateProtocol (&gMondrianUsbHostProtocolGuid, NULL, (VOID **)&UsbHost);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = UsbHost->GetController (UsbHost, &Controller);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Print (L"K60 UEFI USB host: Success\r\n");
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Disks);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = EFI_NOT_FOUND;
+  for (UINTN Index = 0; Index < Count; Index++) {
+    EFI_HANDLE                Host;
+    EFI_DEVICE_PATH_PROTOCOL  *Path;
+
+    Path = DevicePathFromHandle (Disks[Index]);
+    if ((Path != NULL) &&
+        !EFI_ERROR (gBS->LocateDevicePath (&gEfiUsb2HcProtocolGuid, &Path, &Host)) &&
+        (Host == Controller)) {
+      Status = EFI_SUCCESS;
+      break;
+    }
+  }
+
+  FreePool (Disks);
+  return Status;
+}
 
 STATIC
 EFI_STATUS
@@ -83,6 +132,14 @@ MondrianBootActionsEntry (
     case MondrianBootActionUfsDiagnostics:
       Status = RunUfsDiagnostics (ImageHandle, Image->DeviceHandle);
       Print (L"\r\nK60 UFS diagnostics: %r\r\n", Status);
+      break;
+    case MondrianBootActionUsbRescan:
+      Status = RescanUsbStorage ();
+      if (!EFI_ERROR (Status)) {
+        return EFI_SUCCESS;
+      }
+
+      Print (L"USB storage scan: %r\r\n", Status);
       break;
     default:
       return EFI_INVALID_PARAMETER;

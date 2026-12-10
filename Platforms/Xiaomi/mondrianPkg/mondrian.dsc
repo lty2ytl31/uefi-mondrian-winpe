@@ -231,7 +231,8 @@
 [PcdsFixedAtBuild]
   gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x03
 !if $(MONDRIAN_WINPE) == 1
-  gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|5
+  # The native Boot Manager owns the WinPE countdown.
+  gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|0
 !endif
   # K60 bring-up: ERROR only. DEBUG_LOAD (0x4) makes DxeCore print one
   # "Loading driver at 0x... EntryPoint=0x..." line per image, which scrolls

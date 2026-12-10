@@ -1,2 +1,3 @@
 # Preserve the CRLF context in the patch against the pinned Mu checkout.
 Resources/MuPatches/K60-Ufs-Handoff.patch -text
+Resources/MuPatches/K60-Native-Boot-Menu.patch -text whitespace=cr-at-eol,-blank-at-eol
