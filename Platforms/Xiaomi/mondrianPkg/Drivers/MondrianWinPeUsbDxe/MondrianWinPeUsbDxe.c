@@ -7,15 +7,21 @@
 #include <PiDxe.h>
 
 #include <Library/ArmSmmuDetachLib.h>
+#include <Library/DevicePathLib.h>
 #include <Library/DxeServicesLib.h>
+#include <Library/FileHandleLib.h>
 #include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/NonDiscoverableDeviceRegistrationLib.h>
+#include <Library/PrintLib.h>
 #include <Library/TimerLib.h>
+#include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Protocol/AcpiTable.h>
 #include <Protocol/MondrianUsbHost.h>
+#include <Protocol/PlatformBootManager.h>
+#include <Protocol/SimpleFileSystem.h>
 #include <Protocol/Usb2HostController.h>
 
 // linux-mondrian: sm8450.dtsi (usb_1), gcc-sm8450.c (usb30_prim).
@@ -406,6 +412,126 @@ GetUsbController (
 STATIC MONDRIAN_USB_HOST_PROTOCOL  mUsbHost = { GetUsbController };
 
 STATIC
+BOOLEAN
+IsUsbBootFile (
+  IN EFI_DEVICE_PATH_PROTOCOL  *Path
+  )
+{
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *FileSystem;
+  EFI_FILE_PROTOCOL                *Root;
+  EFI_FILE_PROTOCOL                *File;
+  EFI_FILE_INFO                    *Info;
+  EFI_HANDLE                       Volume;
+  EFI_STATUS                       Status;
+  BOOLEAN                          Valid;
+
+  Status = gBS->LocateDevicePath (&gEfiSimpleFileSystemProtocolGuid, &Path, &Volume);
+  if (EFI_ERROR (Status) || (DevicePathType (Path) != MEDIA_DEVICE_PATH) ||
+      (DevicePathSubType (Path) != MEDIA_FILEPATH_DP)) {
+    return FALSE;
+  }
+
+  Status = gBS->HandleProtocol (Volume, &gEfiSimpleFileSystemProtocolGuid, (VOID **)&FileSystem);
+  if (EFI_ERROR (Status) || EFI_ERROR (FileSystem->OpenVolume (FileSystem, &Root))) {
+    return FALSE;
+  }
+
+  Status = Root->Open (Root, &File, ((FILEPATH_DEVICE_PATH *)Path)->PathName, EFI_FILE_MODE_READ, 0);
+  Root->Close (Root);
+  if (EFI_ERROR (Status)) {
+    return FALSE;
+  }
+
+  Info = FileHandleGetInfo (File);
+  File->Close (File);
+  if (Info == NULL) {
+    return FALSE;
+  }
+
+  Valid = ((Info->Attribute & EFI_FILE_DIRECTORY) == 0) && (Info->FileSize != 0);
+  FreePool (Info);
+  return Valid;
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+RefreshUsbBootOptions (
+  IN  CONST EFI_BOOT_MANAGER_LOAD_OPTION  *BootOptions,
+  IN  CONST UINTN                         BootOptionsCount,
+  OUT EFI_BOOT_MANAGER_LOAD_OPTION        **UpdatedBootOptions,
+  OUT UINTN                               *UpdatedBootOptionCount
+  )
+{
+  EFI_BOOT_MANAGER_LOAD_OPTION  *Options;
+  UINTN                         Count;
+  EFI_STATUS                    Status;
+
+  if ((mController == NULL) || (BootOptionsCount == 0)) {
+    return EFI_UNSUPPORTED;
+  }
+
+  Options = AllocateZeroPool (BootOptionsCount * sizeof (*Options));
+  if (Options == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  Count = 0;
+  for (UINTN Index = 0; Index < BootOptionsCount; Index++) {
+    CONST EFI_BOOT_MANAGER_LOAD_OPTION *Original = &BootOptions[Index];
+    EFI_DEVICE_PATH_PROTOCOL           *Path     = Original->FilePath;
+    EFI_DEVICE_PATH_PROTOCOL           *FilePath = NULL;
+    EFI_DEVICE_PATH_PROTOCOL           *Next;
+    EFI_HANDLE                         Host;
+    CHAR16                             Description[72];
+    CHAR16                             *Title = Original->Description;
+
+    if (!EFI_ERROR (gBS->LocateDevicePath (&gEfiUsb2HcProtocolGuid, &Path, &Host)) &&
+        (Host == mController)) {
+      FilePath = EfiBootManagerGetNextLoadOptionDevicePath (Original->FilePath, NULL);
+      while ((FilePath != NULL) && !IsUsbBootFile (FilePath)) {
+        Next = EfiBootManagerGetNextLoadOptionDevicePath (Original->FilePath, FilePath);
+        FreePool (FilePath);
+        FilePath = Next;
+      }
+
+      if (FilePath == NULL) {
+        continue;
+      }
+
+      UnicodeSPrint (Description, sizeof (Description), L"USB boot: %s", Title);
+      Title = Description;
+    }
+
+    // Preserve BDS's auto-created marker so removal is reflected on a rescan.
+    Status = EfiBootManagerInitializeLoadOption (
+               &Options[Count], Original->OptionNumber, Original->OptionType, Original->Attributes,
+               Title, (FilePath != NULL) ? FilePath : Original->FilePath,
+               Original->OptionalData, Original->OptionalDataSize
+               );
+    if (FilePath != NULL) {
+      FreePool (FilePath);
+    }
+
+    if (EFI_ERROR (Status)) {
+      EfiBootManagerFreeLoadOptions (Options, Count);
+      return Status;
+    }
+
+    Count++;
+  }
+
+  *UpdatedBootOptions     = Options;
+  *UpdatedBootOptionCount = Count;
+  return EFI_SUCCESS;
+}
+
+STATIC EDKII_PLATFORM_BOOT_MANAGER_PROTOCOL mUsbBootOptions = {
+  EDKII_PLATFORM_BOOT_MANAGER_PROTOCOL_REVISION,
+  RefreshUsbBootOptions
+};
+
+STATIC
 VOID
 EFIAPI
 PrepareWinPeUsb (
@@ -455,6 +581,8 @@ MondrianWinPeUsbEntry (
                   &ImageHandle,
                   &gMondrianUsbHostProtocolGuid,
                   &mUsbHost,
+                  &gEdkiiPlatformBootManagerProtocolGuid,
+                  &mUsbBootOptions,
                   NULL
                   );
   if (EFI_ERROR (Status)) {

@@ -19,6 +19,9 @@
   gKeypadDeviceProtocolGuid           = { 0xA412C1AC, 0x0295, 0x4AE3, { 0xB5, 0x9F, 0x52, 0x23, 0x1F, 0x26, 0x55, 0x4D } }
   gMondrianUsbHostProtocolGuid        = { 0xB518AEFD, 0x892C, 0x4139, { 0xAD, 0xBD, 0xBB, 0xDE, 0x5B, 0x31, 0xEB, 0x40 } }
 
+[LibraryClasses]
+  ConsoleScaleLib|Include/Library/ConsoleScaleLib.h
+
 [PcdsFeatureFlag]
   gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeBoot|FALSE|BOOLEAN|0x0000A800
   gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs|FALSE|BOOLEAN|0x0000A801

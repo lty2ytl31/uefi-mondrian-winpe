@@ -20,11 +20,15 @@
 
 [LibraryClasses]
   ArmSmmuDetachLib
+  DevicePathLib
   DxeServicesLib
+  FileHandleLib
   IoLib
   MemoryAllocationLib
   NonDiscoverableDeviceRegistrationLib
+  PrintLib
   TimerLib
+  UefiBootManagerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   UefiLib
@@ -34,7 +38,9 @@
   gMondrianWinPeUsbAcpiFileGuid
 
 [Protocols]
+  gEdkiiPlatformBootManagerProtocolGuid
   gEfiAcpiTableProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
   gEfiUsb2HcProtocolGuid
   gMondrianUsbHostProtocolGuid
 
