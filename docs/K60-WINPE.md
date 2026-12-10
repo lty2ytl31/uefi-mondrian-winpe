@@ -247,6 +247,21 @@ fastboot boot out/mondrian-winpe-usb.img
 键盘输入、鼠标移动与点击、U 盘读取以及 VBUS 供电仍待实机验证。
 [BYDJ PE 官方发布](https://github.com/bydjpe-support/BYDJPE/releases/tag/20261112)
 
+### UEFI 启动项菜单
+
+WinPE 固件在启动系统前显示 `K60 UEFI Boot Menu`。默认项是 **BYDJ PE**，
+5 秒内没有选择操作时会自动启动。按音量上或音量下移动光标并暂停倒计时，
+按电源键确认。已连接的 UEFI 键盘也可以用方向键和 Enter 操作。
+
+菜单显示已启用的普通 UEFI 启动项。启用 `MONDRIAN_UEFI_UFS=1` 时还会显示
+`UFS diagnostics (read-only)`，用于运行六个 LUN 的 GPT 检查。读完诊断页后，
+按电源键回到菜单。启动项失败返回时，菜单会保留选择并显示错误。
+设置了一次性 `BootNext` 时，由标准 UEFI BDS 处理该次启动。
+
+按键与倒计时沿用仓库内的菜单逻辑和 K60 实体按键映射。
+[菜单参考](../Platforms/Xiaomi/UniXNUPkg/Library/UniXNULib/Menu.c#L150) ·
+[K60 按键映射](../Silicon/Qualcomm/QcomPkg/Library/K60KeypadDeviceLib/K60KeypadDeviceLib.c#L389)
+
 ### Ventoy U 盘启动
 
 使用 Ventoy 时，ARM64 USB 启动入口为 `\EFI\BOOT\BOOTAA64.EFI`。
