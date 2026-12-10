@@ -51,7 +51,9 @@
 
 #include <Uefi.h>
 #include <Library/DebugLib.h>
+#include <Library/K60BootMode.h>
 #include <Library/KeypadDeviceLib.h>
+#include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/SimpleTextInEx.h>
@@ -60,12 +62,21 @@
 // SPMI PMIC arbiter (live FDT).
 //
 #define SPMI_CORE_PA    0x0C400000u
+#define SPMI_CONFIG_PA  0x0C42D000u
 #define SPMI_OBS_PA     0x0C440000u
+#define SPMI_WRITE_PA   0x0C500000u
 
 #define SPMI_MAP_BASE   0x2000u     /* core-relative map table offset */
 #define SPMI_APID_COUNT 758u        /* boot39: version 70000000        */
 #define SPMI_OBS_STRIDE 0x20u       /* per-apid observer channel stride */
 #define SPMI_NO_APID    0xFFFFu
+#define SPMI_WRITE_STRIDE  0x1000u
+#define SPMI_OWNER_MASK    0x7u
+#define SPMI_VERSION_MASK  0xF0000000u
+#define SPMI_VERSION_7     0x70000000u
+#define SPMI_FEATURES_REG  0x4u
+#define SPMI_FEATURES_APIDS_MASK  0x7FFu
+#define SPMI_MAX_APIDS    1024u
 
 /* Arbiter command opcodes (drivers/spmi/spmi-pmic-arb.c enum). */
 #define ARB_OP_EXT_READL 1u
@@ -82,6 +93,12 @@
    Xiaomi sm8450-family kernel writes 0x77665500 for cmd "bootloader". */
 #define IMEM_RESTART_REASON_PA    0x146AA65Cu
 #define RESTART_REASON_BOOTLOADER 0x77665500u
+
+// linux-mondrian: pmk8350.dtsi uses SDAM 2 at SID 0, 0x7148[7:1].
+#define PPID_PMK8350_SDAM_2     0x071u
+#define SDAM_REBOOT_MODE_REG    0x48u
+#define SDAM_REBOOT_MODE_MASK   0xFEu
+#define SDAM_BOOTLOADER_MODE    (0x02u << 1)
 
 //
 // Auto-reset window. KeypadDxe polls at 50 Hz; warn at 50 s, reset at
@@ -205,6 +222,93 @@ FindApid (
   }
 
   return SPMI_NO_APID;
+}
+
+STATIC
+EFI_STATUS
+SpmiWrite8 (
+  IN UINT16  Apid,
+  IN UINT8   Reg,
+  IN UINT8   Value
+  )
+{
+  UINT32  Offset;
+  UINT32  Status;
+
+  Offset = SPMI_WRITE_STRIDE * Apid;
+  Wr32 (SPMI_WRITE_PA, Offset + 0x10u, Value);
+  // PMIC Arbiter EXT_WRITEL has opcode zero and a byte count of zero for one byte.
+  Wr32 (SPMI_WRITE_PA, Offset, (UINT32)Reg << 4);
+
+  for (UINTN Spin = 0; Spin < 1000; Spin++) {
+    Status = Rd32 (SPMI_WRITE_PA, Offset + 0x08u);
+    if ((Status & 1u) != 0) {
+      return ((Status & 0x0Eu) != 0) ? EFI_DEVICE_ERROR : EFI_SUCCESS;
+    }
+
+    MicroSecondDelay (1);
+  }
+
+  return EFI_TIMEOUT;
+}
+
+EFI_STATUS
+EFIAPI
+K60ResetToFastboot (
+  VOID
+  )
+{
+  UINT16      Apid;
+  UINT32      Count;
+  UINT8       Previous;
+  UINT8       Requested;
+  UINT8       ReadBack;
+  EFI_STATUS  Status;
+
+  if ((Rd32 (SPMI_CORE_PA, 0) & SPMI_VERSION_MASK) != SPMI_VERSION_7) {
+    return EFI_UNSUPPORTED;
+  }
+
+  Count = Rd32 (SPMI_CORE_PA, SPMI_FEATURES_REG) & SPMI_FEATURES_APIDS_MASK;
+  if (Count > SPMI_MAX_APIDS) {
+    return EFI_UNSUPPORTED;
+  }
+
+  // The v7 write channel is usable only for an APID owned by apps EE 0.
+  for (Apid = 0; Apid < Count; Apid++) {
+    UINT32 Map = Rd32 (SPMI_CORE_PA, SPMI_MAP_BASE + 4u * Apid);
+
+    if ((((Map >> 8) & 0xFFFu) == PPID_PMK8350_SDAM_2) &&
+        ((Rd32 (SPMI_CONFIG_PA, 4u * Apid) & SPMI_OWNER_MASK) == 0)) {
+      break;
+    }
+  }
+  if (Apid == Count) {
+    return EFI_NOT_FOUND;
+  }
+
+  Status = SpmiRead8 (Apid, SDAM_REBOOT_MODE_REG, &Previous);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Requested = (Previous & ~SDAM_REBOOT_MODE_MASK) | SDAM_BOOTLOADER_MODE;
+  Status = SpmiWrite8 (Apid, SDAM_REBOOT_MODE_REG, Requested);
+  if (!EFI_ERROR (Status)) {
+    Status = SpmiRead8 (Apid, SDAM_REBOOT_MODE_REG, &ReadBack);
+  }
+
+  if (!EFI_ERROR (Status)) {
+    if (ReadBack == Requested) {
+      gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+    }
+
+    Status = EFI_DEVICE_ERROR;
+  }
+
+  // Restore the previous reason if verification or the reset failed.
+  SpmiWrite8 (Apid, SDAM_REBOOT_MODE_REG, Previous);
+  return Status;
 }
 
 /**

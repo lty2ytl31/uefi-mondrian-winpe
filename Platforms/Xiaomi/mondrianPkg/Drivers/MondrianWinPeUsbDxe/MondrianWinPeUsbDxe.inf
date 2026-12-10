@@ -13,7 +13,9 @@
 
 [Packages]
   MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
   QcomPkg/QcomPkg.dec
+  SiliciumPkg/SiliciumPkg.dec
   mondrianPkg/mondrian.dec
 
 [LibraryClasses]
@@ -21,6 +23,7 @@
   DxeServicesLib
   IoLib
   MemoryAllocationLib
+  NonDiscoverableDeviceRegistrationLib
   TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
@@ -32,6 +35,7 @@
 
 [Protocols]
   gEfiAcpiTableProtocolGuid
+  gMondrianUsbHostProtocolGuid
 
 [Depex]
   gEfiAcpiTableProtocolGuid
