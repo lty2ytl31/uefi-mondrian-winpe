@@ -88,7 +88,9 @@
 
 // Keep the xHCI register window in sync with WinPeUsb.asl.
 #define XHCI_REG_SIZE               0x8000
+#define XHCI_HCSPARAMS1             0x04
 #define XHCI_HCCPARAMS1             0x10
+#define XHCI_HCCPARAMS1_PPC         BIT3
 #define XHCI_DBOFF                  0x14
 #define XHCI_RTSOFF                 0x18
 #define XHCI_USBCMD                 0x00
@@ -97,6 +99,11 @@
 #define XHCI_INTERRUPTS_ENABLE      BIT2
 #define XHCI_HALTED                 BIT0
 #define XHCI_CONTROLLER_NOT_READY   BIT11
+#define XHCI_PORTSC_BASE            0x400
+#define XHCI_PORTSC_STRIDE          0x10
+#define XHCI_PORTSC_OVERCURRENT     BIT3
+#define XHCI_PORTSC_POWER           BIT9
+#define XHCI_PORTSC_RW_STICKY       (BIT5 | BIT6 | BIT7 | BIT8 | BIT9 | BIT14 | BIT15 | BIT25 | BIT26 | BIT27)
 #define USB_DMA_STREAM_ID           0
 
 #define USB_POLL_STEP_US            10
@@ -365,6 +372,38 @@ PrepareUsbHost (
 }
 
 STATIC
+VOID
+EnableXhciRootPortPower (
+  VOID
+  )
+{
+  UINT32   Ports;
+  UINT32   FirstPort;
+  BOOLEAN  Switchable;
+
+  Ports      = MmioRead32 (DWC3_BASE + XHCI_HCSPARAMS1) >> 24;
+  FirstPort  = (MmioRead32 (DWC3_BASE) & 0xFF) + XHCI_PORTSC_BASE;
+  Switchable = (MmioRead32 (DWC3_BASE + XHCI_HCCPARAMS1) & XHCI_HCCPARAMS1_PPC) != 0;
+  if (Ports > (XHCI_REG_SIZE - FirstPort) / XHCI_PORTSC_STRIDE) {
+    return;
+  }
+
+  Print (L"xHCI root port power control: %s\r\n", Switchable ? L"supported" : L"fixed");
+  for (UINT32 Index = 0; Index < Ports; Index++) {
+    UINTN  Register = DWC3_BASE + FirstPort + Index * XHCI_PORTSC_STRIDE;
+    UINT32 State    = MmioRead32 (Register);
+
+    if (Switchable && ((State & (XHCI_PORTSC_POWER | XHCI_PORTSC_OVERCURRENT)) == 0)) {
+      // Preserve sticky fields and leave write-one-to-clear status bits alone.
+      MmioWrite32 (Register, (State & XHCI_PORTSC_RW_STICKY) | XHCI_PORTSC_POWER);
+      State = MmioRead32 (Register);
+    }
+
+    Print (L"xHCI port %u PORTSC: %08x\r\n", Index + 1, State);
+  }
+}
+
+STATIC
 EFI_STATUS
 EFIAPI
 GetUsbController (
@@ -403,6 +442,8 @@ GetUsbController (
     return Status;
   }
 
+  // Mu's xHCI driver ignores PortPower. Set PP after the controller reset.
+  EnableXhciRootPortPower ();
   // Allow the USB bus to identify storage behind an attached hub.
   gBS->Stall (1500000);
   *Controller = mController;
