@@ -1,0 +1,254 @@
+# Redmi K60 ARM64 WinPE
+
+WinPE 模式使用 K60 的 ABL、BootShim、帧缓冲和实体按键。固件从 ABL
+交给它的只读 GPT 内存盘中的 FAT32 EFI 系统分区启动 ARM64 Windows
+Boot Manager。FADT 和 GTDT 来自同为 SM8475 的 Palima 包。
+
+完整八核表在实机上启动到了 Windows 内核，随后触发
+MULTIPROCESSOR_CONFIGURATION_NOT_SUPPORTED（0x3E）。当前调试版本的
+DSDT 和 MADT 仅枚举启动核心 CPU0，并保留 GICv3 和 ITS。
+[Microsoft 停止代码文档](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/bug-check-0x3e--multiprocessor-configuration-not-supported)
+
+2026-12-10，Redmi K60 实机通过 fastboot 临时启动单核镜像，用户确认
+进入了 ARM64 WinPE 命令提示符。对应产物为 out/mondrian-winpe.img，
+校验值保存在 out/mondrian-winpe.sha256。
+
+板级核对使用 [linux-mondrian 的设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian.dts)
+及其 SM8450 SoC 描述。CPU MPIDR、GICD、GICR、ITS、定时器中断和 PSCI
+调用方式均与所选 ACPI 表核对过。后续接入 UFS 时要使用 K60 的
+SM8475 PHY（0x01d80000）、GPIO 210 和板级电源配置。
+
+## 构建
+
+在已准备 Mu 构建依赖的仓库根目录运行。
+
+~~~sh
+stuart_build -c Platforms/Xiaomi/mondrianPkg/DeviceBuild.py \
+  TARGET=DEBUG FD_BASE=0xA7400000 FD_SIZE=0x300000 FD_BLOCKS=0x300 \
+  DEVICE_MODEL=0 ENABLE_SECUREBOOT=0 MONDRIAN_WINPE=1
+~~~
+
+用 Microsoft ADK 的 ARM64 WinPE 媒体目录打包，需要 Python 3.11 以上、
+mtools 和 sgdisk。脚本使用该目录的 EFI、Boot 和 sources/boot.wim。首次验证使用
+ADK 2004 的 ARM64 WinPE，以适应 K60 的 ABL 暂存空间。
+[Microsoft ADK 下载](https://learn.microsoft.com/en-us/windows-hardware/get-started/adk-install)
+
+~~~sh
+python3 scripts/build-winpe-bootimg.py --media out/winpe-media
+~~~
+
+## 实机验收
+
+将已解锁的 K60 进入 bootloader fastboot。以下命令临时加载镜像。
+
+~~~sh
+fastboot getvar product
+fastboot boot out/mondrian-winpe.img
+~~~
+
+- `K60 WinPE: RAM disk unavailable` 表示需要检查 ABL 传入的 initrd 地址和大小。
+- `K60 WinPE: no EFI boot volume on the RAM disk` 表示固件找到了内存盘，
+  EFI 系统分区尚未挂载。
+- `K60 WinPE: loading \EFI\BOOT\BOOTAA64.EFI` 表示 UEFI 已找到 FAT 和 ACPI，
+  正在尝试启动 Windows Boot Manager。
+- WinPE 命令提示符出现后，运行 `ver` 即可确认已经进入 Windows。
+
+UEFI 启动失败后将停在错误画面。记录最后几行，长按电源键和音量减键可返回
+bootloader fastboot。
+
+## UFS 只读测试
+
+UFS 测试版用独立的 ACPI SSDT 把控制器交给 WinPE 自带的 StorUFS。
+硬件 ID、控制器窗口和中断沿用同 SoC 的 Nothing Phone (2) 描述，并与
+K60 设备树中的 UFS 控制器地址和 SPI 265 核对。
+[Pong 的 UFS ACPI](https://github.com/Project-Silicium/Silicium-ACPI/blob/d95abf48088db3ee186d9c218d924fdfecd0673d/Platforms/Nothing/pong/Decompiled/DSDT.dsl#L59-L98)
+[K60 的 UFS 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-ufs.dtsi)
+
+打包工具在临时 WIM 副本里预设 SAN OfflineAll 和禁用自动挂载。
+测试程序启动后确认 WinPE 策略和每个 UFS 磁盘的离线、只读属性。
+读取测试查询分区表，并尝试读 LBA 1。结果直接显示在 WinPE 命令提示符。
+[Microsoft SAN 策略](https://learn.microsoft.com/en-us/windows/win32/api/vds/ne-vds-vds_san_policy)
+
+在基本工具之外，需要 ARM64 LLVM-MinGW、wimlib 和 Python hivex。
+
+~~~sh
+stuart_build -c Platforms/Xiaomi/mondrianPkg/DeviceBuild.py \
+  TARGET=DEBUG FD_BASE=0xA7400000 FD_SIZE=0x300000 FD_BLOCKS=0x300 \
+  DEVICE_MODEL=0 ENABLE_SECUREBOOT=0 MONDRIAN_WINPE=1 MONDRIAN_WINPE_UFS=1
+
+mkdir -p out
+aarch64-w64-mingw32-clang -std=c11 -O2 -static \
+  -o out/k60-ufs-read.exe scripts/winpe-ufs-probe.c \
+  -lsetupapi -lcfgmgr32 -ladvapi32 -luser32
+
+python3 scripts/build-winpe-bootimg.py --media out/winpe-media \
+  --ufs-probe out/k60-ufs-read.exe
+fastboot boot out/mondrian-winpe-ufs.img
+~~~
+
+### 实机排查记录
+
+- 使用同一份只读测试 WIM，关闭 UFS SSDT 后进入 WinPE。策略检查通过，探测程序报告 0 块 UFS 磁盘。
+- 加载 UFS SSDT 和 StorUFS 后重启。测试镜像在 WinPE 默认启动项设置
+  `nocrashautoreboot` 后仍重启。[Microsoft BCD 启动选项](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/bcdedit--set)
+- 保留 UFS SSDT，禁用 StorUFS 服务并从测试 WIM 移除驱动副本后，实机再次进入 WinPE。
+  这把故障缩小到 StorUFS 的控制器接管流程。
+- UFS 固件在启动 Windows 前读取 GCC、UFSHCI 和 APPS SMMU 寄存器，把采样值写入
+  `K6UF` ACPI 表。WinPE 探测程序放大命令行字体，再显示固件采样和控制器状态。
+  大字诊断产物为 `out/ufs-work/winpe-ufs-handoff.img`，其 WIM 禁用了 StorUFS。
+  [SM8475 GCC 寄存器定义](https://github.com/torvalds/linux/blob/master/drivers/clk/qcom/gcc-sm8450.c)
+  [SMMU 寄存器定义](https://github.com/torvalds/linux/blob/master/drivers/iommu/arm/arm-smmu/arm-smmu.h)
+- 实机大字版显示 `ACPI\QCOM24A5\0`，设备状态为 `CM_PROB_DISABLED_SERVICE`（32）。
+  UFSHCI 版本为 `0x300`，`HCS=0x10f`，`HCE=1`，传输门铃为 0。
+  APPS SMMU 的 `sCR0=0x00200406` 启用未匹配流故障，UFS 的 `SID 0xe0` 没有匹配项。
+- 测试固件在 WinPE UFS 模式为 `SID 0xe0` 建立精确的 DMA 恒等映射。
+  若 S2CR 拒绝原生直通，使用未被其他流占用且未启用转换的上下文 bank。
+  [Linux Qualcomm SMMU 配置](https://github.com/torvalds/linux/blob/master/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c)
+
+### 实机只读验收
+
+2026-12-10，K60 通过 fastboot 临时启动 DMA 修复版，进入 ARM64 WinPE 命令提示符。
+实机显示 SMMU 流 `0xe0` 有一个匹配项，`SMR=0x800000e0`，
+`S2CR=0x0000004a`，即使用上下文 bank 74。StorUFS 控制器的 problem code 为 0。
+
+WinPE 显示 `OfflineAll` 已启用且自动挂载已禁用。六个 UFS 逻辑盘均处于离线、
+只读状态。逻辑扇区均为 4096 字节，全部查询到 GPT，并从 LBA 1 读出 GPT 头。
+
+| 实机磁盘号 | 容量（字节） | GPT 条目数 | LBA 1 |
+| --- | ---: | ---: | --- |
+| PhysicalDrive0 | 508,773,269,504 | 37 | GPT 头 |
+| PhysicalDrive1 | 16,777,216 | 5 | GPT 头 |
+| PhysicalDrive2 | 16,777,216 | 5 | GPT 头 |
+| PhysicalDrive3 | 33,554,432 | 5 | GPT 头 |
+| PhysicalDrive4 | 2,923,429,888 | 76 | GPT 头 |
+| PhysicalDrive5 | 33,554,432 | 6 | GPT 头 |
+
+验收镜像为 `out/mondrian-winpe-ufs.img`，SHA-256 见
+`out/mondrian-winpe-ufs.sha256`。该镜像的 WinPE BCD 启用
+`nocrashautoreboot`。实测照片和 fastboot 日志分别位于
+`out/ufs-work/k60-winpe-ufs-read.jpg` 和 `out/ufs-work/fastboot-winpe-ufs-dma.log`。
+本次实测只执行临时启动和读取。
+
+## UEFI 阶段只读 UFS
+
+`MONDRIAN_UEFI_UFS=1` 生成独立的固件探测版。K60 的 MMIO 主控驱动复用 ABL
+已启动的 UFS 链路，经 Mu 的 UfsPassThruDxe 枚举普通 LUN，再发布只读
+`EFI_BLOCK_IO_PROTOCOL`。平台沿用 WinPE 验证过的 SID `0xe0` 映射。
+主控驱动对缓存执行 DMA 同步，提交 UTP 请求前检查请求方向和只读指令白名单。
+[EDK2 UFS 驱动堆栈](https://edk2.groups.io/g/devel/topic/questions_doubts_about_ufs/80141716)
+
+Nothing Phone (2) 的同 SoC 参考固件在 UFS 交接时唤醒设备，见
+`Binaries/pong/README.md` 的 UFSDxe 一节。K60 的探测版通过
+`UfsHostControllerPlatform.h` 的 `SkipHceReenable` 和 `SkipLinkStartup`
+保留实机可用的 HCE 与链路。该驱动使用模块专用的 IoMmuLibNull，
+以便在使用 SEC 阶段恒等映射的固件上完成 DXE 调度。
+
+探测版将 `UfsPassThruDxe` 加入 DXE 的 a priori 列表，在 BDS 连接 UFS 主控前
+注册驱动绑定。K60 的 `K60-Ufs-Handoff.patch` 在验证 ABL 交接状态后直接访问已初始化的设备。
+实机的 `READ CAPACITY` 返回 `02/04/02` 时，设备需要先恢复到活动电源状态。
+参照 K60 内核，用无数据的 `START STOP UNIT` 向 UFS 设备 W-LUN `0xd0` 请求 `Active`。
+主控仅允许这个电源命令、NOP、读取类 SCSI 命令和只读查询。查询使用 `DMA_NONE`，对应
+`ufshcd_compose_devman_upiu()` 的 UTP 描述符。ABL 交接路径对普通 LUN 发出标准
+`INQUIRY`，随后用 `READ CAPACITY` 确认容量和扇区大小，再发布只读磁盘句柄。
+诊断页会提示绑定是否注册，并在探测失败时显示 UFS 日志。
+[UEFI PI 1.9 DXE 调度顺序](https://uefi.org/specs/PI/1.9/V2_DXE_Dispatcher.html#the-a-priori-file)
+[linux-mondrian UFS 查询描述符](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/ufs/core/ufshcd.c#L2917)
+[linux-mondrian START STOP UNIT](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/ufs/core/ufshcd.c#L10058)
+[linux-mondrian SCSI LUN 探测](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/scsi/scsi_scan.c#L646)
+
+在已配置 Stuart 外部依赖的环境中，从仓库根目录构建并打包独立 fastboot 镜像。
+`DeviceBuild.py` 会在构建 `MONDRIAN_UEFI_UFS=1` 时应用 `K60-Ufs-Handoff.patch`。
+
+~~~sh
+stuart_build -c Platforms/Xiaomi/mondrianPkg/DeviceBuild.py \
+  TARGET=DEBUG FD_BASE=0xA7400000 FD_SIZE=0x300000 FD_BLOCKS=0x300 \
+  DEVICE_MODEL=0 ENABLE_SECUREBOOT=0 MONDRIAN_UEFI_UFS=1
+
+mkdir -p out/uefi-ufs
+cat BootShim/BootShim.bin Build/mondrianUefiUfsPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd \
+  | gzip -n -9 > out/uefi-ufs/kernel
+cat Resources/DTBs/mondrian.dtb >> out/uefi-ufs/kernel
+python3 Resources/Scripts/mkbootimg.py --header_version 4 \
+  --kernel out/uefi-ufs/kernel --output out/uefi-ufs/mondrian-uefi-ufs-ro.img
+fastboot boot out/uefi-ufs/mondrian-uefi-ufs-ro.img
+~~~
+
+本次 VMware 环境里的 Stuart 缺少 `mu_nasm` 外部依赖。实测镜像使用已有的
+CLANGPDB 工具链直接运行 EDK II `build`。直接构建时，先在 `Mu_Basecore` 应用
+`Resources/MuPatches/K60-Ufs-Handoff.patch`，然后传入同样的板级参数。
+
+探测程序在 UEFI 中校验各 LUN 的主备 GPT 头和条目数组的 CRC32，再检查
+主盘的 `userdata` 分区是否由 PartitionDxe 暴露为只读 Block I/O。
+
+### 实机结果
+
+2026-12-10，K60 通过 `fastboot boot` 临时启动后报告 `UFS LUNs: 6. GPT verified: 6.`
+LUN 0–5 均为只读，逻辑块大小为 4096 字节，主备 GPT 的头和条目数组均通过 CRC32 校验。
+六盘的容量与 GPT 条目数和前面的 WinPE 实测表一致。LUN 0 为 508,773,269,504 字节，
+有 37 个分区。PartitionDxe 发布了 `userdata` 的只读分区句柄，范围为
+4 KiB LBA `3115520–124212216`，与 Linux 下的只读布局一致。
+
+验收镜像为 `out/uefi-ufs/mondrian-uefi-ufs-ro-inquiry-luns.img`，同目录保存了
+对应的 `.sha256`、`fastboot-inquiry-luns.log` 和 `k60-uefi-ufs-gpt-success.jpg`。
+实测只执行临时启动和读取。当前 GPT 中没有 ESP。
+
+### 从 userdata 启动 BYDJ PE
+
+2026-12-10，K60 从内置 UFS 的 `userdata` 启动到 BYDJ PE V0.0.3 ARM64 图形桌面。
+此版本基于 Windows 10 22H2（19045.3803）。`userdata` 分区内的 FAT32 启动卷为 704 MiB，
+使用 4096 字节逻辑扇区，包含官方模板的引导文件和完整的 `sources/boot.wim`。
+实测前已按授权覆盖其中的 Debian Btrfs 卷。写入目标为 `userdata`，GPT 布局沿用原布局。
+[BYDJ PE 官方发布](https://github.com/bydjpe-support/BYDJPE/releases/tag/20261112)
+
+构建时同时启用 `MONDRIAN_WINPE=1` 和 `MONDRIAN_UEFI_UFS=1`，固件输出到
+`Build/mondrianUefiUfsWinPePkg`。UEFI 以只读方式连接 LUN 0 的 `userdata`，直接加载
+`\EFI\BOOT\BOOTAA64.EFI`。Windows Boot Manager 从该卷读取 WIM 并启动内存中的 PE。
+此配置的 ACPI 表只提供基础启动所需的设备，UFS 保留在 UEFI 只读路径上。
+
+已写入 PE 的 K60 可在 bootloader fastboot 中再次临时加载验收固件。
+
+~~~sh
+fastboot boot out/bydj-pe/mondrian-uefi-bydj-pe.img
+~~~
+
+`out/bydj-pe` 保存了 `k60-bydj-pe-desktop.jpg`、`fastboot-flash-userdata.log`、
+`fastboot-boot-bydj-pe.log` 和两个镜像各自的 `.sha256` 校验文件。
+
+### BYDJ PE V4.0.3 与 USB 主机
+
+在 BYDJ PE 配置上加入 `MONDRIAN_WINPE_USB=1`，可将 DWC3 从 ABL 的设备模式
+切换到 USB 2.0 主机模式。固件沿用 ABL 初始化的 eUSB2 PHY 和 PTN3222 中继器，
+并使用 K60 设备树中的 UTMI 时钟选择与 SID 0。xHCI 停止且 DMA 就绪后才发布
+`PNP0D10` SSDT，由 PE 自带的 ARM64 xHCI 驱动接管。Type-C VBUS 由板上的 PMIC
+逻辑管理，现有配置依赖它在运行时提供正确的供电状态。
+[K60 USB 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L114)
+[SM8450 DWC3 资源](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8450.dtsi#L5606)
+
+以下命令生成用于临时启动的固件镜像。PE 启动卷由已准备好的 `userdata` 提供。
+
+~~~sh
+stuart_build -c Platforms/Xiaomi/mondrianPkg/DeviceBuild.py \
+  TARGET=DEBUG FD_BASE=0xA7400000 FD_SIZE=0x300000 FD_BLOCKS=0x300 \
+  DEVICE_MODEL=0 ENABLE_SECUREBOOT=0 \
+  MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1 MONDRIAN_WINPE_USB=1
+
+mkdir -p out
+cat BootShim/BootShim.bin Build/mondrianWinPeUsbPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd \
+  | gzip -n -9 > out/mondrian-winpe-usb.kernel
+cat Resources/DTBs/mondrian.dtb >> out/mondrian-winpe-usb.kernel
+python3 Resources/Scripts/mkbootimg.py --header_version 4 \
+  --kernel out/mondrian-winpe-usb.kernel --output out/mondrian-winpe-usb.img
+fastboot boot out/mondrian-winpe-usb.img
+~~~
+
+2026-12-10，K60 从 `boot_b` 中的 OTG 固件启动到 BYDJ PE V4.0.3 桌面。该 PE
+基于 Windows 11 26H1 ARM64（28000.1450），位于 `userdata` 中使用 4096 字节逻辑
+扇区的 FAT32 卷上。官方发布包的 SHA-256、WIM 完整性和卷内启动文件均已校验。
+键盘输入、鼠标移动与点击、U 盘读取以及 VBUS 供电仍待实机验证。
+[BYDJ PE 官方发布](https://github.com/bydjpe-support/BYDJPE/releases/tag/20261112)
+
+### Ventoy U 盘启动
+
+使用 Ventoy 时，ARM64 USB 启动入口为 `\EFI\BOOT\BOOTAA64.EFI`。
+该路径需要 K60 的 UEFI USB 主机和 USB 大容量存储驱动，尚未实机验证。
+[Ventoy 支持的 UEFI 架构](https://ventoy.net/en/faq.html)
