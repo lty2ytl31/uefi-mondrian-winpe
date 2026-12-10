@@ -172,9 +172,7 @@
     <BuildOptions>
       *_*_AARCH64_CC_FLAGS = -DMONDRIAN_UFS_ABL_HANDOFF
   }
-!if $(MONDRIAN_WINPE) != 1
   mondrianPkg/Test/MondrianUfsProbe/MondrianUfsProbe.inf
-!endif
 !elseif $(MONDRIAN_WINPE) == 1
   mondrian/WinPeAcpiTables.inf
   mondrianPkg/Drivers/MondrianBootMemoryDxe/MondrianBootMemoryDxe.inf
