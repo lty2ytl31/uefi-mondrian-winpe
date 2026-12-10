@@ -21,6 +21,11 @@
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/Usb2HostController.h>
 
+VOID
+ReportAdspUsbState (
+  VOID
+  );
+
 // linux-mondrian: pm8350b.dtsi places PM8350B on primary SPMI SID 3.
 // Stock PmicDxe SCHG tables: DCDC 0x1100, USBIN 0x1300, Type-C 0x1500.
 #define PM8350B_DCDC_PPID   0x311
@@ -241,6 +246,7 @@ RescanUsbStorage (
   FreePool (Disks);
   Print (L"USB disks: %u, media present: %u\r\n", DiskCount, MediaCount);
   if (MediaCount == 0) {
+    ReportAdspUsbState ();
     return EFI_NO_MEDIA;
   }
 
