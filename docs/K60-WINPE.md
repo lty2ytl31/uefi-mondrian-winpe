@@ -266,9 +266,15 @@ K60 竖屏上的选择框等比例放大并居中，以便直接阅读和拍摄�
 在可读的 FAT 卷中发现 `\EFI\BOOT\BOOTAA64.EFI` 后，菜单会出现 **USB boot** 项。
 使用 Ventoy 时也应准备 ARM64 入口。扫描失败时，结果页显示 xHCI 状态和可读取的根端口状态。
 2026-12-10，K60 已从 `boot_b` 显示放大的原生菜单，并通过 **Reboot to Fastboot**
-回到 bootloader fastboot。关机和普通重启待验证。
+回到 bootloader fastboot，普通重启也已验证。关机待验证。
 
 实测的 Ventoy `VTOYEFI` 分区含 ARM64 `BOOTAA64.EFI`。K60 的 xHCI 已启动，两个根端口
 报告 `PORTSC=000002A0`，电源位为 1、连接位为 0，USB 存储枚举为 0。
-排查点在 Type-C 供电或 USB 数据连接，仍需实测确认。
+同一个 OTG 转接头接鼠标时指示灯不亮，读卡器保持接入重启后仍报告 `No Media`。
+固件 `a53d296` 实测在主 SPMI 仲裁器上找不到 PM8350B 的 `315`、`313` 和 `311` 三个 PPID。
+K60 原厂设备树将 UCSI 接到 ADSP 的 `PMIC_RTR_ADSP_APPS`，`linux-mondrian` 同样使用 PMIC GLINK。
+下一步用扫描页核对 ADSP 的 SMP2P 和 GLINK 共享内存项，并只读探测 `modem_a` / `modem_b`
+里的 `\image\adsp.mdt`。USB 启动仍待实机通过。
+[K60 Type-C 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian.dts#L43) ·
+[同 SoC 的 ADSP 实现](https://github.com/AGXMX666/UniXNU-pong/blob/ffdad781cb16b42a1fb5c984f77998253b821d8c/drivers/PongPower/PongAdsp.cpp)
 [Ventoy 支持的 UEFI 架构](https://ventoy.net/en/faq.html)
