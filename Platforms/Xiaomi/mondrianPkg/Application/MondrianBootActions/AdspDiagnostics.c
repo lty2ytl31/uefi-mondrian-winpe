@@ -155,15 +155,27 @@ ReadAdspSmp2pState (
   UINTN   Entry;
   UINT32  Counts;
   UINT32  Valid;
-  STATIC CONST CHAR8  Name[SMP2P_NAME_SIZE] = "slave-kernel";
+  UINT32  Version;
+  STATIC CONST CHAR8  Name[] = "slave-kernel";
 
   if (Item->Address == 0) {
     return EFI_NOT_FOUND;
   }
 
-  if ((Item->Size < SMP2P_HEADER_SIZE) || (MmioRead32 (Item->Address) != SMP2P_MAGIC) ||
-      ((MmioRead32 (Item->Address + 4) & MAX_UINT8) != 1) ||
-      (MmioRead32 (Item->Address + 8) != SMEM_ADSP_PID)) {
+  if (Item->Size < SMP2P_HEADER_SIZE) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  Version = MmioRead32 (Item->Address + 4) & MAX_UINT8;
+  if (Version == 0) {
+    return EFI_NOT_READY;
+  }
+
+  if ((Version != 1) && (Version != 2)) {
+    return EFI_UNSUPPORTED;
+  }
+
+  if ((MmioRead32 (Item->Address) != SMP2P_MAGIC) || (MmioRead32 (Item->Address + 8) != SMEM_ADSP_PID)) {
     return EFI_COMPROMISED_DATA;
   }
 
