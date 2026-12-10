@@ -1,5 +1,5 @@
 diff --git a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
-index 5bba6ea816..41c711640e 100644
+index 5bba6ea816..5a287c633b 100644
 --- a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
 +++ b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
 @@ -7,6 +7,8 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -32,7 +32,7 @@ index 5bba6ea816..41c711640e 100644
    return EFI_SUCCESS;
  }
  
-@@ -976,6 +983,55 @@ BdsSetConsoleMode (
+@@ -976,6 +983,86 @@ BdsSetConsoleMode (
    return EFI_SUCCESS;
  }
  
@@ -62,6 +62,36 @@ index 5bba6ea816..41c711640e 100644
 +}
 +
 +STATIC
++VOID
++PlaceK60UsbOptionsAfterRescan (
++  IN OUT EFI_BOOT_MANAGER_LOAD_OPTION  *BootOptions,
++  IN     UINTN                         BootOptionCount
++  )
++{
++  UINTN  Position;
++
++  for (Position = 0; Position < BootOptionCount; Position++) {
++    if (StrCmp (BootOptions[Position].Description, L"Rescan USB storage") == 0) {
++      Position++;
++      break;
++    }
++  }
++
++  for (UINTN Index = Position; Index < BootOptionCount; Index++) {
++    if (StrnCmp (BootOptions[Index].Description, L"USB boot:", ARRAY_SIZE (L"USB boot:") - 1) == 0) {
++      if (Index != Position) {
++        EFI_BOOT_MANAGER_LOAD_OPTION  Option = BootOptions[Index];
++
++        CopyMem (&BootOptions[Position + 1], &BootOptions[Position], (Index - Position) * sizeof (Option));
++        BootOptions[Position] = Option;
++      }
++
++      Position++;
++    }
++  }
++}
++
++STATIC
 +EFI_STATUS
 +RefreshK60BootMenu (
 +  IN     EFI_HANDLE                    ImageHandle,
@@ -82,13 +112,14 @@ index 5bba6ea816..41c711640e 100644
 +    return EFI_OUT_OF_RESOURCES;
 +  }
 +
++  PlaceK60UsbOptionsAfterRescan (*BootOptions, *BootOptionCount);
 +  return InitializeBootMenuData (*BootOptions, *BootOptionCount, BootMenuData);
 +}
 +
  /**
    Display the boot popup menu and allow user select boot item.
  
-@@ -1006,6 +1062,11 @@ BootManagerMenuEntry (
+@@ -1006,6 +1093,11 @@ BootManagerMenuEntry (
    EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *SimpleTextOut;
    UINTN                            BootTextColumn;
    UINTN                            BootTextRow;
@@ -100,12 +131,23 @@ index 5bba6ea816..41c711640e 100644
  
    //
    // Set Logo status invalid when boot manager menu is launched
-@@ -1104,27 +1165,78 @@ BootManagerMenuEntry (
+@@ -1095,6 +1187,11 @@ BootManagerMenuEntry (
+   //
+   // Initialize Boot menu data
+   //
++  RefreshOnReturn = GetK60DefaultOption (ImageHandle, &DefaultNumber);
++  if (RefreshOnReturn) {
++    PlaceK60UsbOptionsAfterRescan (BootOption, BootOptionCount);
++  }
++
+   Status = InitializeBootMenuData (BootOption, BootOptionCount, &BootMenuData);
+   if (EFI_ERROR (Status)) {
+     DEBUG ((DEBUG_ERROR, "%a Failed InitializeBootMenuData %r\n", __func__, Status));
+@@ -1104,27 +1201,77 @@ BootManagerMenuEntry (
    //
    // According to boot menu data to draw boot popup menu
    //
 -  DrawBootPopupMenu (&BootMenuData);
-+  RefreshOnReturn = GetK60DefaultOption (ImageHandle, &DefaultNumber);
 +  DrawBootPopupMenu (&BootMenuData, RefreshOnReturn);
 +
 +  Timer           = NULL;
@@ -181,7 +223,7 @@ index 5bba6ea816..41c711640e 100644
                break;
  
              case SCAN_ESC:
-@@ -1153,7 +1265,15 @@ BootManagerMenuEntry (
+@@ -1153,7 +1300,15 @@ BootManagerMenuEntry (
            // Back to boot manager menu again, set back to setup resolution
            //
            BdsSetConsoleMode (TRUE);
@@ -198,7 +240,7 @@ index 5bba6ea816..41c711640e 100644
            break;
  
          default:
-@@ -1162,10 +1282,18 @@ BootManagerMenuEntry (
+@@ -1162,10 +1317,18 @@ BootManagerMenuEntry (
      }
    }
  
