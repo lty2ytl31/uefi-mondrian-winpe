@@ -21,8 +21,15 @@
 //
 // SMMU v2 Register offsets
 //
+#define ARM_SMMU_GR0_SCR0        0x0
+#define ARM_SMMU_SCR0_CLIENTPD   BIT0
+#define ARM_SMMU_SCR0_EXIDENABLE BIT3
+#define ARM_SMMU_SCR0_USFCFG     BIT10
 #define ARM_SMMU_GR0_ID0 0x20
 #define ARM_SMMU_GR0_ID1 0x24
+#define ARM_SMMU_ID0_SMS         BIT27
+#define ARM_SMMU_ID0_NUMSMRG     0xFF
+#define ARM_SMMU_ID1_NUMS2CB    GEN_MSK (23, 16)
 
 //
 // Page Selector Constants
@@ -41,6 +48,8 @@
 //
 // Context Bank Registers
 //
+#define ARM_SMMU_CB_SCTLR 0x0
+#define ARM_SMMU_SCTLR_M  BIT0
 #define ARM_SMMU_CB_TTBR0 0x20
 #define ARM_SMMU_CB_TTBR1 0x28
 #define ARM_SMMU_CB_TCR   0x30
@@ -61,6 +70,8 @@
 #define S2CR_CBNDX_MASK  0xFF
 #define S2CR_TYPE_SHIFT  16
 #define S2CR_TYPE_MASK   0x3
+#define S2CR_TYPE_TRANS  0
+#define S2CR_TYPE_BYPASS 1
 #define S2CR_TYPE_FAULT  2
 
 //
@@ -73,6 +84,8 @@
 // CBAR Register Fields
 //
 #define ARM_SMMU_GR1_CBAR(n)         ((n) << 2)
+#define ARM_SMMU_GR1_CBA2R(n)        (0x800 + ((n) << 2))
+#define ARM_SMMU_CBA2R_VA64          BIT0
 #define CBAR_VMID_SHIFT               0
 #define CBAR_VMID_MASK                0xFF
 #define CBAR_TYPE_SHIFT               16

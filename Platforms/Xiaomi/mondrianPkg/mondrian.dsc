@@ -18,7 +18,26 @@
   PLATFORM_GUID                  = B1604F78-DF37-4803-8BC0-BEF397B882B9
   PLATFORM_VERSION               = 0.1
   DSC_SPECIFICATION              = 0x00010005
+  DEFINE MONDRIAN_WINPE          = 0
+  DEFINE MONDRIAN_WINPE_UFS      = 0
+  DEFINE MONDRIAN_UEFI_UFS       = 0
+  DEFINE MONDRIAN_WINPE_USB      = 0
+!if $(MONDRIAN_WINPE_USB) == 1
+!if $(MONDRIAN_WINPE) != 1 || $(MONDRIAN_UEFI_UFS) != 1
+  !error MONDRIAN_WINPE_USB requires the BYDJ PE profile (MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1)
+!endif
+  OUTPUT_DIRECTORY               = Build/mondrianWinPeUsbPkg
+!elseif $(MONDRIAN_UEFI_UFS) == 1 && $(MONDRIAN_WINPE) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianUefiUfsWinPePkg
+!elseif $(MONDRIAN_UEFI_UFS) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianUefiUfsPkg
+!elseif $(MONDRIAN_WINPE) == 1 && $(MONDRIAN_WINPE_UFS) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianWinPeUfsPkg
+!elseif $(MONDRIAN_WINPE) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianWinPePkg
+!else
   OUTPUT_DIRECTORY               = Build/mondrianPkg
+!endif
   SUPPORTED_ARCHITECTURES        = AARCH64
   BUILD_TARGETS                  = RELEASE|DEBUG
   SKUID_IDENTIFIER               = DEFAULT
@@ -68,8 +87,12 @@
   gQcomPkgTokenSpaceGuid.PcdPlatformType|"LA"
 
 [LibraryClasses]
+!if $(MONDRIAN_WINPE) == 1 || $(MONDRIAN_UEFI_UFS) == 1
+  AcpiTableUpdateLib|SiliciumNullPkg/Library/AcpiTableUpdateLibNull/AcpiTableUpdateLibNull.inf
+!else
   # UniXNU boot manager core; DarwinBoot provides the XNU loader protocol.
   UniXNULib|UniXNUPkg/Library/UniXNULib/UniXNULib.inf
+!endif
 
   # porting/uefi-firmware.md#required-integration fixes these two mappings.
   HobLib|MdePkg/Library/DxeHobLib/DxeHobLib.inf
@@ -79,7 +102,12 @@
   AdvancedLoggerLib|AdvLoggerPkg/Library/AdvancedLoggerLib/DxeCore/AdvancedLoggerLib.inf
   AdvancedLoggerAccessLib|AdvLoggerPkg/Library/AdvancedLoggerAccessLib/AdvancedLoggerAccessLib.inf
   QrEncoderLib|MsGraphicsPkg/Library/QrEncoderLib/QrEncoderLib.inf
+!if $(MONDRIAN_UEFI_UFS) == 1
+  # Keep DXE errors in the memory log so they cannot overwrite the GOP result page.
+  AdvancedLoggerHdwPortLib|AdvLoggerPkg/Library/AdvancedLoggerHdwPortLibNull/AdvancedLoggerHdwPortLibNull.inf
+!else
   AdvancedLoggerHdwPortLib|AdvLoggerPkg/Library/AdvancedLoggerHdwPortLib/AdvancedLoggerHdwPortLib.inf
+!endif
 
   #
   # Memory Libraries
@@ -109,7 +137,7 @@
   # Route DXE-phase debug output into the Advanced Logger buffer (official
   # log-capture.md step 2). PEI/SEC/DxeCore keep the serial (framebuffer)
   # DebugLib, so early debug output stays visible on screen unchanged.
-  # Entries are echoed back to the framebuffer by the real HdwPort lib.
+  # Other profiles also echo entries to the framebuffer through the HdwPort lib.
   #
 [LibraryClasses.common.DXE_DRIVER]
   DebugLib|AdvLoggerPkg/Library/BaseDebugLibAdvancedLogger/BaseDebugLibAdvancedLogger.inf
@@ -128,19 +156,37 @@
   AdvancedLoggerLib|AdvLoggerPkg/Library/AdvancedLoggerLib/Dxe/AdvancedLoggerLib.inf
 
 [Components]
+!if $(MONDRIAN_WINPE_USB) == 1
+  mondrian/WinPeUsbAcpi.inf
+  mondrianPkg/Drivers/MondrianWinPeUsbDxe/MondrianWinPeUsbDxe.inf
+!endif
+!if $(MONDRIAN_UEFI_UFS) == 1
+  mondrian/WinPeAcpiTables.inf
+  mondrianPkg/Drivers/MondrianUfsDxe/MondrianUfsDxe.inf {
+    <LibraryClasses>
+      DmaLib|EmbeddedPkg/Library/NonCoherentDmaLib/NonCoherentDmaLib.inf
+      # PlatformSecLib establishes the UFS stream's identity mapping.
+      IoMmuLib|MdeModulePkg/Library/IoMmuLibNull/IoMmuLibNull.inf
+  }
+  MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruDxe.inf {
+    <BuildOptions>
+      *_*_AARCH64_CC_FLAGS = -DMONDRIAN_UFS_ABL_HANDOFF
+  }
+!if $(MONDRIAN_WINPE) != 1
+  mondrianPkg/Test/MondrianUfsProbe/MondrianUfsProbe.inf
+!endif
+!elseif $(MONDRIAN_WINPE) == 1
+  mondrian/WinPeAcpiTables.inf
+  mondrianPkg/Drivers/MondrianBootMemoryDxe/MondrianBootMemoryDxe.inf
+!else
   UniXNUPkg/Application/UniXNU/UniXNU.inf
   UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
   DarwinBootPkg/Driver/DarwinBoot.inf
   UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
-  # The page requires the disk and FAT drivers in [Components] as well as in the volume.
-  MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe.inf
-  FatPkg/EnhancedFatDxe/Fat.inf
   UniXNUPkg/Driver/AdvancedLogDxe/AdvancedLogDxe.inf
-  mondrianPkg/Drivers/AdvLogDxe/AdvLogDxe.inf
   mondrianPkg/Drivers/MondrianBootMemoryDxe/MondrianBootMemoryDxe.inf
   mondrianPkg/Drivers/RamoopsDumpDxe/RamoopsDumpDxe.inf
   mondrianPkg/Test/MondrianPayloadProbe/MondrianPayloadProbe.inf
-  mondrianPkg/Test/MondrianInitrdTest/MondrianInitrdTest.inf
 
   #
   # ACPI Tables
@@ -149,6 +195,27 @@
   # submodule pin does not carry that platform, so a clean clone could not
   # resolve this module otherwise.
   mondrian/AcpiTables.inf
+!endif
+  MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe.inf
+  FatPkg/EnhancedFatDxe/Fat.inf
+  mondrianPkg/Drivers/AdvLogDxe/AdvLogDxe.inf
+  mondrianPkg/Test/MondrianInitrdTest/MondrianInitrdTest.inf
+
+!if $(MONDRIAN_WINPE) == 1 || $(MONDRIAN_UEFI_UFS) == 1
+[PcdsFeatureFlag]
+!if $(MONDRIAN_WINPE_USB) == 1
+  gMondrianPkgTokenSpaceGuid.PcdWinPeUsb|TRUE
+!endif
+!if $(MONDRIAN_UEFI_UFS) == 1
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUefiUfs|TRUE
+!endif
+!if $(MONDRIAN_WINPE) == 1
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeBoot|TRUE
+!if $(MONDRIAN_WINPE_UFS) == 1 && $(MONDRIAN_UEFI_UFS) != 1
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs|TRUE
+!endif
+!endif
+!endif
 
 # K60 debug: ASSERT prints and continues (vendor EnvDxe ctor ASSERT, no RamPartitionDxe)
 [PcdsFixedAtBuild]
@@ -158,7 +225,12 @@
   # the UniXNU ERROR lines off the screen. Turn 0x4 back on only while
   # locating a load-time fault.
   gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x80000000
+!if $(MONDRIAN_UEFI_UFS) == 1
+  gEmbeddedTokenSpaceGuid.PcdDmaDeviceLimit|0x100000000
+!endif
+!if $(MONDRIAN_WINPE) != 1 && $(MONDRIAN_UEFI_UFS) != 1
   # K60 debug: UniXNU app logs (menu/payload) become ERROR so they
   # pass the global level and reach the Advanced Logger buffer.
   gUniXNUPkgTokenSpaceGuid.PcdUniXNUDebugLevel|0x80000000
   gUniXNUPkgTokenSpaceGuid.PcdUniXNUDeviceModel|"Redmi K60"
+!endif
