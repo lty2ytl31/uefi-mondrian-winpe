@@ -20,6 +20,7 @@
 [LibraryClasses]
   ConsoleScaleLib
   DevicePathLib
+  K60SpmiLib
   KeypadDeviceLib
   MemoryAllocationLib
   UefiApplicationEntryPoint
