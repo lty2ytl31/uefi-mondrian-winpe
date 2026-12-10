@@ -34,5 +34,6 @@
 [Protocols]
   gEfiBlockIoProtocolGuid
   gEfiLoadedImageProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
   gEfiUsb2HcProtocolGuid
   gMondrianUsbHostProtocolGuid

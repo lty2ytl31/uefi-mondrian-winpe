@@ -17,6 +17,7 @@
 #include <Protocol/BlockIo.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/MondrianUsbHost.h>
+#include <Protocol/SimpleFileSystem.h>
 #include <Protocol/Usb2HostController.h>
 
 STATIC
@@ -48,16 +49,34 @@ ReportUsbPorts (
 }
 
 STATIC
+BOOLEAN
+IsUsbStorageHandle (
+  IN EFI_DEVICE_PATH_PROTOCOL  *Path,
+  IN EFI_HANDLE                Controller
+  )
+{
+  EFI_HANDLE  Host;
+
+  return (Path != NULL) &&
+         !EFI_ERROR (gBS->LocateDevicePath (&gEfiUsb2HcProtocolGuid, &Path, &Host)) &&
+         (Host == Controller);
+}
+
+STATIC
 EFI_STATUS
 RescanUsbStorage (
   VOID
   )
 {
-  MONDRIAN_USB_HOST_PROTOCOL  *UsbHost;
-  EFI_HANDLE                  Controller;
-  EFI_HANDLE                  *Disks;
-  UINTN                       Count;
-  EFI_STATUS                  Status;
+  MONDRIAN_USB_HOST_PROTOCOL    *UsbHost;
+  EFI_HANDLE                    Controller;
+  EFI_HANDLE                    *Disks;
+  EFI_BOOT_MANAGER_LOAD_OPTION  *Options;
+  UINTN                         Count;
+  UINTN                         DiskCount;
+  UINTN                         MediaCount;
+  UINTN                         BootCount;
+  EFI_STATUS                    Status;
 
   Status = gBS->LocateProtocol (&gMondrianUsbHostProtocolGuid, NULL, (VOID **)&UsbHost);
   if (EFI_ERROR (Status)) {
@@ -76,22 +95,63 @@ RescanUsbStorage (
     return Status;
   }
 
-  Status = EFI_NOT_FOUND;
+  DiskCount  = 0;
+  MediaCount = 0;
   for (UINTN Index = 0; Index < Count; Index++) {
-    EFI_HANDLE                Host;
-    EFI_DEVICE_PATH_PROTOCOL  *Path;
+    EFI_BLOCK_IO_PROTOCOL  *BlockIo;
 
-    Path = DevicePathFromHandle (Disks[Index]);
-    if ((Path != NULL) &&
-        !EFI_ERROR (gBS->LocateDevicePath (&gEfiUsb2HcProtocolGuid, &Path, &Host)) &&
-        (Host == Controller)) {
-      Status = EFI_SUCCESS;
-      break;
+    if (!IsUsbStorageHandle (DevicePathFromHandle (Disks[Index]), Controller) ||
+        EFI_ERROR (gBS->HandleProtocol (Disks[Index], &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo)) ||
+        BlockIo->Media->LogicalPartition) {
+      continue;
+    }
+
+    DiskCount++;
+    if (BlockIo->Media->RemovableMedia) {
+      UINT8  Buffer;
+
+      // The USB mass-storage driver checks the slot before handling a zero-length read.
+      Status = BlockIo->ReadBlocks (BlockIo, BlockIo->Media->MediaId, 0, 0, &Buffer);
+      if (EFI_ERROR (Status) && (Status != EFI_MEDIA_CHANGED) && (Status != EFI_NO_MEDIA)) {
+        Print (L"USB disk %u media check: %r\r\n", DiskCount, Status);
+        continue;
+      }
+    }
+
+    if (BlockIo->Media->MediaPresent) {
+      MediaCount++;
+      gBS->ConnectController (Disks[Index], NULL, NULL, TRUE);
     }
   }
 
   FreePool (Disks);
-  return Status;
+  Print (L"USB disks: %u, media present: %u\r\n", DiskCount, MediaCount);
+  if (MediaCount == 0) {
+    return EFI_NO_MEDIA;
+  }
+
+  EfiBootManagerRefreshAllBootOption ();
+  Options = EfiBootManagerGetLoadOptions (&Count, LoadOptionTypeBoot);
+  BootCount = 0;
+  for (UINTN Index = 0; Index < Count; Index++) {
+    EFI_DEVICE_PATH_PROTOCOL *Remaining = Options[Index].FilePath;
+    EFI_HANDLE               Volume;
+
+    if (IsUsbStorageHandle (Remaining, Controller) &&
+        !EFI_ERROR (gBS->LocateDevicePath (&gEfiSimpleFileSystemProtocolGuid, &Remaining, &Volume)) &&
+        (DevicePathType (Remaining) == MEDIA_DEVICE_PATH) && (DevicePathSubType (Remaining) == MEDIA_FILEPATH_DP)) {
+      BootCount++;
+    }
+  }
+
+  EfiBootManagerFreeLoadOptions (Options, Count);
+  Print (L"USB EFI boot entries: %u\r\n", BootCount);
+  if (BootCount == 0) {
+    Print (L"No USB volume with \\EFI\\BOOT\\BOOTAA64.EFI.\r\n");
+    return EFI_NOT_FOUND;
+  }
+
+  return EFI_SUCCESS;
 }
 
 STATIC
@@ -167,10 +227,6 @@ MondrianBootActionsEntry (
       break;
     case MondrianBootActionUsbRescan:
       Status = RescanUsbStorage ();
-      if (!EFI_ERROR (Status)) {
-        return EFI_SUCCESS;
-      }
-
       Print (L"USB storage scan: %r\r\n", Status);
       break;
     default:
