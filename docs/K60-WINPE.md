@@ -249,9 +249,9 @@ fastboot boot out/mondrian-winpe-usb.img
 
 ### UEFI 启动项菜单
 
-WinPE 固件在开机时等待 5 秒。按一下音量加进入 Mu/EDK II 的原生 **Boot Manager**，
-也可以等待系统自动启动 **BYDJ PE**。菜单内按音量加减选项，按电源键确认。
-如果默认启动返回固件，也会打开 Boot Manager。设置了一次性 `BootNext` 时，由标准 UEFI BDS 处理。
+WinPE 固件开机直接显示 Mu/EDK II 的原生 **Boot Manager**，5 秒内没有按键时自动启动
+**BYDJ PE**。菜单内按音量加减选项并暂停倒计时，按电源键确认。
+默认启动失败时可继续选择。设置了一次性 `BootNext` 时，由标准 UEFI BDS 处理。
 
 除普通 UEFI 启动项外，菜单提供 **Power off**、**Restart** 和 **Reboot to Fastboot**。
 进入 Fastboot 使用 PMK8350 的启动原因字段，写入后校验，再执行冷重启。
@@ -260,8 +260,8 @@ WinPE 固件在开机时等待 5 秒。按一下音量加进入 Mu/EDK II 的原
 
 ### U 盘启动
 
-启用 `MONDRIAN_WINPE_USB=1` 时，固件会在打开 Boot Manager 前连接 xHCI、USB 总线和大容量存储驱动。
-先通过 OTG 接入 U 盘，再按音量加打开菜单，UEFI 会在进入菜单时枚举 U 盘启动项。
+启用 `MONDRIAN_WINPE_USB=1` 时，可通过 OTG 接入 U 盘并选择 **Rescan USB storage**。
+固件连接 xHCI、USB 总线和大容量存储驱动，原生 Boot Manager 随后刷新启动项。
 可启动的 ARM64 FAT 卷需有 `\EFI\BOOT\BOOTAA64.EFI`，使用 Ventoy 时也应准备 ARM64 入口。
 U 盘启动和电源项等待实机验证。
 [Ventoy 支持的 UEFI 架构](https://ventoy.net/en/faq.html)
