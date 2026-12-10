@@ -2,8 +2,10 @@ APRIORI DXE {
   INF MdeModulePkg/Core/Dxe/DxeMain.inf
   INF MdeModulePkg/Universal/PCD/Dxe/Pcd.inf
   INF mondrianPkg/Drivers/AdvLogDxe/AdvLogDxe.inf
+!if $(MONDRIAN_WINPE) != 1 && $(MONDRIAN_UEFI_UFS) != 1
   INF UniXNUPkg/Driver/AdvancedLogDxe/AdvancedLogDxe.inf
   INF QcomPkg/Drivers/IortDtDxe/IortDtDxe.inf
+!endif
 
   INF QcomPkg/Drivers/RamPartitionDxe/RamPartitionDxe.inf
 
@@ -14,6 +16,11 @@ APRIORI DXE {
   INF ArmPkg/Drivers/ArmGicDxe/ArmGicDxe.inf
   INF EmbeddedPkg/MetronomeDxe/MetronomeDxe.inf
   INF ArmPkg/Drivers/TimerDxe/TimerDxe.inf
+
+!if $(MONDRIAN_UEFI_UFS) == 1
+  # The UEFI driver has no DEPEX. Register its binding before BDS connects UFS.
+  INF MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruDxe.inf
+!endif
 
   INF MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf
 

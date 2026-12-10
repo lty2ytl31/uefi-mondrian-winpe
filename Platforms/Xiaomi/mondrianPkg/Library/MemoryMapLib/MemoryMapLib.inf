@@ -13,3 +13,12 @@
   ArmPkg/ArmPkg.dec
   MdePkg/MdePkg.dec
   SiliciumPkg/SiliciumPkg.dec
+  mondrianPkg/mondrian.dec
+
+[LibraryClasses]
+  PcdLib
+
+[FeaturePcd]
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUefiUfs
+  gMondrianPkgTokenSpaceGuid.PcdWinPeUsb

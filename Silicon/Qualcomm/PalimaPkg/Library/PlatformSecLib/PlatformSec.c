@@ -4,6 +4,8 @@
 **/
 
 #include <Library/IoLib.h>
+#include <Library/DebugLib.h>
+#include <Library/PcdLib.h>
 #include <Library/PlatformSecLib.h>
 #include <Library/ConfigurationMapHelperLib.h>
 #include <Library/ArmSmmuDetachLib.h>
@@ -39,4 +41,10 @@ PlatformInitialize ()
 
   // Detach IOMMU Domains
   ArmSmmuDetach (MdpStreams, ARRAY_SIZE (MdpStreams));
+
+  if (FeaturePcdGet (PcdMondrianWinPeUfs) || FeaturePcdGet (PcdMondrianUefiUfs)) {
+    // The K60 UFS controller uses stream 0xe0 for physical DMA.
+    EFI_STATUS Status = ArmSmmuSetIdentityStream (0xE0);
+    DEBUG ((DEBUG_ERROR, "K60 UFS DMA stream: %r\n", Status));
+  }
 }

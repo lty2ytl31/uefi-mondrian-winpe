@@ -203,10 +203,11 @@ ArmSmmuDetachAll (
   }
 }
 
-VOID
-ArmSmmuDetach (
-  IN CONST UINT16 *SkipStreams,
-  IN UINT8         SkipStreamCount)
+STATIC
+EFI_STATUS
+ArmSmmuLocateDevice (
+  VOID
+  )
 {
   EFI_STATUS                   Status;
   EFI_MEMORY_REGION_DESCRIPTOR SmmuRegion;
@@ -214,7 +215,7 @@ ArmSmmuDetach (
   // Locate "SMMU" Memory Region
   Status = LocateMemoryRegionByName ("SMMU", &SmmuRegion);
   if (EFI_ERROR (Status)) {
-    return;
+    return Status;
   }
 
   // Clear SMMU Device Variable
@@ -231,6 +232,146 @@ ArmSmmuDetach (
   SmmuDevice.NumPage         = 1 << ((READ_FIELD (ARM_SMMU_ID1_NUMPAGENDXB, Id1)) + 1);
   SmmuDevice.NumContextBanks = Id1 & ARM_SMMU_ID1_NUMCB_MASK;
 
+  return EFI_SUCCESS;
+}
+
+VOID
+ArmSmmuDetach (
+  IN CONST UINT16 *SkipStreams,
+  IN UINT8         SkipStreamCount)
+{
+  if (EFI_ERROR (ArmSmmuLocateDevice ())) {
+    return;
+  }
+
   // Detach IOMMU Domains
   ArmSmmuDetachAll (SkipStreams, SkipStreamCount);
+}
+
+EFI_STATUS
+ArmSmmuSetIdentityStream (
+  IN UINT16 StreamId
+  )
+{
+  CONST UINT32 LegacyIdMask = 0x7FFF;
+  CONST UINT32 TypeMask = S2CR_TYPE_MASK << S2CR_TYPE_SHIFT;
+  BOOLEAN      BankInUse[S2CR_CBNDX_MASK + 1] = { FALSE };
+  UINT32       Control;
+  UINT32       Id0;
+  UINT32       Count;
+  UINT32       Slot;
+  UINT32       OriginalSmr;
+  UINT32       OriginalS2cr;
+  UINT32       S2cr;
+  UINT32       Bank;
+  UINT32       FirstStage1Bank;
+  UINT32       OriginalCbar = 0;
+  UINT32       OriginalCba2r = 0;
+
+  if (SmmuDevice.BaseAddress == 0) {
+    // Each DXE consumer has its own library instance. Locate the SMMU without
+    // detaching streams already configured by SEC.
+    EFI_STATUS Status = ArmSmmuLocateDevice ();
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+  }
+
+  Control = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SCR0);
+  Id0 = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_ID0);
+  Count = Id0 & ARM_SMMU_ID0_NUMSMRG;
+  // ArmSmmuDetach uses legacy SMR validity. Limit this handoff to the same mode.
+  if ((Control & ARM_SMMU_SCR0_EXIDENABLE) != 0 || (Id0 & ARM_SMMU_ID0_SMS) == 0 ||
+      (StreamId & ~LegacyIdMask) != 0 || Count == 0 || Count > 128) {
+    return EFI_UNSUPPORTED;
+  }
+  if ((Control & ARM_SMMU_SCR0_CLIENTPD) != 0) {
+    return EFI_SUCCESS;
+  }
+
+  Slot = Count;
+  for (UINT32 Index = 0; Index < Count; Index++) {
+    UINT32 Smr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (Index));
+    if ((Smr & SMR_VALID) == 0) {
+      // Reuse the stream's original entry if detaching cleared its valid bit.
+      if (Slot == Count || ((Smr >> 16) == 0 && (Smr & LegacyIdMask) == StreamId)) {
+        Slot = Index;
+      }
+      continue;
+    }
+
+    S2cr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_S2CR (Index));
+    if (((Smr ^ StreamId) & LegacyIdMask & ~(Smr >> 16)) == 0) {
+      return (S2cr & TypeMask) == (S2CR_TYPE_BYPASS << S2CR_TYPE_SHIFT)
+             ? EFI_SUCCESS : EFI_ACCESS_DENIED;
+    }
+    if ((S2cr & TypeMask) == (S2CR_TYPE_TRANS << S2CR_TYPE_SHIFT)) {
+      BankInUse[S2cr & S2CR_CBNDX_MASK] = TRUE;
+    }
+  }
+
+  if ((Control & ARM_SMMU_SCR0_USFCFG) == 0) {
+    return EFI_SUCCESS;
+  }
+  if (Slot == Count) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  OriginalSmr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (Slot));
+  OriginalS2cr = ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_S2CR (Slot));
+  S2cr = (S2CR_TYPE_BYPASS << S2CR_TYPE_SHIFT) | S2CR_CBNDX_MASK;
+  ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR (Slot), S2cr);
+
+  Bank = SmmuDevice.NumContextBanks;
+  if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_S2CR (Slot)) & TypeMask) !=
+      (S2cr & TypeMask)) {
+    // Some Qualcomm firmware rejects native bypass. Linux arm-smmu-qcom.c
+    // uses a stage-1 bank with translation disabled in that case.
+    FirstStage1Bank = READ_FIELD (ARM_SMMU_ID1_NUMS2CB, ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_ID1));
+    for (UINT32 Candidate = SmmuDevice.NumContextBanks; Candidate > FirstStage1Bank; ) {
+      Candidate--;
+      if (!BankInUse[Candidate] &&
+          (ArmSmmuCbRead (&SmmuDevice, Candidate, ARM_SMMU_CB_SCTLR) & ARM_SMMU_SCTLR_M) == 0) {
+        Bank = Candidate;
+        break;
+      }
+    }
+    if (Bank == SmmuDevice.NumContextBanks) {
+      ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR (Slot), OriginalS2cr);
+      return EFI_OUT_OF_RESOURCES;
+    }
+
+    OriginalCbar = ArmSmmuGr1Read (&SmmuDevice, ARM_SMMU_GR1_CBAR (Bank));
+    OriginalCba2r = ArmSmmuGr1Read (&SmmuDevice, ARM_SMMU_GR1_CBA2R (Bank));
+    UINT32 Cbar = (OriginalCbar & ~(CBAR_TYPE_MASK << CBAR_TYPE_SHIFT)) |
+                  (CBAR_TYPE_S1_TRANS_S2_BYPASS << CBAR_TYPE_SHIFT);
+    UINT32 Cba2r = OriginalCba2r | ARM_SMMU_CBA2R_VA64;
+    ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (Bank), Cbar);
+    ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBA2R (Bank), Cba2r);
+    if (ArmSmmuGr1Read (&SmmuDevice, ARM_SMMU_GR1_CBAR (Bank)) != Cbar ||
+        ArmSmmuGr1Read (&SmmuDevice, ARM_SMMU_GR1_CBA2R (Bank)) != Cba2r) {
+      goto Restore;
+    }
+
+    S2cr = (S2CR_TYPE_TRANS << S2CR_TYPE_SHIFT) | Bank;
+    ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR (Slot), S2cr);
+    if ((ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_S2CR (Slot)) & (TypeMask | S2CR_CBNDX_MASK)) != S2cr) {
+      goto Restore;
+    }
+  }
+
+  // Publish the match only after the exact stream's DMA route is ready.
+  ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR (Slot), SMR_VALID | StreamId);
+  if (ArmSmmuGr0Read (&SmmuDevice, ARM_SMMU_GR0_SMR (Slot)) == (SMR_VALID | StreamId)) {
+    return EFI_SUCCESS;
+  }
+
+Restore:
+  ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_SMR (Slot), OriginalSmr);
+  ArmSmmuGr0Write (&SmmuDevice, ARM_SMMU_GR0_S2CR (Slot), OriginalS2cr);
+  if (Bank != SmmuDevice.NumContextBanks) {
+    ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBA2R (Bank), OriginalCba2r);
+    ArmSmmuGr1Write (&SmmuDevice, ARM_SMMU_GR1_CBAR (Bank), OriginalCbar);
+  }
+  return EFI_DEVICE_ERROR;
 }

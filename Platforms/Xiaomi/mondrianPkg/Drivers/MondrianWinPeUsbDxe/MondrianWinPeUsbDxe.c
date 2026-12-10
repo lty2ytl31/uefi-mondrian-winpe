@@ -1,0 +1,375 @@
+/** @file
+  Transfer the K60 USB 2.0 port from ABL to the WinPE xHCI driver.
+
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+
+#include <PiDxe.h>
+
+#include <Library/ArmSmmuDetachLib.h>
+#include <Library/DxeServicesLib.h>
+#include <Library/IoLib.h>
+#include <Library/MemoryAllocationLib.h>
+#include <Library/TimerLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiLib.h>
+#include <Protocol/AcpiTable.h>
+
+// linux-mondrian: sm8450.dtsi (usb_1), gcc-sm8450.c (usb30_prim).
+#define GCC_USB30_PRIM_BCR           0x00149000
+#define GCC_USB30_PRIM_GDSCR         0x00149004
+#define GCC_USB30_PRIM_MASTER_CBCR   0x00149018
+#define GCC_USB30_PRIM_SLEEP_CBCR    0x00149020
+#define GCC_USB30_PRIM_MOCK_UTMI_CBCR  0x00149024
+#define GCC_CFG_NOC_USB3_PRIM_CBCR   0x00149084
+#define GCC_AGGRE_USB3_PRIM_CBCR     0x00149088
+#define GCC_GDSC_POWER_ON            BIT31
+#define GCC_BLOCK_RESET             BIT0
+#define GCC_BRANCH_OFF              BIT31
+#define GCC_BRANCH_ENABLE           BIT0
+
+// linux-mondrian: dwc3/core.h and dwc3/dwc3-qcom.c.
+#define DWC3_BASE                   0x0A600000
+#define DWC3_GCTL                   (DWC3_BASE + 0xC110)
+#define DWC3_GSTS                   (DWC3_BASE + 0xC118)
+#define DWC3_GSNPSID                (DWC3_BASE + 0xC120)
+#define DWC3_GHWPARAMS1             (DWC3_BASE + 0xC144)
+#define DWC3_VER_NUMBER             (DWC3_BASE + 0xC1A0)
+#define DWC3_GUSB2PHYCFG            (DWC3_BASE + 0xC200)
+#define DWC3_GUSB3PIPECTL           (DWC3_BASE + 0xC2C0)
+#define DWC3_DEVICE_EVENTS          (DWC3_BASE + 0xC400)
+#define DWC3_DEVICE_EVENTS_END      (DWC3_BASE + 0xC600)
+#define DWC3_EVENT_BUFFER_STRIDE    0x10
+#define DWC3_EVENT_ADDRESS_LOW      0x00
+#define DWC3_EVENT_ADDRESS_HIGH     0x04
+#define DWC3_EVENT_SIZE             0x08
+#define DWC3_EVENT_COUNT            0x0C
+#define DWC3_EVENT_INTMASK          BIT31
+#define DWC3_DCTL                   (DWC3_BASE + 0xC704)
+#define DWC3_DEVTEN                 (DWC3_BASE + 0xC708)
+#define DWC3_DSTS                   (DWC3_BASE + 0xC70C)
+
+#define DWC3_ID_USB3                0x5533
+#define DWC3_ID_USB31               0x3331
+#define DWC3_ID_USB32               0x3332
+#define DWC31_REVISION_190A         0x3139302A
+#define DWC3_NUM_INTERRUPTS(Value)  (((Value) >> 15) & 0x3F)
+#define DWC3_CORESOFTRESET          BIT11
+#define DWC3_PORT_CAP_MASK          (BIT12 | BIT13)
+#define DWC3_PORT_CAP_HOST          BIT12
+#define DWC3_CURRENT_MODE_MASK      (BIT0 | BIT1)
+#define DWC3_CURRENT_MODE_DEVICE    0
+#define DWC3_CURRENT_MODE_HOST      1
+#define DWC3_USB2_SUSPHY            BIT6
+#define DWC3_USB2_ENBLSLPM          BIT8
+#define DWC3_USB3_SUSPHY            BIT17
+#define DWC3_DEVICE_RUN_STOP        BIT31
+#define DWC3_DEVICE_HALTED          BIT22
+
+#define QSCRATCH_BASE               (DWC3_BASE + 0xF8800)
+#define QSCRATCH_GENERAL_CFG        (QSCRATCH_BASE + 0x08)
+#define QSCRATCH_HS_PHY_CTRL        (QSCRATCH_BASE + 0x10)
+#define QSCRATCH_SS_PHY_CTRL        (QSCRATCH_BASE + 0x30)
+#define QSCRATCH_PIPE_UTMI_SEL      BIT0
+#define QSCRATCH_PIPE_STATUS_SW     BIT3
+#define QSCRATCH_PIPE_DISABLE       BIT8
+#define QSCRATCH_VBUS_VALID         BIT20
+#define QSCRATCH_SW_SESSVLD_SEL     BIT28
+#define QSCRATCH_SS_PWR_PRESENT     BIT24
+
+// Keep the xHCI register window in sync with WinPeUsb.asl.
+#define XHCI_REG_SIZE               0x8000
+#define XHCI_HCCPARAMS1             0x10
+#define XHCI_DBOFF                  0x14
+#define XHCI_RTSOFF                 0x18
+#define XHCI_USBCMD                 0x00
+#define XHCI_USBSTS                 0x04
+#define XHCI_RUN                    BIT0
+#define XHCI_INTERRUPTS_ENABLE      BIT2
+#define XHCI_HALTED                 BIT0
+#define XHCI_CONTROLLER_NOT_READY   BIT11
+#define USB_DMA_STREAM_ID           0
+
+#define USB_POLL_STEP_US            10
+#define USB_POLL_TIMEOUT_US         100000
+
+STATIC
+EFI_STATUS
+WaitForRegister (
+  IN UINTN   Address,
+  IN UINT32  Mask,
+  IN UINT32  Expected
+  )
+{
+  for (UINTN Elapsed = 0; Elapsed < USB_POLL_TIMEOUT_US; Elapsed += USB_POLL_STEP_US) {
+    if ((MmioRead32 (Address) & Mask) == Expected) {
+      return EFI_SUCCESS;
+    }
+
+    MicroSecondDelay (USB_POLL_STEP_US);
+  }
+
+  return EFI_TIMEOUT;
+}
+
+STATIC
+EFI_STATUS
+PrepareUsbClocks (
+  VOID
+  )
+{
+  STATIC CONST UINTN  Branches[] = {
+    GCC_CFG_NOC_USB3_PRIM_CBCR,
+    GCC_AGGRE_USB3_PRIM_CBCR,
+    GCC_USB30_PRIM_MASTER_CBCR,
+    GCC_USB30_PRIM_SLEEP_CBCR,
+    GCC_USB30_PRIM_MOCK_UTMI_CBCR,
+  };
+  UINT32  Power;
+  UINT32  Reset;
+
+  // The temporary boot starts from ABL fastboot. Reuse its clock rates,
+  // power domain, eUSB2 PHY and PTN3222 supply/reset state.
+  Power = MmioRead32 (GCC_USB30_PRIM_GDSCR);
+  Reset = MmioRead32 (GCC_USB30_PRIM_BCR);
+  if (((Power & GCC_GDSC_POWER_ON) == 0) || ((Reset & GCC_BLOCK_RESET) != 0)) {
+    Print (L"K60 USB power: GDSCR %08x, BCR %08x\r\n", Power, Reset);
+    return EFI_NOT_READY;
+  }
+
+  for (UINTN Index = 0; Index < ARRAY_SIZE (Branches); Index++) {
+    if ((MmioRead32 (Branches[Index]) & GCC_BRANCH_ENABLE) == 0) {
+      MmioOr32 (Branches[Index], GCC_BRANCH_ENABLE);
+    }
+
+    if (EFI_ERROR (WaitForRegister (Branches[Index], GCC_BRANCH_OFF, 0))) {
+      Print (L"K60 USB clock %08x did not start.\r\n", (UINT32)Branches[Index]);
+      return EFI_TIMEOUT;
+    }
+  }
+
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+HaltDwc3Device (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+  UINT32      Count;
+  UINTN       EventRegisters;
+
+  Count = DWC3_NUM_INTERRUPTS (MmioRead32 (DWC3_GHWPARAMS1));
+  if (Count > (DWC3_DEVICE_EVENTS_END - DWC3_DEVICE_EVENTS) / DWC3_EVENT_BUFFER_STRIDE) {
+    return EFI_UNSUPPORTED;
+  }
+
+  MmioAnd32 (DWC3_DCTL, ~(UINT32)DWC3_DEVICE_RUN_STOP);
+  Status = WaitForRegister (DWC3_DSTS, DWC3_DEVICE_HALTED, DWC3_DEVICE_HALTED);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  // Drop the bootloader's gadget event buffers and pending interrupts while
+  // the device controller is halted (linux-mondrian dwc3_event_buffers_cleanup).
+  MmioWrite32 (DWC3_DEVTEN, 0);
+  for (UINT32 Index = 0; Index < Count; Index++) {
+    EventRegisters = DWC3_DEVICE_EVENTS + Index * DWC3_EVENT_BUFFER_STRIDE;
+    MmioWrite32 (EventRegisters + DWC3_EVENT_SIZE, DWC3_EVENT_INTMASK);
+    MmioWrite32 (EventRegisters + DWC3_EVENT_ADDRESS_LOW, 0);
+    MmioWrite32 (EventRegisters + DWC3_EVENT_ADDRESS_HIGH, 0);
+    MmioWrite32 (EventRegisters + DWC3_EVENT_COUNT, MmioRead32 (EventRegisters + DWC3_EVENT_COUNT));
+  }
+
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+HaltXhci (
+  OUT UINT32  *Capability
+  )
+{
+  EFI_STATUS  Status;
+  UINTN       Operational;
+  UINT32      CapLength;
+  UINT32      Doorbells;
+  UINT32      Runtime;
+  UINT32      Extended;
+
+  *Capability = MmioRead32 (DWC3_BASE);
+  CapLength   = *Capability & 0xFF;
+  if ((CapLength < 0x20) || ((CapLength & 3) != 0) ||
+      ((*Capability >> 16) < 0x0100) || ((*Capability >> 16) > 0x0120))
+  {
+    return EFI_UNSUPPORTED;
+  }
+
+  Doorbells = MmioRead32 (DWC3_BASE + XHCI_DBOFF) & ~(UINT32)3;
+  Runtime   = MmioRead32 (DWC3_BASE + XHCI_RTSOFF) & ~(UINT32)31;
+  Extended  = (MmioRead32 (DWC3_BASE + XHCI_HCCPARAMS1) >> 16) * sizeof (UINT32);
+  if ((Doorbells <= CapLength) || (Doorbells > XHCI_REG_SIZE - sizeof (UINT32)) ||
+      (Runtime <= CapLength) || (Runtime > XHCI_REG_SIZE - 0x40) ||
+      (Extended >= XHCI_REG_SIZE))
+  {
+    return EFI_DEVICE_ERROR;
+  }
+
+  Operational = DWC3_BASE + CapLength;
+  Status      = WaitForRegister (Operational + XHCI_USBSTS, XHCI_CONTROLLER_NOT_READY, 0);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  // Windows owns the rings and interrupts. Hand over a halted controller.
+  MmioAnd32 (Operational + XHCI_USBCMD, ~(UINT32)(XHCI_RUN | XHCI_INTERRUPTS_ENABLE));
+  return WaitForRegister (Operational + XHCI_USBSTS, XHCI_HALTED, XHCI_HALTED);
+}
+
+STATIC
+EFI_STATUS
+StartUsbHost (
+  OUT UINT32  *Capability
+  )
+{
+  EFI_STATUS  Status;
+  UINT32      Id;
+  UINT32      Mode;
+
+  Status = PrepareUsbClocks ();
+  Print (L"K60 USB clocks: %r\r\n", Status);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Id   = MmioRead32 (DWC3_GSNPSID) >> 16;
+  Mode = MmioRead32 (DWC3_GSTS) & DWC3_CURRENT_MODE_MASK;
+  Print (L"K60 DWC3: ID %04x, mode %u\r\n", Id, Mode);
+  if ((Id != DWC3_ID_USB3) && (Id != DWC3_ID_USB31) && (Id != DWC3_ID_USB32)) {
+    return EFI_UNSUPPORTED;
+  }
+
+  if (Mode == DWC3_CURRENT_MODE_DEVICE) {
+    Status = HaltDwc3Device ();
+    if (EFI_ERROR (Status)) {
+      Print (L"K60 USB device stop: %r\r\n", Status);
+      return Status;
+    }
+  } else if (Mode == DWC3_CURRENT_MODE_HOST) {
+    Status = HaltXhci (Capability);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+  } else {
+    return EFI_UNSUPPORTED;
+  }
+
+  // K60 selects UTMI as PIPE because its board exposes USB 2.0.
+  MmioOr32 (QSCRATCH_GENERAL_CFG, QSCRATCH_PIPE_DISABLE);
+  MicroSecondDelay (500);
+  MmioOr32 (QSCRATCH_GENERAL_CFG, QSCRATCH_PIPE_UTMI_SEL | QSCRATCH_PIPE_STATUS_SW);
+  MicroSecondDelay (500);
+  MmioAnd32 (QSCRATCH_GENERAL_CFG, ~(UINT32)QSCRATCH_PIPE_DISABLE);
+
+  // Drop ABL's peripheral session overrides. The PMIC owns physical VBUS.
+  MmioAnd32 (QSCRATCH_HS_PHY_CTRL, ~(UINT32)(QSCRATCH_VBUS_VALID | QSCRATCH_SW_SESSVLD_SEL));
+  MmioAnd32 (QSCRATCH_SS_PHY_CTRL, ~(UINT32)QSCRATCH_SS_PWR_PRESENT);
+
+  // Match the DWC3 role-switch reset condition in linux-mondrian's core.c.
+  if ((Mode == DWC3_CURRENT_MODE_DEVICE) &&
+      ((Id == DWC3_ID_USB3) ||
+       ((Id == DWC3_ID_USB31) && (MmioRead32 (DWC3_VER_NUMBER) < DWC31_REVISION_190A))))
+  {
+    MmioOr32 (DWC3_GCTL, DWC3_CORESOFTRESET);
+    MicroSecondDelay (100000);
+    MmioAnd32 (DWC3_GCTL, ~(UINT32)DWC3_CORESOFTRESET);
+  }
+
+  MmioAnd32 (DWC3_GUSB2PHYCFG, ~(UINT32)(DWC3_USB2_SUSPHY | DWC3_USB2_ENBLSLPM));
+  MmioAnd32 (DWC3_GUSB3PIPECTL, ~(UINT32)DWC3_USB3_SUSPHY);
+  MmioAndThenOr32 (DWC3_GCTL, ~(UINT32)DWC3_PORT_CAP_MASK, DWC3_PORT_CAP_HOST);
+
+  Status = WaitForRegister (DWC3_GSTS, DWC3_CURRENT_MODE_MASK, DWC3_CURRENT_MODE_HOST);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  return HaltXhci (Capability);
+}
+
+STATIC
+EFI_STATUS
+PublishUsbSsdt (
+  VOID
+  )
+{
+  EFI_ACPI_TABLE_PROTOCOL  *Acpi;
+  VOID                     *Table;
+  UINTN                    Size;
+  UINTN                    Key;
+  EFI_STATUS               Status;
+
+  Status = gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&Acpi);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = GetSectionFromAnyFv (&gMondrianWinPeUsbAcpiFileGuid, EFI_SECTION_RAW, 0, &Table, &Size);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  Status = Acpi->InstallAcpiTable (Acpi, Table, Size, &Key);
+  FreePool (Table);
+  return Status;
+}
+
+STATIC
+VOID
+EFIAPI
+PrepareWinPeUsb (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  EFI_STATUS  Status;
+  UINT32      Capability;
+
+  gBS->CloseEvent (Event);
+
+  Capability = 0;
+  Status     = StartUsbHost (&Capability);
+  Print (L"K60 xHCI handoff: %r (cap %08x)\r\n", Status, Capability);
+  if (!EFI_ERROR (Status)) {
+    Status = ArmSmmuSetIdentityStream (USB_DMA_STREAM_ID);
+    Print (L"K60 USB DMA: %r\r\n", Status);
+    if (!EFI_ERROR (Status)) {
+      Status = PublishUsbSsdt ();
+      Print (L"K60 USB ACPI: %r\r\n", Status);
+    }
+  }
+
+  // Allow the handoff result to be photographed before Windows draws over it.
+  gBS->Stall (4000000);
+}
+
+EFI_STATUS
+EFIAPI
+MondrianWinPeUsbEntry (
+  IN EFI_HANDLE        ImageHandle,
+  IN EFI_SYSTEM_TABLE  *SystemTable
+  )
+{
+  EFI_EVENT  Event;
+
+  return gBS->CreateEventEx (
+                EVT_NOTIFY_SIGNAL,
+                TPL_CALLBACK,
+                PrepareWinPeUsb,
+                NULL,
+                &gEfiEventReadyToBootGuid,
+                &Event
+                );
+}

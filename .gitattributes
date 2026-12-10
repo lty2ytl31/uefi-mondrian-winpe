@@ -1,0 +1,2 @@
+# Preserve the CRLF context in the patch against the pinned Mu checkout.
+Resources/MuPatches/K60-Ufs-Handoff.patch -text

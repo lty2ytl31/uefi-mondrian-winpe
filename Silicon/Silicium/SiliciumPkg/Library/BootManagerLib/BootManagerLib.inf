@@ -26,6 +26,7 @@
 
 [LibraryClasses]
   PcdLib
+  IoLib
   DebugLib
   AcpiTableUpdateLib
   DeviceBootManagerLib
@@ -38,14 +39,29 @@
   DevicePathLib
   UefiBootManagerLib
   PrintLib
+  UefiLib
 
 [Pcd]
   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut
 
+[FeaturePcd]
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeBoot
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUefiUfs
+
 [Guids]
   gEfiEndOfDxeEventGroupGuid
+  gEfiAcpi20TableGuid
+  gSiliciumMondrianBootDiskGuid
+  gSiliciumMondrianUfsControllerGuid
+  gSiliciumMondrianUfsProbeGuid
 
 [Protocols]
+  gEdkiiUfsHostControllerProtocolGuid
+  gEfiAcpiTableProtocolGuid
   gKeypadDeviceProtocolGuid
   gEfiGraphicsOutputProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiPartitionInfoProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
   gEfiSimpleTextInputExProtocolGuid

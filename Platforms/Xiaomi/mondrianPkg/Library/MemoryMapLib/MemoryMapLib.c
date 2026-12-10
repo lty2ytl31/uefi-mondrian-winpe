@@ -1,4 +1,7 @@
 #include <Library/MemoryMapLib.h>
+#include <Library/PcdLib.h>
+
+#define WINPE_UFS_REGION_COUNT  2
 
 STATIC
 EFI_MEMORY_REGION_DESCRIPTOR
@@ -110,6 +113,11 @@ gMemoryDescriptor[] = {
   {"TLMM",               0x0F000000, 0x01000000, AddDev, MMAP_IO  , UNCACHEABLE, MmIO   , NS_DEVICE},
   {"SMMU",               0x15000000, 0x00200000, AddDev, MMAP_IO  , UNCACHEABLE, MmIO   , NS_DEVICE},
   {"APSS_HM",            0x17000000, 0x02000000, AddDev, MMAP_IO  , UNCACHEABLE, MmIO   , NS_DEVICE},
+
+  // Keep the optional WinPE MMIO regions at the end.
+  {"UFS GCC",            0x00187000, 0x00001000, AddDev, MMAP_IO  , UNCACHEABLE, MmIO   , NS_DEVICE},
+  {"UFS HCI",            0x01D84000, 0x00015000, AddDev, MMAP_IO  , UNCACHEABLE, MmIO   , NS_DEVICE},
+  {"USB GCC",            0x00149000, 0x00001000, AddDev, MMAP_IO  , UNCACHEABLE, MmIO   , NS_DEVICE},
 };
 
 VOID
@@ -120,4 +128,10 @@ GetMemoryMap (
   // Pass Data
   *MemoryDescriptor      = gMemoryDescriptor;
   *MemoryDescriptorCount = ARRAY_SIZE (gMemoryDescriptor);
+  if (!FeaturePcdGet (PcdWinPeUsb)) {
+    (*MemoryDescriptorCount)--;
+  }
+  if (!FeaturePcdGet (PcdMondrianWinPeUfs) && !FeaturePcdGet (PcdMondrianUefiUfs)) {
+    *MemoryDescriptorCount -= WINPE_UFS_REGION_COUNT;
+  }
 }

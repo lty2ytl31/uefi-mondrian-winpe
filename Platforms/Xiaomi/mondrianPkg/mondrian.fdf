@@ -81,6 +81,21 @@ READ_LOCK_STATUS   = TRUE
 
   !include Include/APRIORI.inc
   !include Include/DXE.inc
+
+  INF mondrianPkg/Drivers/AdvLogDxe/AdvLogDxe.inf
+!if $(MONDRIAN_WINPE_USB) == 1
+  INF mondrianPkg/Drivers/MondrianWinPeUsbDxe/MondrianWinPeUsbDxe.inf
+  INF RuleOverride = ACPITABLE mondrian/WinPeUsbAcpi.inf
+!endif
+!if $(MONDRIAN_UEFI_UFS) == 1
+  INF mondrianPkg/Drivers/MondrianUfsDxe/MondrianUfsDxe.inf
+  INF MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruDxe.inf
+!if $(MONDRIAN_WINPE) != 1
+  INF mondrianPkg/Test/MondrianUfsProbe/MondrianUfsProbe.inf
+!endif
+!elseif $(MONDRIAN_WINPE) == 1
+  INF mondrianPkg/Drivers/MondrianBootMemoryDxe/MondrianBootMemoryDxe.inf
+!else
   !include Include/RAW.inc
 
   # K60: report what the previous boot left in the pong ramoops console window
@@ -91,10 +106,10 @@ READ_LOCK_STATUS   = TRUE
   INF UniXNUPkg/Application/UniXNU/UniXNU.inf
   INF UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
   INF DarwinBootPkg/Driver/DarwinBoot.inf
-  INF mondrianPkg/Drivers/AdvLogDxe/AdvLogDxe.inf
   INF UniXNUPkg/Driver/AdvancedLogDxe/AdvancedLogDxe.inf
 !if $(MONDRIAN_INITRD_DISK_ENABLED) == 1
   INF mondrianPkg/Drivers/MondrianBootMemoryDxe/MondrianBootMemoryDxe.inf
+!endif
 !endif
 
   # RAM Manager
@@ -107,6 +122,10 @@ READ_LOCK_STATUS   = TRUE
   # ACPI
   INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
+!if $(MONDRIAN_WINPE) == 1 || $(MONDRIAN_UEFI_UFS) == 1
+  INF RuleOverride = WINPE_ACPI mondrian/WinPeAcpiTables.inf
+  !include SiliciumPkg/Extra.fdf.inc
+!else
   INF RuleOverride = ACPITABLE mondrian/AcpiTables.inf
 
   # IORT DT
@@ -120,6 +139,7 @@ READ_LOCK_STATUS   = TRUE
   }
 
   !include QcomPkg/Extra.fdf.inc
+!endif
 
 [FV.FVMAIN_COMPACT]
 FvAlignment        = 8
@@ -148,3 +168,11 @@ READ_LOCK_STATUS   = TRUE
   }
 
   !include SiliciumPkg/Common.fdf.inc
+
+[Rule.Common.USER_DEFINED.WINPE_ACPI]
+  FILE FREEFORM = $(NAMED_GUID) {
+    RAW       ACPI                    |.acpi
+    RAW       ACPI                    |.aml
+    RAW       ASL                     |.aml
+    UI        STRING="$(MODULE_NAME)" Optional
+  }

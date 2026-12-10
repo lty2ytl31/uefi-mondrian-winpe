@@ -1,38 +1,37 @@
 /** @file
-  Publish the Mondrian bootloader initrd's tagged FAT payload as a read-only disk.
+  Publish the Mondrian bootloader initrd's tagged disk image as a read-only disk.
 
   The x0/HOB handoff follows UniXNU's ShengBootMemoryDxe. Unlike its raw FAT
-  assumption, scan a bounded initrd for a length/CRC-checked MONDRIANFAT1 envelope:
+  assumption, scan a bounded initrd for a length/CRC-checked disk envelope:
   Android v4 can concatenate the vendor ramdisk before the boot ramdisk.
-  Copy the FAT to owned reserved pages before publishing it. This first-stage
-  driver does not expand the firmware memory map or access physical disks.
+  On the device, the firmware memory map reserves the entire ABL staging
+  area for the lifetime of the disk.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include <Uefi.h>
 #include <Guid/Fdt.h>
-#include <Guid/EventGroup.h>
 #include <Library/ArmMmuLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/FdtLib.h>
 #include <Library/HobLib.h>
+#include <Library/MemoryMapHelperLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
 #include "MondrianInitrd.h"
 
-STATIC UINT8 *mRamBase;
+STATIC CONST UINT8 *mRamBase;
 STATIC EFI_BLOCK_IO_MEDIA mMedia;
-STATIC VOID *mEntryFdt;
 
 // A bootloader-owned buffer need not be covered by the firmware's static map.
 // AT reports a translation fault without dereferencing an unmapped pointer.
 STATIC EFI_STATUS MakeReadable (UINT64 Address, UINTN Size) {
   UINT64 Base, End, Page, El, Par;
-  if (Address < SIZE_1MB || Size == 0 || Size > MONDRIAN_FAT_MAX_INITRD ||
+  if (Address < SIZE_1MB || Size == 0 || Size > MONDRIAN_DISK_MAX_INITRD ||
       Address >= LShiftU64 (1, 48) || Size > LShiftU64 (1, 48) - Address) { return EFI_INVALID_PARAMETER; }
   Base = Address & ~((UINT64)EFI_PAGE_SIZE - 1);
   End = ALIGN_VALUE (Address + Size, EFI_PAGE_SIZE);
@@ -69,7 +68,7 @@ STATIC struct {
   EFI_DEVICE_PATH_PROTOCOL End;
 } mPath = {
   {{HARDWARE_DEVICE_PATH, HW_VENDOR_DP, {sizeof (VENDOR_DEVICE_PATH), 0}},
-   {0x7B27B767, 0x94A4, 0x4A47, {0x99, 0xDD, 0x28, 0x1F, 0x7C, 0x60, 0x4F, 0xAA}}},
+   {0}},
   {END_DEVICE_PATH_TYPE, END_ENTIRE_DEVICE_PATH_SUBTYPE, {sizeof (EFI_DEVICE_PATH_PROTOCOL), 0}}
 };
 #pragma pack()
@@ -84,99 +83,174 @@ STATIC BOOLEAN InitrdRange (VOID *Fdt, UINT64 *Start, UINT64 *End) {
   if (A == NULL || B == NULL || (ASize != 4 && ASize != 8) || (BSize != 4 && BSize != 8)) { return FALSE; }
   *Start = ASize == 8 ? Fdt64ToCpu (ReadUnaligned64 (A)) : Fdt32ToCpu (ReadUnaligned32 (A));
   *End = BSize == 8 ? Fdt64ToCpu (ReadUnaligned64 (B)) : Fdt32ToCpu (ReadUnaligned32 (B));
-  return *Start != 0 && *End > *Start && *End <= MAX_UINTN && *End - *Start <= MONDRIAN_FAT_MAX_INITRD;
+  return *Start != 0 && *End > *Start && *End <= MAX_UINTN && *End - *Start <= MONDRIAN_DISK_MAX_INITRD;
 }
 
-STATIC EFI_STATUS Publish (UINT64 Start, UINT64 End) {
-  CONST UINT8 *Bytes, *Header, *Fat;
-  UINTN Span, Index, FatBytes;
+STATIC
+BOOLEAN
+ValidDiskHeader (
+  IN CONST UINT8  *Disk,
+  IN UINTN        Bytes,
+  IN UINT32       Format
+  )
+{
+  UINT32  Sectors;
+
+  if ((Disk[510] != 0x55) || (Disk[511] != 0xAA)) {
+    return FALSE;
+  }
+
+  if (Format == MONDRIAN_DISK_FORMAT_GPT) {
+    // PartitionDxe verifies the GPT headers and entries when it binds to the disk.
+    return (Bytes >= 1024) && (CompareMem (Disk + 512, "EFI PART", 8) == 0);
+  }
+
+  if ((Format != MONDRIAN_DISK_FORMAT_FAT) ||
+      (ReadUnaligned16 ((CONST UINT16 *)(Disk + 11)) != 512)) {
+    return FALSE;
+  }
+
+  Sectors = ReadUnaligned16 ((CONST UINT16 *)(Disk + 19));
+  if (Sectors == 0) {
+    Sectors = ReadUnaligned32 ((CONST UINT32 *)(Disk + 32));
+  }
+
+  return Sectors == Bytes / 512;
+}
+
+STATIC EFI_STATUS Publish (UINT64 Start, UINT64 End, BOOLEAN AlreadyReserved) {
+  CONST UINT8 *Bytes, *Header, *Disk;
+  UINTN Span, Index, DiskBytes;
   UINT64 Size;
-  UINT32 Crc, Sectors;
+  UINT32 Crc, Format;
   EFI_STATUS Status;
   EFI_PHYSICAL_ADDRESS Copy;
   EFI_HANDLE Handle;
   Bytes = (CONST UINT8 *)(UINTN)Start;
   Span = (UINTN)(End - Start);
-  if (Span < MONDRIAN_FAT_HEADER_BYTES + 512) { return EFI_NOT_FOUND; }
-  for (Index = 0; Index <= Span - MONDRIAN_FAT_HEADER_BYTES - 512; ++Index) {
+  if (Span < MONDRIAN_DISK_HEADER_BYTES + 512) { return EFI_NOT_FOUND; }
+  for (Index = 0; Index <= Span - MONDRIAN_DISK_HEADER_BYTES - 512; ++Index) {
     Header = Bytes + Index;
-    if (Header[0] != 'P' || CompareMem (Header, MONDRIAN_FAT_MAGIC, 8) != 0) { continue; }
-    if (ReadUnaligned32 ((CONST UINT32 *)(Header + 8)) != 1 ||
-        ReadUnaligned32 ((CONST UINT32 *)(Header + 12)) != MONDRIAN_FAT_HEADER_BYTES) { continue; }
+    if ((Header[0] != MONDRIAN_DISK_MAGIC[0]) ||
+        (CompareMem (Header, MONDRIAN_DISK_MAGIC, sizeof (MONDRIAN_DISK_MAGIC) - 1) != 0)) {
+      continue;
+    }
+    if (ReadUnaligned32 ((CONST UINT32 *)(Header + 12)) != MONDRIAN_DISK_HEADER_BYTES) { continue; }
+    Format = ReadUnaligned32 ((CONST UINT32 *)(Header + 8));
     Size = ReadUnaligned64 ((CONST UINT64 *)(Header + 16));
-    if (Size < 512 || Size % 512 != 0 || Size > Span - Index - MONDRIAN_FAT_HEADER_BYTES) { continue; }
-    FatBytes = (UINTN)Size;
-    Fat = Header + MONDRIAN_FAT_HEADER_BYTES;
-    if (Fat[510] != 0x55 || Fat[511] != 0xAA || ReadUnaligned16 ((CONST UINT16 *)(Fat + 11)) != 512) { continue; }
-    Sectors = ReadUnaligned16 ((CONST UINT16 *)(Fat + 19));
-    if (Sectors == 0) { Sectors = ReadUnaligned32 ((CONST UINT32 *)(Fat + 32)); }
-    if (Sectors != FatBytes / 512) { continue; }
-    Status = gBS->CalculateCrc32 ((VOID *)Fat, FatBytes, &Crc);
+    if (Size < 512 || Size % 512 != 0 || Size > Span - Index - MONDRIAN_DISK_HEADER_BYTES) { continue; }
+    DiskBytes = (UINTN)Size;
+    Disk = Header + MONDRIAN_DISK_HEADER_BYTES;
+    if (!ValidDiskHeader (Disk, DiskBytes, Format)) { continue; }
+    Status = gBS->CalculateCrc32 ((VOID *)Disk, DiskBytes, &Crc);
     if (EFI_ERROR (Status) || Crc != ReadUnaligned32 ((CONST UINT32 *)(Header + 24))) { continue; }
     Copy = 0;
-    Status = gBS->AllocatePages (AllocateAnyPages, EfiReservedMemoryType, EFI_SIZE_TO_PAGES (FatBytes), &Copy);
-    if (EFI_ERROR (Status)) { return Status; }
-    mRamBase = (UINT8 *)(UINTN)Copy;
-    CopyMem (mRamBase, Fat, FatBytes);
+    if (!AlreadyReserved) {
+      Status = gBS->AllocatePages (AllocateAnyPages, EfiReservedMemoryType, EFI_SIZE_TO_PAGES (DiskBytes), &Copy);
+      if (EFI_ERROR (Status)) { return Status; }
+      CopyMem ((VOID *)(UINTN)Copy, Disk, DiskBytes);
+      Disk = (CONST UINT8 *)(UINTN)Copy;
+    }
+    mRamBase = Disk;
     mMedia.MediaId = 1;
     mMedia.MediaPresent = TRUE;
     mMedia.ReadOnly = TRUE;
     mMedia.BlockSize = 512;
     mMedia.IoAlign = 1;
-    mMedia.LastBlock = FatBytes / 512 - 1;
+    mMedia.LastBlock = DiskBytes / 512 - 1;
     Handle = NULL;
+    CopyGuid (&mPath.Vendor.Guid, &gSiliciumMondrianBootDiskGuid);
     Status = gBS->InstallMultipleProtocolInterfaces (&Handle, &gEfiDevicePathProtocolGuid, &mPath,
                                                      &gEfiBlockIoProtocolGuid, &mBlock, NULL);
-    if (EFI_ERROR (Status)) { gBS->FreePages (Copy, EFI_SIZE_TO_PAGES (FatBytes)); mRamBase = NULL; }
-    // UniXNU connects controllers at application TPL before discovering config.
-    DEBUG ((DEBUG_ERROR, "MONDRIANMEM: FAT at initrd+0x%lx, %lu bytes, %r\n", (UINT64)Index, Size, Status));
+    if (EFI_ERROR (Status)) {
+      if (Copy != 0) { gBS->FreePages (Copy, EFI_SIZE_TO_PAGES (DiskBytes)); }
+      mRamBase = NULL;
+    }
+    DEBUG ((DEBUG_ERROR, "MONDRIANMEM: disk at initrd+0x%lx, %lu bytes, format %u, %r\n", (UINT64)Index, Size, Format, Status));
     return Status;
   }
   return EFI_NOT_FOUND;
 }
 
-STATIC EFI_STATUS ProcessFdt (VOID *Fdt, BOOLEAN Show) {
-  UINT64 Start, End;
-  EFI_STATUS Status;
-  if (Show) { Print (L"\r\nMONDRIAN INITRD: FDT at 0x%lx\r\n", (UINT64)(UINTN)Fdt); }
-  Status = MakeReadable ((UINT64)(UINTN)Fdt, 40);
-  if (EFI_ERROR (Status)) { return Status; }
-  if (FdtCheckHeader (Fdt) != 0 || FdtTotalSize (Fdt) > SIZE_2MB) { return EFI_COMPROMISED_DATA; }
-  Status = MakeReadable ((UINT64)(UINTN)Fdt, FdtTotalSize (Fdt));
-  if (EFI_ERROR (Status)) { return Status; }
-  if (!InitrdRange (Fdt, &Start, &End)) { return EFI_NOT_FOUND; }
-  if (Show) { Print (L"MONDRIAN INITRD: source 0x%lx-0x%lx\r\n", Start, End); }
-  Status = MakeReadable (Start, (UINTN)(End - Start));
-  if (EFI_ERROR (Status)) { return Status; }
-  return Publish (Start, End);
+STATIC
+EFI_STATUS
+CheckReadableRange (
+  IN UINT64                              Address,
+  IN UINTN                               Size,
+  IN CONST EFI_MEMORY_REGION_DESCRIPTOR  *Staging OPTIONAL
+  )
+{
+  if (Staging == NULL) {
+    return MakeReadable (Address, Size);
+  }
+
+  if ((Address < Staging->Address) || (Size > Staging->Length) ||
+      (Address - Staging->Address > Staging->Length - Size)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  return EFI_SUCCESS;
 }
 
-STATIC VOID EFIAPI ReadyToBoot (EFI_EVENT Event, VOID *Context) {
-  EFI_STATUS Status;
-  gBS->CloseEvent (Event);
-  Status = ProcessFdt (mEntryFdt, TRUE);
-  Print (L"MONDRIAN INITRD: %r\r\n", Status);
-  if (EFI_ERROR (Status)) { gBS->Stall (20 * 1000000); }
+STATIC
+EFI_STATUS
+ProcessFdt (
+  IN VOID                                *Fdt,
+  IN CONST EFI_MEMORY_REGION_DESCRIPTOR  *Staging OPTIONAL
+  )
+{
+  UINT64      Address;
+  UINT64      Start;
+  UINT64      End;
+  EFI_STATUS  Status;
+
+  Address = (UINT64)(UINTN)Fdt;
+  Status = CheckReadableRange (Address, sizeof (FDT_HEADER), Staging);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if ((FdtCheckHeader (Fdt) != 0) || (FdtTotalSize (Fdt) > SIZE_2MB)) {
+    return EFI_COMPROMISED_DATA;
+  }
+
+  Status = CheckReadableRange (Address, FdtTotalSize (Fdt), Staging);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (!InitrdRange (Fdt, &Start, &End)) {
+    return EFI_NOT_FOUND;
+  }
+
+  Status = CheckReadableRange (Start, (UINTN)(End - Start), Staging);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  return Publish (Start, End, Staging != NULL);
 }
 
 EFI_STATUS EFIAPI MondrianBootMemoryEntry (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
   EFI_HOB_GUID_TYPE *Hob;
-  VOID *Fdt;
+  EFI_MEMORY_REGION_DESCRIPTOR Staging;
+  VOID *Fdt = NULL;
   UINT64 Address;
-  EFI_EVENT Event;
   EFI_STATUS Status;
-  Fdt = NULL;
   Hob = GetFirstGuidHob (&gSiliciumEntryArgHobGuid);
   if (Hob != NULL && GET_GUID_HOB_DATA_SIZE (Hob) >= sizeof (Address)) {
     CopyMem (&Address, GET_GUID_HOB_DATA (Hob), sizeof (Address));
-    if (Address != 0 && Address <= MAX_UINTN && (Address & 3) == 0) {
-      mEntryFdt = (VOID *)(UINTN)Address;
-      return gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, ReadyToBoot, NULL, &gEfiEventReadyToBootGuid, &Event);
+    Status = LocateMemoryRegionByName ("ABL Staging", &Staging);
+    if (!EFI_ERROR (Status)) {
+      Status = ProcessFdt ((VOID *)(UINTN)Address, &Staging);
+    }
+  } else {
+    // Allows the existing UEFI diagnostic to provide its own FDT.
+    Status = EfiGetSystemConfigurationTable (&gFdtTableGuid, &Fdt);
+    if (!EFI_ERROR (Status)) {
+      Status = ProcessFdt (Fdt, NULL);
     }
   }
-  // Standard configuration-table fallback also permits testing this exact DXE in QEMU.
-  if (Fdt == NULL) { EfiGetSystemConfigurationTable (&gFdtTableGuid, &Fdt); }
-  Status = Fdt == NULL ? EFI_NOT_FOUND : ProcessFdt (Fdt, FALSE);
   DEBUG ((DEBUG_ERROR, "MONDRIANMEM: initrd: %r\n", Status));
   // A missing diagnostic payload must not break normal firmware boot.
   return EFI_SUCCESS;

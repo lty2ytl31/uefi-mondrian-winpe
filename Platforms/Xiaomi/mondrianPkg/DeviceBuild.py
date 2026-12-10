@@ -6,6 +6,7 @@
 import datetime
 import logging
 import os
+import subprocess
 import uuid
 
 from io import StringIO
@@ -171,10 +172,20 @@ class PlatformBuilder (UefiBuilder, BuildSettingsManager):
         self.env.SetValue ("BLD_*_FD_BASE", self.env.GetValue("FD_BASE"), "Default")
         self.env.SetValue ("BLD_*_FD_SIZE", self.env.GetValue("FD_SIZE"), "Default")
         self.env.SetValue ("BLD_*_FD_BLOCKS", self.env.GetValue("FD_BLOCKS"), "Default")
+        self.env.SetValue ("BLD_*_MONDRIAN_WINPE", self.env.GetValue("MONDRIAN_WINPE", "0"), "Build profile")
+        self.env.SetValue ("BLD_*_MONDRIAN_WINPE_UFS", self.env.GetValue("MONDRIAN_WINPE_UFS", "0"), "UFS test profile")
+        self.env.SetValue ("BLD_*_MONDRIAN_UEFI_UFS", self.env.GetValue("MONDRIAN_UEFI_UFS", "0"), "UEFI UFS probe profile")
+        self.env.SetValue ("BLD_*_MONDRIAN_WINPE_USB", self.env.GetValue("MONDRIAN_WINPE_USB", "0"), "BYDJ PE USB host test profile")
 
         return 0
 
     def PlatformPreBuild (self):
+        if self.env.GetValue ("BLD_*_MONDRIAN_UEFI_UFS") == "1":
+            workspace = Path (self.GetWorkspaceRoot ())
+            patch = workspace / "Resources/MuPatches/K60-Ufs-Handoff.patch"
+            apply = ["git", "-C", str (workspace / "Mu_Basecore"), "apply"]
+            if subprocess.run ([*apply, "--reverse", "--check", str (patch)], capture_output=True).returncode != 0:
+                return subprocess.run ([*apply, str (patch)]).returncode
         return 0
 
     def PlatformPostBuild (self):

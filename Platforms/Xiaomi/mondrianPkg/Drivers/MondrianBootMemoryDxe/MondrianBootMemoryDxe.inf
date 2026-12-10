@@ -24,14 +24,15 @@
   DebugLib
   FdtLib
   HobLib
+  MemoryMapHelperLib
   UefiLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
 
 [Guids]
   gSiliciumEntryArgHobGuid
+  gSiliciumMondrianBootDiskGuid
   gFdtTableGuid
-  gEfiEventReadyToBootGuid
 
 [Protocols]
   gEfiBlockIoProtocolGuid

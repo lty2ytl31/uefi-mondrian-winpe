@@ -24,6 +24,7 @@
   QcomPkg/QcomPkg.dec
 
 [LibraryClasses]
+  DebugLib
   IoLib
   ConfigurationMapHelperLib
   ArmSmmuDetachLib
@@ -31,3 +32,7 @@
 
 [FixedPcd]
   gArmTokenSpaceGuid.PcdGicRedistributorsBase
+
+[FeaturePcd]
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUefiUfs

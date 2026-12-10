@@ -30,7 +30,9 @@
 
   # K60: UniXNURamDiskDxe = official required integration; publishes Mu SEC
   # FDT initrd HOB (DAEE82E6) as read-only block device for payload FAT volume.
+!if $(MONDRIAN_WINPE) != 1 && $(MONDRIAN_UEFI_UFS) != 1
   INF UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
+!endif
   INF SiliciumPkg/Drivers/KeypadDeviceDxe/KeypadDeviceDxe.inf
   INF SiliciumPkg/Drivers/KeypadDxe/KeypadDxe.inf
   INF MdeModulePkg/Universal/BdsDxe/BdsDxe.inf

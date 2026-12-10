@@ -1,0 +1,200 @@
+diff --git a/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThru.c b/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThru.c
+index 14fc5e6d12..087700131d 100644
+--- a/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThru.c
++++ b/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThru.c
+@@ -7,6 +7,9 @@
+ **/
+ 
+ #include "UfsPassThru.h"
++#ifdef MONDRIAN_UFS_ABL_HANDOFF
++#include <IndustryStandard/Scsi.h>
++#endif
+ 
+ //
+ // Template for Ufs Pass Thru private data.
+@@ -788,6 +791,80 @@ UfsFinishDeviceInitialization (
+   }
+ }
+ 
++#ifdef MONDRIAN_UFS_ABL_HANDOFF
++STATIC
++EFI_STATUS
++UfsActivateAblDevice (
++  IN UFS_PASS_THRU_PRIVATE_DATA  *Private
++  )
++{
++  // START STOP UNIT with Power Condition = Active, as in linux-mondrian.
++  UINT8                                      Cdb[6] = { EFI_SCSI_OP_START_STOP_UNIT, 0, 0, 0, 0x10, 0 };
++  UINT64                                     AlignedSense[4];
++  EFI_EXT_SCSI_PASS_THRU_SCSI_REQUEST_PACKET  Packet;
++  EFI_STATUS                                 Status = EFI_DEVICE_ERROR;
++
++  for (UINTN Attempt = 0; Attempt < 3; Attempt++) {
++    ZeroMem (&Packet, sizeof (Packet));
++    ZeroMem (AlignedSense, sizeof (AlignedSense));
++    Packet.Timeout         = EFI_TIMER_PERIOD_SECONDS (10);
++    Packet.Cdb             = Cdb;
++    Packet.CdbLength       = sizeof (Cdb);
++    Packet.DataDirection   = EFI_EXT_SCSI_DATA_DIRECTION_READ;
++    Packet.SenseData        = AlignedSense;
++    Packet.SenseDataLength = sizeof (AlignedSense);
++    Status = UfsExecScsiCmds (Private, UFS_WLUN_UFS_DEV, &Packet, NULL);
++    if (!EFI_ERROR (Status) && Packet.TargetStatus == EFI_EXT_SCSI_STATUS_TARGET_GOOD) {
++      return EFI_SUCCESS;
++    }
++    CONST UINT8 *Sense = (CONST UINT8 *)AlignedSense;
++    DEBUG ((DEBUG_ERROR, "K60 UFS: activate device: %r, target %02x sense %02x/%02x/%02x\n",
++            Status, Packet.TargetStatus, Sense[2] & 0xf, Sense[12], Sense[13]));
++    if (Status == EFI_TIMEOUT) {
++      break;
++    }
++  }
++  return EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
++}
++
++STATIC
++VOID
++UfsProbeAblLuns (
++  IN OUT UFS_PASS_THRU_PRIVATE_DATA  *Private
++  )
++{
++  // Match linux-mondrian's initial, 36-byte SCSI INQUIRY for each disk.
++  UINT8  Cdb[6] = { EFI_SCSI_OP_INQUIRY, 0, 0, 0, 36, 0 };
++  UINT64 Data[5];
++
++  for (UINT8 Lun = 0; Lun < 8; Lun++) {
++    EFI_EXT_SCSI_PASS_THRU_SCSI_REQUEST_PACKET  Packet = { 0 };
++    UINT64                                    Sense[4] = { 0 };
++
++    SetMem (Data, sizeof (Data), 0xff);
++    Packet.Timeout          = EFI_TIMER_PERIOD_SECONDS (2);
++    Packet.Cdb              = Cdb;
++    Packet.CdbLength        = sizeof (Cdb);
++    Packet.DataDirection    = EFI_EXT_SCSI_DATA_DIRECTION_READ;
++    Packet.InDataBuffer     = Data;
++    Packet.InTransferLength = Cdb[4];
++    Packet.SenseData        = Sense;
++    Packet.SenseDataLength  = sizeof (Sense);
++    EFI_STATUS Status = UfsExecScsiCmds (Private, Lun, &Packet, NULL);
++    UINT8 Peripheral = *(UINT8 *)Data;
++    if (!EFI_ERROR (Status) && Packet.HostAdapterStatus == EFI_EXT_SCSI_STATUS_HOST_ADAPTER_OK &&
++        Packet.TargetStatus == EFI_EXT_SCSI_STATUS_TARGET_GOOD &&
++        Packet.InTransferLength >= 5 && Peripheral == EFI_SCSI_TYPE_DISK) {
++      Private->Luns.BitMask |= (BIT0 << Lun);
++    } else if (Lun == 0) {
++      CONST UINT8 *SenseBytes = (CONST UINT8 *)Sense;
++      DEBUG ((DEBUG_ERROR, "K60 UFS LUN 0 INQUIRY: %r, type %02x, sense %02x/%02x/%02x\n",
++              Status, Peripheral, SenseBytes[2] & 0xf, SenseBytes[12], SenseBytes[13]));
++    }
++  }
++}
++#endif
++
+ /**
+   Starts a device controller or a bus controller.
+ 
+@@ -842,7 +919,9 @@ UfsPassThruDriverBindingStart (
+   UINT32                                 DeviceDescriptorSize;
+   EDKII_UFS_CARD_REF_CLK_FREQ_ATTRIBUTE  Attributes;
+   UINT8                                  RefClkAttr;
++  BOOLEAN                                ReuseAblDevice;
+ 
++  ReuseAblDevice = FALSE;
+   Status    = EFI_SUCCESS;
+   UfsHc     = NULL;
+   Private   = NULL;
+@@ -927,10 +1006,23 @@ UfsPassThruDriverBindingStart (
+     goto Error;
+   }
+ 
+-  Status = UfsFinishDeviceInitialization (Private);
+-  if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "Device failed to finish initialization, Status = %r\n", Status));
+-    goto Error;
++#ifdef MONDRIAN_UFS_ABL_HANDOFF
++  // The board callback validated the live ABL link before enabling the new lists.
++  ReuseAblDevice = (mUfsHcPlatform != NULL) && (mUfsHcPlatform->Version >= 3) &&
++                   mUfsHcPlatform->SkipHceReenable && mUfsHcPlatform->SkipLinkStartup;
++  if (ReuseAblDevice) {
++    Status = UfsActivateAblDevice (Private);
++    if (EFI_ERROR (Status)) {
++      goto Error;
++    }
++  }
++#endif
++  if (!ReuseAblDevice) {
++    Status = UfsFinishDeviceInitialization (Private);
++    if (EFI_ERROR (Status)) {
++      DEBUG ((DEBUG_ERROR, "Device failed to finish initialization, Status = %r\n", Status));
++      goto Error;
++    }
+   }
+ 
+   if ((mUfsHcPlatform != NULL) &&
+@@ -990,34 +1082,41 @@ UfsPassThruDriverBindingStart (
+                   );
+   // MU_CHANGE [END]
+ 
+-  //
+-  // Check if 8 common luns are active and set corresponding bit mask.
+-  //
+-  UnitDescriptorSize = sizeof (UFS_UNIT_DESC);
+-  for (Index = 0; Index < 8; Index++) {
+-    Status = UfsRwDeviceDesc (Private, TRUE, UfsUnitDesc, (UINT8)Index, 0, &UnitDescriptor, &UnitDescriptorSize);
+-    if (EFI_ERROR (Status)) {
+-      DEBUG ((DEBUG_ERROR, "Failed to read unit descriptor, index = %X, status = %r\n", Index, Status));
+-      continue;
+-    }
++#ifdef MONDRIAN_UFS_ABL_HANDOFF
++  if (ReuseAblDevice) {
++    UfsProbeAblLuns (Private);
++  } else
++#endif
++  {
++    //
++    // Check if 8 common luns are active and set corresponding bit mask.
++    //
++    UnitDescriptorSize = sizeof (UFS_UNIT_DESC);
++    for (Index = 0; Index < 8; Index++) {
++      Status = UfsRwDeviceDesc (Private, TRUE, UfsUnitDesc, (UINT8)Index, 0, &UnitDescriptor, &UnitDescriptorSize);
++      if (EFI_ERROR (Status)) {
++        DEBUG ((DEBUG_ERROR, "Failed to read unit descriptor, index = %X, status = %r\n", Index, Status));
++        continue;
++      }
+ 
+-    if (UnitDescriptor.LunEn == 0x1) {
+-      DEBUG ((DEBUG_INFO, "UFS LUN %X is enabled\n", Index));
+-      Private->Luns.BitMask |= (BIT0 << Index);
++      if (UnitDescriptor.LunEn == 0x1) {
++        DEBUG ((DEBUG_INFO, "UFS LUN %X is enabled\n", Index));
++        Private->Luns.BitMask |= (BIT0 << Index);
++      }
+     }
+-  }
+ 
+-  //
+-  // Check if RPMB WLUN is supported and set corresponding bit mask.
+-  //
+-  DeviceDescriptorSize = sizeof (UFS_DEV_DESC);
+-  Status               = UfsRwDeviceDesc (Private, TRUE, UfsDeviceDesc, 0, 0, &DeviceDescriptor, &DeviceDescriptorSize);
+-  if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "Failed to read device descriptor, status = %r\n", Status));
+-  } else {
+-    if (DeviceDescriptor.SecurityLun == 0x1) {
+-      DEBUG ((DEBUG_INFO, "UFS WLUN RPMB is supported\n"));
+-      Private->Luns.BitMask |= BIT11;
++    //
++    // Check if RPMB WLUN is supported and set corresponding bit mask.
++    //
++    DeviceDescriptorSize = sizeof (UFS_DEV_DESC);
++    Status               = UfsRwDeviceDesc (Private, TRUE, UfsDeviceDesc, 0, 0, &DeviceDescriptor, &DeviceDescriptorSize);
++    if (EFI_ERROR (Status)) {
++      DEBUG ((DEBUG_ERROR, "Failed to read device descriptor, status = %r\n", Status));
++    } else {
++      if (DeviceDescriptor.SecurityLun == 0x1) {
++        DEBUG ((DEBUG_INFO, "UFS WLUN RPMB is supported\n"));
++        Private->Luns.BitMask |= BIT11;
++      }
+     }
+   }
+ 

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WinPeUsbAcpi
+  FILE_GUID                      = AF315CA8-369C-491A-B8EF-82635CB8FE40
+  MODULE_TYPE                    = USER_DEFINED
+  VERSION_STRING                 = 1.0
+
+[Sources]
+  WinPeUsb.asl
+
+[Packages]
+  MdePkg/MdePkg.dec
