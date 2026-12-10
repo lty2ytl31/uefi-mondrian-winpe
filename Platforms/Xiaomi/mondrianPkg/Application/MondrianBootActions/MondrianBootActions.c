@@ -9,6 +9,7 @@
 #include <Library/ConsoleScaleLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/K60BootMode.h>
+#include <Library/K60SpmiLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -19,6 +20,118 @@
 #include <Protocol/MondrianUsbHost.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/Usb2HostController.h>
+
+// linux-mondrian: pm8350b.dtsi places PM8350B on primary SPMI SID 3.
+// Stock PmicDxe SCHG tables: DCDC 0x1100, USBIN 0x1300, Type-C 0x1500.
+#define PM8350B_DCDC_PPID   0x311
+#define PM8350B_USBIN_PPID  0x313
+#define PM8350B_TYPEC_PPID  0x315
+#define SCHG_TYPE           0x02
+#define PERIPHERAL_TYPE     0x04
+#define PERIPHERAL_SUBTYPE  0x05
+
+// Standalone Type-C block, as described in Linux qcom_pmic_typec_port.c.
+#define TYPEC_SM_STATUS     0x0A
+#define TYPEC_MISC_STATUS   0x0B
+#define TYPEC_MODE_CFG      0x44
+#define TYPEC_VSAFE5V       BIT5  // SM_STATUS
+#define TYPEC_SOURCE        BIT6  // MISC_STATUS
+#define TYPEC_VBUS_PRESENT  BIT5
+#define TYPEC_VBUS_ERROR    BIT4
+#define TYPEC_CC2           BIT1
+#define TYPEC_ATTACHED      BIT0
+
+STATIC
+EFI_STATUS
+ReportUsbPmicRegisters (
+  IN  CONST CHAR16  *Name,
+  IN  UINT16        Ppid,
+  IN  CONST UINT8   *Registers,
+  IN  UINTN         Count,
+  OUT UINT8         *Values
+  )
+{
+  UINT16      Apid;
+  UINT8       WriteEe;
+  UINT8       Type;
+  UINT8       Subtype;
+  EFI_STATUS  Status;
+
+  // A PPID can have several entries. Report the AP channel if one exists.
+  Status = K60SpmiFindChannel (Ppid, TRUE, &Apid, &WriteEe);
+  if (Status == EFI_NOT_FOUND) {
+    Status = K60SpmiFindChannel (Ppid, FALSE, &Apid, &WriteEe);
+  }
+
+  if (EFI_ERROR (Status)) {
+    Print (L"%s PPID %03x: %r\r\n", Name, Ppid, Status);
+    return Status;
+  }
+
+  Print (L"%s PPID %03x APID %u write EE %u", Name, Ppid, Apid, WriteEe);
+  Status = K60SpmiReadByte (Apid, PERIPHERAL_TYPE, &Type);
+  if (!EFI_ERROR (Status)) {
+    Status = K60SpmiReadByte (Apid, PERIPHERAL_SUBTYPE, &Subtype);
+  }
+
+  if (EFI_ERROR (Status)) {
+    Print (L" ID read: %r\r\n", Status);
+    return Status;
+  }
+
+  Print (L" ID %02x/%02x\r\n", Type, Subtype);
+  if (Type != SCHG_TYPE) {
+    return EFI_UNSUPPORTED;
+  }
+
+  Print (L"  %s registers:", Name);
+  for (UINTN Index = 0; Index < Count; Index++) {
+    Status = K60SpmiReadByte (Apid, Registers[Index], &Values[Index]);
+    if (EFI_ERROR (Status)) {
+      Print (L" %02x: %r\r\n", Registers[Index], Status);
+      return Status;
+    }
+
+    Print (L" %02x=%02x", Registers[Index], Values[Index]);
+  }
+
+  Print (L"\r\n");
+  return EFI_SUCCESS;
+}
+
+STATIC
+VOID
+ReportUsbPower (
+  VOID
+  )
+{
+  STATIC CONST UINT8  TypecRegs[] = { TYPEC_MISC_STATUS, TYPEC_SM_STATUS, TYPEC_MODE_CFG };
+  STATIC CONST UINT8  UsbInRegs[] = { 0x10 };                       // INT_RT_STS
+  STATIC CONST UINT8  DcdcRegs[]  = { 0x06, 0x10, 0x40 };           // Status, INT_RT_STS, OTG command
+  UINT8               Typec[ARRAY_SIZE (TypecRegs)];
+  UINT8               UsbIn[ARRAY_SIZE (UsbInRegs)];
+  UINT8               Dcdc[ARRAY_SIZE (DcdcRegs)];
+  UINT8               Misc;
+  CONST CHAR16        *Role;
+
+  if (!EFI_ERROR (ReportUsbPmicRegisters (L"Type-C", PM8350B_TYPEC_PPID, TypecRegs, ARRAY_SIZE (TypecRegs), Typec))) {
+    Misc = Typec[0];
+    Role = L"detached";
+    if ((Misc & TYPEC_ATTACHED) != 0) {
+      Role = ((Misc & TYPEC_SOURCE) != 0) ? L"source" : L"sink";
+    }
+
+    Print (L"CC: %s, VBUS detect: %u, vSafe5V: %u, fault: %u\r\n",
+           Role, (Misc & TYPEC_VBUS_PRESENT) != 0, (Typec[1] & TYPEC_VSAFE5V) != 0,
+           (Misc & TYPEC_VBUS_ERROR) != 0);
+    if ((Misc & TYPEC_ATTACHED) != 0) {
+      Print (L"  Active CC: %u\r\n", ((Misc & TYPEC_CC2) != 0) ? 2 : 1);
+    }
+  }
+
+  ReportUsbPmicRegisters (L"USBIN", PM8350B_USBIN_PPID, UsbInRegs, ARRAY_SIZE (UsbInRegs), UsbIn);
+  ReportUsbPmicRegisters (L"DCDC", PM8350B_DCDC_PPID, DcdcRegs, ARRAY_SIZE (DcdcRegs), Dcdc);
+}
 
 STATIC
 VOID
@@ -85,6 +198,7 @@ RescanUsbStorage (
 
   Status = UsbHost->GetController (UsbHost, &Controller);
   Print (L"K60 UEFI USB host: %r\r\n", Status);
+  ReportUsbPower ();
   if (EFI_ERROR (Status)) {
     return Status;
   }

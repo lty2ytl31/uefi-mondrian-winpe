@@ -21,7 +21,8 @@
   SiliciumPkg/SiliciumPkg.dec
 
 [LibraryClasses]
-  TimerLib
+  IoLib
+  K60SpmiLib
   UefiBootServicesTableLib
   UefiRuntimeServicesTableLib
   DebugLib

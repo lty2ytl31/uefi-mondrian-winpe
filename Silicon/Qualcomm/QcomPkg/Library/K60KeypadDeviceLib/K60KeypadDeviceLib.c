@@ -51,36 +51,13 @@
 
 #include <Uefi.h>
 #include <Library/DebugLib.h>
+#include <Library/IoLib.h>
 #include <Library/K60BootMode.h>
+#include <Library/K60SpmiLib.h>
 #include <Library/KeypadDeviceLib.h>
-#include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/SimpleTextInEx.h>
-
-//
-// SPMI PMIC arbiter (live FDT).
-//
-#define SPMI_CORE_PA    0x0C400000u
-#define SPMI_CONFIG_PA  0x0C42D000u
-#define SPMI_OBS_PA     0x0C440000u
-#define SPMI_WRITE_PA   0x0C500000u
-
-#define SPMI_MAP_BASE   0x2000u     /* core-relative map table offset */
-#define SPMI_APID_COUNT 758u        /* boot39: version 70000000        */
-#define SPMI_OBS_STRIDE 0x20u       /* per-apid observer channel stride */
-#define SPMI_NO_APID    0xFFFFu
-#define SPMI_WRITE_STRIDE  0x1000u
-#define SPMI_OWNER_MASK    0x7u
-#define SPMI_VERSION_MASK  0xF0000000u
-#define SPMI_VERSION_7     0x70000000u
-#define SPMI_FEATURES_REG  0x4u
-#define SPMI_FEATURES_APIDS_MASK  0x7FFu
-#define SPMI_MAX_APIDS    1024u
-
-/* Arbiter command opcodes (drivers/spmi/spmi-pmic-arb.c enum). */
-#define ARB_OP_EXT_READL 1u
-#define ARB_OP_READ      15u
 
 #define PON_REG_STATUS   0x10u      /* INT_RT_STS */
 #define GPIO_REG_STATUS  0x10u
@@ -116,141 +93,12 @@ typedef struct {
 
 /* 0 = power, 1 = volume up, 2 = volume down. */
 STATIC BTN_CTX  mBtn[3];
-STATIC UINT16   mPonApid     = SPMI_NO_APID;
-STATIC UINT16   mGpioApid    = SPMI_NO_APID;
+STATIC UINT16   mPonApid;
+STATIC UINT16   mGpioApid;
 STATIC UINT32   mTicks       = 0;
 STATIC BOOLEAN  mKeyEverSeen = FALSE;
 STATIC BOOLEAN  mAutoResetDone = FALSE;
 STATIC BOOLEAN  mInitDone    = FALSE;
-
-STATIC
-UINT32
-Rd32 (
-  IN UINT32 Pa,
-  IN UINT32 Off
-  )
-{
-  UINT32 V = *(volatile UINT32 *)(UINTN)(Pa + Off);
-
-  __asm__ volatile ("dmb oshld" ::: "memory");
-
-  return V;
-}
-
-STATIC
-VOID
-Wr32 (
-  IN UINT32 Pa,
-  IN UINT32 Off,
-  IN UINT32 Val
-  )
-{
-  __asm__ volatile ("dmb oshst" ::: "memory");
-  *(volatile UINT32 *)(UINTN)(Pa + Off) = Val;
-  __asm__ volatile ("dsb osh" ::: "memory");
-}
-
-/**
-  One-byte SPMI read through the observer channel. Kernel fmt_cmd_v2:
-  cmd = (opc<<27) | ((addr&0xFF)<<4) | bc, bc = len-1 = 0 for one byte.
-  Tries PMIC_ARB_OP_READ(15) first, falls back to EXT_READL(1).
-**/
-STATIC
-EFI_STATUS
-SpmiRead8Opc (
-  IN  UINT16 Apid,
-  IN  UINT8  Reg,
-  IN  UINT8  Opc,
-  OUT UINT8  *Out
-  )
-{
-  UINT32 Off = SPMI_OBS_STRIDE * Apid;
-  UINT32 Cmd = ((UINT32)Opc << 27) | (((UINT32)Reg & 0xFFu) << 4) | 0x0u;
-  UINT32 St;
-  UINTN  Spin;
-
-  Wr32 (SPMI_OBS_PA, Off, Cmd);
-
-  for (Spin = 0; Spin < 1000; Spin++) {
-    St = Rd32 (SPMI_OBS_PA, Off + 0x08u);
-
-    if (St & 1u) {
-      if (St & 0x0eu) {
-        return EFI_DEVICE_ERROR;
-      }
-
-      *Out = (UINT8)Rd32 (SPMI_OBS_PA, Off + 0x18u);
-      return EFI_SUCCESS;
-    }
-  }
-
-  return EFI_TIMEOUT;
-}
-
-STATIC
-EFI_STATUS
-SpmiRead8 (
-  IN  UINT16 Apid,
-  IN  UINT8  Reg,
-  OUT UINT8  *Out
-  )
-{
-  EFI_STATUS Status = SpmiRead8Opc (Apid, Reg, ARB_OP_READ, Out);
-
-  if (!EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  return SpmiRead8Opc (Apid, Reg, ARB_OP_EXT_READL, Out);
-}
-
-/* PPID -> APID via the v7 map table (ppid = (word>>8) & 0xFFF). */
-STATIC
-UINT16
-FindApid (
-  IN UINT16 Ppid
-  )
-{
-  UINT32 i;
-
-  for (i = 0; i < SPMI_APID_COUNT; i++) {
-    UINT32 Map = Rd32 (SPMI_CORE_PA, SPMI_MAP_BASE + 4u * i);
-
-    if ((Map != 0) && (((Map >> 8) & 0xFFFu) == Ppid)) {
-      return (UINT16)i;
-    }
-  }
-
-  return SPMI_NO_APID;
-}
-
-STATIC
-EFI_STATUS
-SpmiWrite8 (
-  IN UINT16  Apid,
-  IN UINT8   Reg,
-  IN UINT8   Value
-  )
-{
-  UINT32  Offset;
-  UINT32  Status;
-
-  Offset = SPMI_WRITE_STRIDE * Apid;
-  Wr32 (SPMI_WRITE_PA, Offset + 0x10u, Value);
-  // PMIC Arbiter EXT_WRITEL has opcode zero and a byte count of zero for one byte.
-  Wr32 (SPMI_WRITE_PA, Offset, (UINT32)Reg << 4);
-
-  for (UINTN Spin = 0; Spin < 1000; Spin++) {
-    Status = Rd32 (SPMI_WRITE_PA, Offset + 0x08u);
-    if ((Status & 1u) != 0) {
-      return ((Status & 0x0Eu) != 0) ? EFI_DEVICE_ERROR : EFI_SUCCESS;
-    }
-
-    MicroSecondDelay (1);
-  }
-
-  return EFI_TIMEOUT;
-}
 
 EFI_STATUS
 EFIAPI
@@ -259,43 +107,25 @@ K60ResetToFastboot (
   )
 {
   UINT16      Apid;
-  UINT32      Count;
   UINT8       Previous;
   UINT8       Requested;
   UINT8       ReadBack;
   EFI_STATUS  Status;
 
-  if ((Rd32 (SPMI_CORE_PA, 0) & SPMI_VERSION_MASK) != SPMI_VERSION_7) {
-    return EFI_UNSUPPORTED;
+  Status = K60SpmiFindChannel (PPID_PMK8350_SDAM_2, TRUE, &Apid, NULL);
+  if (EFI_ERROR (Status)) {
+    return Status;
   }
 
-  Count = Rd32 (SPMI_CORE_PA, SPMI_FEATURES_REG) & SPMI_FEATURES_APIDS_MASK;
-  if (Count > SPMI_MAX_APIDS) {
-    return EFI_UNSUPPORTED;
-  }
-
-  // The v7 write channel is usable only for an APID owned by apps EE 0.
-  for (Apid = 0; Apid < Count; Apid++) {
-    UINT32 Map = Rd32 (SPMI_CORE_PA, SPMI_MAP_BASE + 4u * Apid);
-
-    if ((((Map >> 8) & 0xFFFu) == PPID_PMK8350_SDAM_2) &&
-        ((Rd32 (SPMI_CONFIG_PA, 4u * Apid) & SPMI_OWNER_MASK) == 0)) {
-      break;
-    }
-  }
-  if (Apid == Count) {
-    return EFI_NOT_FOUND;
-  }
-
-  Status = SpmiRead8 (Apid, SDAM_REBOOT_MODE_REG, &Previous);
+  Status = K60SpmiReadByte (Apid, SDAM_REBOOT_MODE_REG, &Previous);
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
   Requested = (Previous & ~SDAM_REBOOT_MODE_MASK) | SDAM_BOOTLOADER_MODE;
-  Status = SpmiWrite8 (Apid, SDAM_REBOOT_MODE_REG, Requested);
+  Status = K60SpmiWriteByte (Apid, SDAM_REBOOT_MODE_REG, Requested);
   if (!EFI_ERROR (Status)) {
-    Status = SpmiRead8 (Apid, SDAM_REBOOT_MODE_REG, &ReadBack);
+    Status = K60SpmiReadByte (Apid, SDAM_REBOOT_MODE_REG, &ReadBack);
   }
 
   if (!EFI_ERROR (Status)) {
@@ -307,7 +137,7 @@ K60ResetToFastboot (
   }
 
   // Restore the previous reason if verification or the reset failed.
-  SpmiWrite8 (Apid, SDAM_REBOOT_MODE_REG, Previous);
+  K60SpmiWriteByte (Apid, SDAM_REBOOT_MODE_REG, Previous);
   return Status;
 }
 
@@ -335,7 +165,8 @@ AutoResetToFastboot (
 
   DEBUG ((DEBUG_ERROR, "K60KEY AUTO: cold reset to fastboot (reason=77665500)\n"));
 
-  Wr32 (IMEM_RESTART_REASON_PA, 0, RESTART_REASON_BOOTLOADER);
+  MmioWrite32 (IMEM_RESTART_REASON_PA, RESTART_REASON_BOOTLOADER);
+  __asm__ volatile ("dsb osh" ::: "memory");
 
   gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
 
@@ -386,8 +217,11 @@ KeypadDeviceReset (
     return EFI_SUCCESS;
   }
 
-  mPonApid  = FindApid (PPID_PON);
-  mGpioApid = FindApid (PPID_GPIO);
+  if (EFI_ERROR (K60SpmiFindChannel (PPID_PON, FALSE, &mPonApid, NULL)) ||
+      EFI_ERROR (K60SpmiFindChannel (PPID_GPIO, FALSE, &mGpioApid, NULL))) {
+    DEBUG ((DEBUG_ERROR, "K60KEY: apid locate failed\n"));
+    return EFI_SUCCESS;
+  }
 
   DEBUG ((
     DEBUG_ERROR,
@@ -396,13 +230,8 @@ KeypadDeviceReset (
     mGpioApid
     ));
 
-  if ((mPonApid == SPMI_NO_APID) || (mGpioApid == SPMI_NO_APID)) {
-    DEBUG ((DEBUG_ERROR, "K60KEY: apid locate failed\n"));
-    return EFI_SUCCESS;
-  }
-
-  if (EFI_ERROR (SpmiRead8 (mPonApid, PON_REG_STATUS, &Pon)) ||
-      EFI_ERROR (SpmiRead8 (mGpioApid, GPIO_REG_STATUS, &Gpio)))
+  if (EFI_ERROR (K60SpmiReadByte (mPonApid, PON_REG_STATUS, &Pon)) ||
+      EFI_ERROR (K60SpmiReadByte (mGpioApid, GPIO_REG_STATUS, &Gpio)))
   {
     DEBUG ((DEBUG_ERROR, "K60KEY: verify read failed\n"));
     return EFI_SUCCESS;
@@ -453,11 +282,11 @@ KeypadDeviceGetKeys (
     return EFI_SUCCESS;
   }
 
-  if (EFI_ERROR (SpmiRead8 (mPonApid, PON_REG_STATUS, &Pon))) {
+  if (EFI_ERROR (K60SpmiReadByte (mPonApid, PON_REG_STATUS, &Pon))) {
     return EFI_SUCCESS;
   }
 
-  if (EFI_ERROR (SpmiRead8 (mGpioApid, GPIO_REG_STATUS, &Gpio))) {
+  if (EFI_ERROR (K60SpmiReadByte (mGpioApid, GPIO_REG_STATUS, &Gpio))) {
     return EFI_SUCCESS;
   }
 

@@ -131,6 +131,7 @@
   #
   # K60 keypad sampling (official KeypadDevice protocol producer)
   #
+  K60SpmiLib|QcomPkg/Library/K60SpmiLib/K60SpmiLib.inf
   KeypadDeviceLib|QcomPkg/Library/K60KeypadDeviceLib/K60KeypadDeviceLib.inf
 
   #

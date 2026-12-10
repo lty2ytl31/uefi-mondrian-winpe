@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = K60SpmiLib
+  FILE_GUID      = C39F97E6-F467-46ED-8B61-BAC122DE9E18
+  MODULE_TYPE    = BASE
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = K60SpmiLib
+
+[Sources]
+  K60SpmiLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  QcomPkg/QcomPkg.dec
+
+[LibraryClasses]
+  IoLib
+  TimerLib
