@@ -31,4 +31,7 @@
   gSiliciumMondrianUfsProbeGuid
 
 [Protocols]
+  gEfiBlockIoProtocolGuid
   gEfiLoadedImageProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gMondrianUsbHostProtocolGuid

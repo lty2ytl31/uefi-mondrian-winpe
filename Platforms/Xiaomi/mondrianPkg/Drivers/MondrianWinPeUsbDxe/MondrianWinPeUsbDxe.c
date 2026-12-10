@@ -16,6 +16,7 @@
 #include <Library/UefiLib.h>
 #include <Protocol/AcpiTable.h>
 #include <Protocol/MondrianUsbHost.h>
+#include <Protocol/Usb2HostController.h>
 
 // linux-mondrian: sm8450.dtsi (usb_1), gcc-sm8450.c (usb30_prim).
 #define GCC_USB30_PRIM_BCR           0x00149000
@@ -365,7 +366,8 @@ GetUsbController (
   OUT EFI_HANDLE                  *Controller
   )
 {
-  EFI_STATUS  Status;
+  EFI_USB2_HC_PROTOCOL  *Usb2Host;
+  EFI_STATUS            Status;
 
   *Controller = NULL;
   Status = PrepareUsbHost ();
@@ -389,6 +391,14 @@ GetUsbController (
     }
   }
 
+  gBS->ConnectController (mController, NULL, NULL, TRUE);
+  Status = gBS->HandleProtocol (mController, &gEfiUsb2HcProtocolGuid, (VOID **)&Usb2Host);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  // Allow the USB bus to identify storage behind an attached hub.
+  gBS->Stall (1500000);
   *Controller = mController;
   return EFI_SUCCESS;
 }

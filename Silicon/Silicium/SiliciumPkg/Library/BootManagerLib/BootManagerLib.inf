@@ -67,5 +67,4 @@
   gEfiPartitionInfoProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
   gEfiSimpleTextInputExProtocolGuid
-  gEfiUsb2HcProtocolGuid
   gMondrianUsbHostProtocolGuid

@@ -11,7 +11,8 @@ typedef enum {
   MondrianBootActionShutdown = 1,
   MondrianBootActionRestart,
   MondrianBootActionFastboot,
-  MondrianBootActionUfsDiagnostics
+  MondrianBootActionUfsDiagnostics,
+  MondrianBootActionUsbRescan
 } MONDRIAN_BOOT_ACTION;
 
 extern EFI_GUID  gMondrianBootActionsFileGuid;

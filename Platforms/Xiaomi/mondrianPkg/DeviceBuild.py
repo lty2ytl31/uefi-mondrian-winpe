@@ -180,12 +180,20 @@ class PlatformBuilder (UefiBuilder, BuildSettingsManager):
         return 0
 
     def PlatformPreBuild (self):
+        patches = []
         if self.env.GetValue ("BLD_*_MONDRIAN_UEFI_UFS") == "1":
-            workspace = Path (self.GetWorkspaceRoot ())
-            patch = workspace / "Resources/MuPatches/K60-Ufs-Handoff.patch"
-            apply = ["git", "-C", str (workspace / "Mu_Basecore"), "apply"]
+            patches.append ("K60-Ufs-Handoff.patch")
+        if self.env.GetValue ("BLD_*_MONDRIAN_WINPE") == "1":
+            patches.append ("K60-Native-Boot-Menu.patch")
+
+        workspace = Path (self.GetWorkspaceRoot ())
+        apply = ["git", "-C", str (workspace / "Mu_Basecore"), "apply"]
+        for filename in patches:
+            patch = workspace / "Resources/MuPatches" / filename
             if subprocess.run ([*apply, "--reverse", "--check", str (patch)], capture_output=True).returncode != 0:
-                return subprocess.run ([*apply, str (patch)]).returncode
+                status = subprocess.run ([*apply, str (patch)]).returncode
+                if status != 0:
+                    return status
         return 0
 
     def PlatformPostBuild (self):
