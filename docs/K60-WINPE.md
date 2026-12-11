@@ -268,12 +268,16 @@ K60 竖屏上的选择框等比例放大并居中，以便直接阅读和拍摄�
 2026-12-10，K60 已从 `boot_b` 显示放大的原生菜单，并通过 **Reboot to Fastboot**
 回到 bootloader fastboot，普通重启也已验证。关机待验证。
 
+2026-12-11，`boot_b` 上的固件 `62e9653` 已实测将 USB 扫描文字按内容宽度放大并居中，
+电源键可返回原生菜单。扫描报告 `No Media`，两个端口均显示 `no device`。
+在 `No Media` 页按音量加可打开 ADSP 详情，详情页待实机验证。
+
 实测的 Ventoy `VTOYEFI` 分区含 ARM64 `BOOTAA64.EFI`。K60 的 xHCI 已启动，两个根端口
 报告 `PORTSC=000002A0`，电源位为 1、连接位为 0，USB 存储枚举为 0。
 同一个 OTG 转接头接鼠标时指示灯不亮，读卡器保持接入重启后仍报告 `No Media`。
 固件 `a53d296` 实测在主 SPMI 仲裁器上找不到 PM8350B 的 `315`、`313` 和 `311` 三个 PPID。
 K60 原厂设备树将 UCSI 接到 ADSP 的 `PMIC_RTR_ADSP_APPS`，`linux-mondrian` 同样使用 PMIC GLINK。
-下一步用扫描页核对 ADSP 的 SMP2P 和 GLINK 共享内存项，并只读探测 `modem_a` / `modem_b`
+ADSP 详情页会核对 SMP2P 和 GLINK 共享内存项，并只读探测 `modem_a` / `modem_b`
 里的 `\image\adsp.mdt`。USB 启动仍待实机通过。
 [K60 Type-C 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian.dts#L43) ·
 [同 SoC 的 ADSP 实现](https://github.com/AGXMX666/UniXNU-pong/blob/ffdad781cb16b42a1fb5c984f77998253b821d8c/drivers/PongPower/PongAdsp.cpp)
