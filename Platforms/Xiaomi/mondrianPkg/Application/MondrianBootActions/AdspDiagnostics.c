@@ -220,7 +220,7 @@ ReportAdspTransport (
     Print (L"ADSP slave-kernel: %r\r\n", Status);
   }
 
-  Print (L"ADSP GLINK descriptor/TX/RX: %u/%u/%u bytes\r\n",
+  Print (L"ADSP GLINK desc/TX/RX: %u/%u/%u B\r\n",
          Items[AdspGlinkDescriptor].Size, Items[AdspGlinkTx].Size, Items[AdspGlinkRx].Size);
   if (Items[AdspGlinkDescriptor].Size >= 16) {
     Print (L"ADSP GLINK RX head/tail: %u/%u\r\n",
@@ -318,7 +318,7 @@ ReportAdspFirmware (
 
   FreePool (Handles);
   if (!Found) {
-    Print (L"ADSP firmware partition: modem_a/b not exposed\r\n");
+    Print (L"ADSP: modem_a/b not exposed\r\n");
   }
 }
 
