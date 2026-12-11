@@ -21,6 +21,8 @@
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/Usb2HostController.h>
 
+#define BOOT_REPORT_COLUMNS  76
+
 VOID
 ReportAdspUsbState (
   VOID
@@ -246,7 +248,6 @@ RescanUsbStorage (
   FreePool (Disks);
   Print (L"USB disks: %u, media present: %u\r\n", DiskCount, MediaCount);
   if (MediaCount == 0) {
-    ReportAdspUsbState ();
     return EFI_NO_MEDIA;
   }
 
@@ -275,16 +276,32 @@ RescanUsbStorage (
 }
 
 STATIC
-VOID
-WaitForBootManagerReturn (
+EFI_INPUT_KEY
+ReadBootReportKey (
   VOID
   )
 {
-  EFI_INPUT_KEY  Key;
+  EFI_INPUT_KEY  Key = { 0 };
   UINTN          Signal;
 
   if (!EFI_ERROR (gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &Signal))) {
     gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
+  }
+
+  return Key;
+}
+
+STATIC
+VOID
+ScaleBootReportText (
+  IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *Console
+  )
+{
+  UINTN  Columns;
+  UINTN  Rows;
+
+  if (!EFI_ERROR (Console->QueryMode (Console, Console->Mode->Mode, &Columns, &Rows))) {
+    ScaleConsoleText (MIN (Columns, BOOT_REPORT_COLUMNS), MIN (Rows, (UINTN)Console->Mode->CursorRow + 1));
   }
 }
 
@@ -295,51 +312,40 @@ ShowUsbScanResults (
   )
 {
   EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *Console;
-  EFI_SIMPLE_TEXT_OUTPUT_MODE      Original;
-  INT32                            ScanMode;
-  UINTN                            Columns;
-  UINTN                            Rows;
+  EFI_INPUT_KEY                    Key;
+  INT32                            OriginalAttribute;
+  BOOLEAN                          OriginalCursor;
   EFI_STATUS                       Status;
 
-  Console  = gST->ConOut;
-  Original = *Console->Mode;
-  ScanMode = Original.Mode;
-  if (!EFI_ERROR (Console->QueryMode (Console, Original.Mode, &Columns, &Rows))) {
-    // Keep the first diagnostic lines visible when the scan exceeds 25 rows.
-    for (INT32 Mode = 0; Mode < Original.MaxMode; Mode++) {
-      UINTN  ModeColumns;
-      UINTN  ModeRows;
-
-      if (!EFI_ERROR (Console->QueryMode (Console, Mode, &ModeColumns, &ModeRows)) &&
-          (ModeColumns >= Columns) && (ModeRows > Rows)) {
-        ScanMode = Mode;
-        Rows     = ModeRows;
-      }
-    }
-  }
-
-  if (ScanMode != Original.Mode) {
-    Console->SetMode (Console, ScanMode);
-  }
-
+  Console           = gST->ConOut;
+  OriginalAttribute = Console->Mode->Attribute;
+  OriginalCursor    = Console->Mode->CursorVisible;
   Console->SetAttribute (Console, EFI_WHITE | EFI_BACKGROUND_BLACK);
   Console->EnableCursor (Console, FALSE);
   Console->ClearScreen (Console);
 
   Status = RescanUsbStorage ();
   Print (L"USB storage scan: %r\r\n", Status);
+  if (Status == EFI_NO_MEDIA) {
+    Print (L"Volume Up: ADSP details\r\n");
+  }
+
   Print (L"Power: return to Boot Manager");
-  if (!EFI_ERROR (Console->QueryMode (Console, Console->Mode->Mode, &Columns, &Rows))) {
-    ScaleConsoleText (Columns, MIN (Rows, (UINTN)Console->Mode->CursorRow + 1));
+  ScaleBootReportText (Console);
+  Key = ReadBootReportKey ();
+
+  // Keep the USB result and return keys available before probing ADSP.
+  if ((Status == EFI_NO_MEDIA) && (Key.ScanCode == SCAN_UP)) {
+    Console->ClearScreen (Console);
+    Print (L"ADSP diagnostics\r\n");
+    ReportAdspUsbState ();
+    Print (L"Power: return to Boot Manager");
+    ScaleBootReportText (Console);
+    ReadBootReportKey ();
   }
 
-  WaitForBootManagerReturn ();
-  if (Console->Mode->Mode != Original.Mode) {
-    Console->SetMode (Console, Original.Mode);
-  }
-
-  Console->SetAttribute (Console, Original.Attribute);
-  Console->EnableCursor (Console, Original.CursorVisible);
+  Console->SetAttribute (Console, OriginalAttribute);
+  Console->EnableCursor (Console, OriginalCursor);
   return Status;
 }
 
@@ -420,9 +426,9 @@ MondrianBootActionsEntry (
 
   Print (L"Press Power to return to the Boot Manager.\r\n");
   if (!EFI_ERROR (gST->ConOut->QueryMode (gST->ConOut, gST->ConOut->Mode->Mode, &Columns, &Rows))) {
-    ScaleConsoleRegion (0, 0, MIN (Columns, 76), MIN (Rows, (UINTN)gST->ConOut->Mode->CursorRow + 1));
+    ScaleConsoleRegion (0, 0, MIN (Columns, BOOT_REPORT_COLUMNS), MIN (Rows, (UINTN)gST->ConOut->Mode->CursorRow + 1));
   }
 
-  WaitForBootManagerReturn ();
+  ReadBootReportKey ();
   return Status;
 }
