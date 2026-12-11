@@ -275,6 +275,75 @@ RescanUsbStorage (
 }
 
 STATIC
+VOID
+WaitForBootManagerReturn (
+  VOID
+  )
+{
+  EFI_INPUT_KEY  Key;
+  UINTN          Signal;
+
+  if (!EFI_ERROR (gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &Signal))) {
+    gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
+  }
+}
+
+STATIC
+EFI_STATUS
+ShowUsbScanResults (
+  VOID
+  )
+{
+  EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *Console;
+  EFI_SIMPLE_TEXT_OUTPUT_MODE      Original;
+  INT32                            ScanMode;
+  UINTN                            Columns;
+  UINTN                            Rows;
+  EFI_STATUS                       Status;
+
+  Console  = gST->ConOut;
+  Original = *Console->Mode;
+  ScanMode = Original.Mode;
+  if (!EFI_ERROR (Console->QueryMode (Console, Original.Mode, &Columns, &Rows))) {
+    // Keep the first diagnostic lines visible when the scan exceeds 25 rows.
+    for (INT32 Mode = 0; Mode < Original.MaxMode; Mode++) {
+      UINTN  ModeColumns;
+      UINTN  ModeRows;
+
+      if (!EFI_ERROR (Console->QueryMode (Console, Mode, &ModeColumns, &ModeRows)) &&
+          (ModeColumns >= Columns) && (ModeRows > Rows)) {
+        ScanMode = Mode;
+        Rows     = ModeRows;
+      }
+    }
+  }
+
+  if (ScanMode != Original.Mode) {
+    Console->SetMode (Console, ScanMode);
+  }
+
+  Console->SetAttribute (Console, EFI_WHITE | EFI_BACKGROUND_BLACK);
+  Console->EnableCursor (Console, FALSE);
+  Console->ClearScreen (Console);
+
+  Status = RescanUsbStorage ();
+  Print (L"USB storage scan: %r\r\n", Status);
+  Print (L"Power: return to Boot Manager");
+  if (!EFI_ERROR (Console->QueryMode (Console, Console->Mode->Mode, &Columns, &Rows))) {
+    ScaleConsoleText (Columns, MIN (Rows, (UINTN)Console->Mode->CursorRow + 1));
+  }
+
+  WaitForBootManagerReturn ();
+  if (Console->Mode->Mode != Original.Mode) {
+    Console->SetMode (Console, Original.Mode);
+  }
+
+  Console->SetAttribute (Console, Original.Attribute);
+  Console->EnableCursor (Console, Original.CursorVisible);
+  return Status;
+}
+
+STATIC
 EFI_STATUS
 RunUfsDiagnostics (
   IN EFI_HANDLE  ImageHandle,
@@ -310,8 +379,6 @@ MondrianBootActionsEntry (
 {
   EFI_LOADED_IMAGE_PROTOCOL  *Image;
   EFI_STATUS                 Status;
-  EFI_INPUT_KEY              Key;
-  UINTN                      Signal;
   UINTN                      Columns;
   UINTN                      Rows;
   UINT8                      Action;
@@ -346,9 +413,7 @@ MondrianBootActionsEntry (
       Print (L"\r\nK60 UFS diagnostics: %r\r\n", Status);
       break;
     case MondrianBootActionUsbRescan:
-      Status = RescanUsbStorage ();
-      Print (L"USB storage scan: %r\r\n", Status);
-      break;
+      return ShowUsbScanResults ();
     default:
       return EFI_INVALID_PARAMETER;
   }
@@ -358,9 +423,6 @@ MondrianBootActionsEntry (
     ScaleConsoleRegion (0, 0, MIN (Columns, 76), MIN (Rows, (UINTN)gST->ConOut->Mode->CursorRow + 1));
   }
 
-  if (!EFI_ERROR (gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &Signal))) {
-    gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
-  }
-
+  WaitForBootManagerReturn ();
   return Status;
 }

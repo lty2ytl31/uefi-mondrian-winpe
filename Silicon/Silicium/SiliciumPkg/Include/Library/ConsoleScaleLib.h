@@ -16,4 +16,15 @@ ScaleConsoleRegion (
   IN UINTN  Rows
   );
 
+/**
+  Enlarge text on a black background, starting at console row and column zero.
+  Exclude blank columns on the right when fitting it to the screen.
+**/
+VOID
+EFIAPI
+ScaleConsoleText (
+  IN UINTN  Columns,
+  IN UINTN  Rows
+  );
+
 #endif
