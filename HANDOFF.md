@@ -6,7 +6,7 @@
 [WinPE 仓库](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/main) ·
 [原项目](https://github.com/Emilelu/uefi-mondrian)
 
-## 实机状态（2026-12-10）
+## 实机状态（2026-12-11）
 
 - K60 从 `boot_b` 上的 OTG 固件正常重启，已进入 **BYDJ PE V4.0.3** 桌面。该版基于
   Windows 11 26H1 ARM64（28000.1450），启动卷位于 `userdata`，是逻辑扇区为 4096 字节的
@@ -18,7 +18,8 @@
   在 DWC3 切换为主机、xHCI 停止且 USB DMA 就绪后发布 `PNP0D10` SSDT。
   VBUS 供电、PE 中的驱动绑定、键盘、鼠标和 U 盘均待实测。
 - 实机已验证放大后的原生 Boot Manager、音量加减、电源确认、诊断返回、重启和进入
-  bootloader fastboot。`boot_b` 当前装有 `a53d296` 的 Type-C 诊断版，`userdata` 存放 V4.0.3。
+  bootloader fastboot。`boot_b` 当前装有 `62e9653`。已确认 USB 扫描结果在竖屏居中放大，
+  电源键可从结果页返回菜单。
 - 同一 Ventoy 读卡器在电脑上有可读的 `VTOYEFI` 和 ARM64 入口。K60 上两个 xHCI 根端口
   均为 `PORTSC=000002A0`，USB 存储枚举为 0。接鼠标灯不亮，保持读卡器接入重启仍报告
   `No Media`。Type-C、USBIN 和 DCDC 的三个 PMIC PPID 在实机主 SPMI 仲裁表中均未找到。
@@ -32,9 +33,10 @@
 
 ## 下一轮验证
 
-1. ADSP 诊断版已构建并校验。实机选择 `Rescan USB storage` 后核对 `ADSP slave-kernel`、
-   GLINK 描述符和 `modem_a` / `modem_b` 的固件文件读取结果。SMP2P 和 GLINK 项可能是
-   先前引导留下的记录，通道是否存活仍需用通信确认。
+1. 在 `Rescan USB storage` 的 `No Media` 结果页按音量加打开 ADSP 详情。该入口待实机验证。
+   核对 `ADSP slave-kernel`、GLINK 描述符和 `modem_a` / `modem_b` 的固件读取结果。
+   若探测卡住，记录最后一行和异常地址。SMP2P 和 GLINK 项可能是先前引导留下的记录，
+   通道是否存活仍需用通信确认。
 2. 根据诊断结果接入 ADSP 的 PMIC GLINK/UCSI。依次验证 xHCI 建立连接、菜单出现
    `USB boot`、从该菜单进入 Ventoy，以及内置 V4.0.3 桌面可用。
 3. WinPE 中分别验证键盘输入、鼠标移动与点击、打开 U 盘中的现有文件，再继续补齐
@@ -48,7 +50,7 @@
   [UFS 驱动](Platforms/Xiaomi/mondrianPkg/Drivers/MondrianUfsDxe) ·
   [OTG DXE 驱动](Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWinPeUsbDxe) ·
   [K60 USB 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L114)
-- 当前 ADSP 诊断镜像为 `out/native-boot-manager/k60-winpe-native-boot-manager-adsp.img`，
+- 当前 USB 扫描镜像为 `out/native-boot-manager/k60-winpe-native-boot-manager-usb-results.img`，
   源码见 [K60 原生启动菜单功能分支](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/feat/k60-native-boot-manager)。
   V4.0.3 的 FAT32 镜像和写入日志在 `out/bydj-pe-v4.0.3/`，旧版 PE 镜像在 `out/bydj-pe/`。
   PE 安装包可从项目官方渠道获取。[BYDJ PE 官方发布页](https://github.com/bydjpe-support/BYDJPE/releases/tag/20261112)
