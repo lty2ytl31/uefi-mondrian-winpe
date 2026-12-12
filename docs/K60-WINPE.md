@@ -395,6 +395,31 @@ B 槽报告 `slot-successful: no`、`slot-retry-count: 0`。经授权执行一�
 处理器封装拓扑仍需单独核对。用户确认 PE 桌面可以热拔插 OTG。进入 PE 前
 仍需在 UEFI 菜单手动扫描，尚未验证跳过扫描时的热插拔。未进行性能计时。
 
+#### 八核固件的菜单自动扫描实验
+
+`f26fbfd` 在 K60 原生菜单第一次读取启动项前启动 ADSP、UCSI 和 xHCI，沿用手动
+扫描的硬件初始化。按音量键取消 5 秒自动启动后，菜单仍每 500 毫秒检查 USB 介质。
+定时器只唤醒菜单主循环。新接入读卡器时逐个检查物理 LUN，空槽不会被持续读取。
+介质、分区或文件系统状态变化时刷新启动项，保留原来的选中项。当前选中的 U 盘
+被移除时回到第一项。仅更换插在读卡器里的卡、控制器初始化失败等情况仍可手动
+选择 `Rescan USB storage`。进入 PE 后菜单不再轮询。
+
+实现参考 Mu_Basecore `6f805f26a4` 的 `MdeModulePkg/Bus/Usb/UsbBusDxe/UsbHub.c`
+第 975–1012 行和 `UsbEnumer.c` 第 290、1153–1182 行，由 USB 总线驱动轮询和
+连接子设备。`MdeModulePkg/Library/UefiBootManagerLib/BmBoot.c` 第 2010–2019、
+2588–2632 行说明 ReadyToBoot 的触发时机和自动启动项的更新。连接器通知参考
+linux-mondrian `5655859` 的 `drivers/usb/typec/ucsi/ucsi_glink.c` 第 298–311、
+332–346 行与 `ucsi.c` 第 40–63 行。GLINK 回调标记待处理的通知，退出回调后
+再读取 CCI 和确认连接器变化。在 UniXNU-pong 未找到同款 Windows 菜单实现。
+
+2026-12-12 离线核对 `out/winpe-performance/usb-auto/k60-winpe-8cpu.img`。
+与实测过的八核固件相比，四张基础 ACPI 表一致，52 个 EFI 模块中仅
+`MondrianWinPeUsbDxe` 和 `BootManagerMenuApp` 的可执行节变化。主机模拟通过
+双 LUN、拔盘、句柄重排、延迟挂载、连接器通知和重复菜单刷新测试。
+实机待测。临时启动后按音量键暂停，插入 Ventoy 读卡器，观察 `USB boot` 能否
+自动出现、拔盘后能否消失。再测试跳过手动扫描直接进入内置 PE 时鼠标是否可用。
+测试自动扫描时沿用原版 PE，单独验证熄屏时间。
+
 #### 黑屏后无法唤醒的对照测试
 
 用户报告一段时间后屏幕变黑，电源键无法唤醒，OTG 无响应。尚未记录发生时间，
