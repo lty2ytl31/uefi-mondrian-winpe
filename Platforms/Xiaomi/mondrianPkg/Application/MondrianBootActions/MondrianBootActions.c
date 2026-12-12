@@ -6,6 +6,7 @@
 
 #include <Uefi.h>
 #include <Guid/MondrianBootActions.h>
+#include <Protocol/AdvancedLogger.h>
 #include <Library/AdvancedLoggerAccessLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
