@@ -339,3 +339,33 @@ PHY 和 PTN3222 复位结果。该版已写入 `boot_b`。
 用同一版固件换接鼠标后，用户确认内置 BYDJ PE V4.0.3 进入桌面并能移动鼠标。
 验收镜像、SHA-256 校验文件、fastboot 日志和 `k60-usb-eusb2-scan-success.jpg` 位于
 `out/native-boot-manager`。
+
+### BYDJ PE 桌面性能实验
+
+以已启动 Ventoy 的 `c8ee957` 为对照，保留 1440×3200 帧缓冲、原生菜单、UFS 和
+USB 初始化。直进 PE 或在 PE 中重新连接鼠标仍可能无响应，测试时保持鼠标连接，
+先在原生菜单执行 `Rescan USB storage`，然后选 `BYDJ PE`。
+
+在上述 USB 配置的 `stuart_build` 命令加 `MONDRIAN_WINPE_CPUS=2` 或
+`MONDRIAN_WINPE_CPUS=4`，打包时从相应目录取固件。使用 BaseTools 时给
+参数加 `-D`。省略该参数仍构建单核版。
+
+| 核数 | DSDT 和 MADT 的 UID | `Build/` 下的 USB 配置目录 |
+| --- | --- | --- |
+| 1 | 0 | `mondrianWinPeUsbPkg` |
+| 2 | 0、1 | `mondrianWinPeUsb2CpuPkg` |
+| 4 | 0 至 3 | `mondrianWinPeUsb4CpuPkg` |
+
+只枚举 [同一频域的 CPU0 至 CPU3](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8450.dtsi#L55)。
+各核 MPIDR 间隔为 `0x100`，[GICR](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8450.dtsi#L5245)
+从 `0x17180000` 起间隔 `0x40000`。Palima 的 `Decompiled/FACP.dsl` 第 99–100 行
+指定 PSCI 使用 SMC。双核和四核配置按 MADT 修订版 5 使用 80 字节 GICC，
+单核保留实测过的 82 字节条目。没有改频率或电压。UniXNU-pong 的
+`drivers/ArmCpu/PongCpuPolicy.h` 第 2–4 行记录了同 SoC 的分组，未找到
+该项目启动多核 WinPE 的先行实现。
+
+2026-12-12 离线检查从 Android v4 镜像解压固件并读回 ACPI 表，用
+`acpiexec` 求值各核的 `_HID`、`_UID` 和 `_STA`，与 GICC 逐一核对。
+三组均通过，默认配置的 FVMAIN 与实测 eUSB2 镜像一致，3 核及 8 核配置被拒绝。
+这只能验证表的内容。旧 ADK 八核版曾触发 `0x3E`，双核和四核的实际启动情况、
+任务管理器显示的逻辑处理器数以及拖动窗口的响应速度仍待同一份 BYDJ PE 验证。
