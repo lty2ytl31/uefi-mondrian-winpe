@@ -5,8 +5,10 @@
 **/
 
 #include <PiDxe.h>
+#include <Guid/GlobalVariable.h>
 
 #include <Library/ArmSmmuDetachLib.h>
+#include <Library/BaseLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/DxeServicesLib.h>
 #include <Library/FileHandleLib.h>
@@ -19,6 +21,7 @@
 #include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/AcpiTable.h>
 #include <Protocol/MondrianUsbHost.h>
 #include <Protocol/PlatformBootManager.h>
@@ -164,6 +167,7 @@ STATIC BOOLEAN     mHostReady;
 STATIC EFI_HANDLE  mController;
 STATIC EFI_STATUS  mRepeaterStatus;
 STATIC EFI_STATUS  mPhyStatus;
+STATIC BOOLEAN     mUsbSsdtPublished;
 
 STATIC
 EFI_STATUS
@@ -618,7 +622,7 @@ GetUsbController (
   // The K60 charger firmware owns Type-C VBUS. USB enumeration can also
   // succeed with an externally powered connection, so keep probing on error.
   if (!EFI_ERROR (MondrianStartAdsp ())) {
-    MondrianPrepareUsbTypeC ();
+    MondrianPrepareUsbTypeC (FALSE);
   }
 
   Status = PrepareUsbHost ();
@@ -777,6 +781,36 @@ STATIC EDKII_PLATFORM_BOOT_MANAGER_PROTOCOL mUsbBootOptions = {
 };
 
 STATIC
+BOOLEAN
+IsWinPeBoot (
+  VOID
+  )
+{
+  EFI_BOOT_MANAGER_LOAD_OPTION  Option;
+  EFI_STATUS                    Status;
+  UINT16                        BootCurrent;
+  UINTN                         Size;
+  CHAR16                        Name[9];
+  BOOLEAN                       WinPe;
+
+  Size = sizeof (BootCurrent);
+  Status = gRT->GetVariable (L"BootCurrent", &gEfiGlobalVariableGuid, NULL, &Size, &BootCurrent);
+  if (EFI_ERROR (Status) || (Size != sizeof (BootCurrent))) {
+    return FALSE;
+  }
+
+  UnicodeSPrint (Name, sizeof (Name), L"Boot%04x", BootCurrent);
+  Status = EfiBootManagerVariableToLoadOption (Name, &Option);
+  if (EFI_ERROR (Status)) {
+    return FALSE;
+  }
+
+  WinPe = StrCmp (Option.Description, L"BYDJ PE") == 0;
+  EfiBootManagerFreeLoadOption (&Option);
+  return WinPe;
+}
+
+STATIC
 VOID
 EFIAPI
 PrepareWinPeUsb (
@@ -786,13 +820,18 @@ PrepareWinPeUsb (
 {
   EFI_STATUS  Status;
 
-  gBS->CloseEvent (Event);
+  // The user can boot the internal PE directly from the countdown. Its USB
+  // host needs the same charger firmware startup as a manual USB scan.
+  if (IsWinPeBoot () && !EFI_ERROR (MondrianStartAdsp ())) {
+    MondrianPrepareUsbTypeC (TRUE);
+  }
 
   // The UEFI xHCI driver halts the controller at ExitBootServices. Leave
   // its transfers intact while the boot loader still needs the USB volume.
   Status = PrepareUsbHost ();
-  if (!EFI_ERROR (Status)) {
+  if (!EFI_ERROR (Status) && !mUsbSsdtPublished) {
     Status = PublishUsbSsdt ();
+    mUsbSsdtPublished = !EFI_ERROR (Status);
     Print (L"K60 USB ACPI: %r\r\n", Status);
   }
 

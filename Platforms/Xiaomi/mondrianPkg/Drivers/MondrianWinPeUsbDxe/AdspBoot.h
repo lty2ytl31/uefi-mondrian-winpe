@@ -44,7 +44,7 @@ MondrianStartAdsp (
 
 EFI_STATUS
 MondrianPrepareUsbTypeC (
-  VOID
+  IN BOOLEAN  HandoffToWinPe
   );
 
 #endif
