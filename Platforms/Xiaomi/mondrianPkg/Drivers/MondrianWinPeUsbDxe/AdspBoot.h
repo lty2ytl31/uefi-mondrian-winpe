@@ -48,12 +48,14 @@ MondrianStartAdsp (
 
 EFI_STATUS
 MondrianPrepareUsbTypeC (
-  IN BOOLEAN  WaitForAttach
+  IN  BOOLEAN  WaitForAttach,
+  OUT BOOLEAN  *HostPartner
   );
 
-VOID
+// TRUE only when a new downstream partner was detected on connector 1.
+BOOLEAN
 MondrianPollUsbTypeC (
-  VOID
+  IN BOOLEAN  CheckIdle
   );
 
 #endif
