@@ -684,3 +684,63 @@ UniXNU-pong 的设备端日志方案不涉及 WinPE 端口查询。
 并非控制器的 USBSTS 寄存器。未设置 `DN_HAS_PROBLEM` 时不解释问题码输出。
 根 P2 在拔插前已经空闲。记录显示 Windows 观察到了原集线器断开，后续采样中
 未见其恢复，也未记录枚举失败。无法从照片确定物理插回时刻、带载电压或 PHY 状态。
+
+#### PE 单次重启 USB 控制器测试
+
+`e24774e` 增加独立的 `--recheck` 构建选项，默认构建仍为只读监测器。
+目的是检验 PE 中重新启动当前 xHCI 设备能否使根 P1 重新报告集线器。
+没有在 UniXNU-pong 找到同款 WinPE 主机恢复实现。其
+`docs/USB-LOGGING-PLAN.zh.md` 第 7、29–37 行涉及设备端日志。
+程序使用 [CM_Get_Parent](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_parent)
+核对根集线器的父节点。若能读取 [Windows 设备电源数据](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-device-powerdata)，
+还会显示 xHCI 最近电源状态。该值不能代替 VBUS 电压测量。
+
+1. 连接原集线器、鼠标和 SanDisk，在完整常亮版 PE 中双击 `K60-RECHECK\START.cmd`。
+   程序复制到 `X:\Windows\Temp` 后启动，默认只监测。关闭 U 盘窗口，安全弹出并
+   **物理拔掉 SanDisk**。保持手机端和鼠标连接。
+2. 仅有一个运行中的 `ACPI\PNP0D10`、一个双端口根集线器、根 P1 的 `05E3:0610`
+   及其下一个 `18F8:1286` 鼠标时，连续三次完整采样后会显示绿色行。根 P2 与其他
+   下游端口都应为空。点击绿色行并选择“是”。确认框默认选“否”。没有绿色行时
+   保持连接并拍摄窗口，检查当前设备和提示。
+3. 看到“已确认”后，拔掉整个 Type-C 转接头，等 3 秒再插回，保持连接至少 20 秒。
+   期间不要接入 U 盘。拍下返回码、根 P1、外接端口和最近变化，并验证鼠标能否移动。
+   USB 可能短暂中断，若无法恢复可能需要手动重启手机。
+
+断开时最多保留 5 秒供旧设备退出。只有两个根端口均成功查询且持续报告未连接
+达 10 秒、至少 15 次采样、没有外接集线器，并且立即复查仍匹配相同控制器，才调用
+[PnPUtil /restart-device](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-command-syntax#restart-device)。
+使用内置 `X:\Windows\System32\pnputil.exe` 和确认时的完整实例 ID，不使用通配符、
+强制选项或系统重启参数。任何额外设备、倒计时中的查询失败、超过 1.5 秒的采样间断
+或确认后累计 45 秒超时都会阻止启动。每个进程最多尝试一次。关闭窗口可取消尚未发起
+的请求，已经启动的 PnPUtil 会自行运行完毕。
+
+| 窗口显示 | 如何判断 |
+| --- | --- |
+| 跳过或未执行 | 本轮没有请求控制器重启 |
+| 返回 0 | 命令报告成功，仍需确认根 P1、鼠标配置和移动情况 |
+| 返回 3010 | Windows 要求重启才能完成，工具不会自动重启 |
+| 其他返回码、启动失败或长时间未退出 | 记录原值及采样时间，工具不会强制处理或重试 |
+
+返回值参考微软 [PnPUtil 返回码](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-return-values)。
+若命令成功而根 P1 仍未连接，说明本轮 PnP 操作不足以恢复上游连接，无法单独定位到电源或 PHY。
+
+~~~sh
+export MINGW_HEADERS="$PWD/out/winpe-performance/tools/usr/share/mingw-w64/include"
+dest=out/winpe-performance/usb-recheck
+bash scripts/build-winpe-usb-ports.sh --recheck "$dest"
+(cd "$dest" && sha256sum -c SHA256SUMS)
+cc -std=c11 -Wall -Wextra scripts/test-winpe-usb-recheck.c -o "$dest/policy-test"
+"$dest/policy-test"
+~~~
+
+2026-12-12，核对常亮版 `boot.wim` 内的 ARM64 PnPUtil 及 6 个 DLL 的 58 项导入。
+主机模拟覆盖确认、U 盘未拔、断开过渡、重连、查询异常、控制器变化、最终复查、
+超时和单次调用，含命令行及返回码 3010。默认版两文件与原版本逐字节相同。
+经用户同意，仅在 SanDisk 的 Ventoy 数据分区新建 `K60-RECHECK` 目录，写入下面两个文件。
+卸载后只读重挂，新旧四个文件均通过 SHA-256 校验，再次卸载。未挂载 `VTOYEFI`，
+未更改手机或 PE 镜像。构建、校验和模拟日志在 `out/winpe-performance/usb-recheck/`。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `K60-RECHECK.exe` | `d4baab5c963efba51a7922edd9dfb6f918338061ce9c3582b70030bc8054af50` |
+| `START.cmd` | `bc59c9ac3cb58ca79d8f0d734e92b62f5690b6266b1a0c4ee7252faff9503b1b` |
