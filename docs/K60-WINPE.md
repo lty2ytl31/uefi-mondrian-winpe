@@ -625,3 +625,46 @@ eUSB2 PHY 的 `ref_clk` 指定时钟 31。两者属于不同的时钟分支。
 请求仍不足以恢复重插，不能据此判断该时钟在进入固件前是否关闭。
 在同一次故障中换用带灯转接头，用户观察到转接头的指示灯亮，接上鼠标仍没有反应。
 这给出了供电迹象，仍缺少带载电压和 Windows 端口状态。
+
+#### PE 桌面 USB 端口监测
+
+`07fc42b` 添加 ARM64 桌面工具。它在 Windows 内每轮读取 `ACPI\PNP0D10`
+设备状态和集线器端口信息，等待 500 毫秒再开始下一轮。当前状态最多显示 12 行，
+下方保留最近 9 行变化。采样间隔之内的瞬时变化可能漏记。程序只在内存中保存结果，
+不下发端口复位、控制器重启或电源管理命令。
+
+使用 LLVM 19、LLD 和 MinGW-w64 头文件构建。
+
+~~~sh
+export MINGW_HEADERS="$PWD/out/winpe-performance/tools/usr/share/mingw-w64/include"
+bash scripts/build-winpe-usb-ports.sh out/winpe-performance/usb-ports
+(cd out/winpe-performance/usb-ports && sha256sum -c SHA256SUMS)
+~~~
+
+1. 在 PE 桌面同时接入鼠标和存有工具的 U 盘，双击 `K60-USB\START.cmd`。
+   脚本仅在系统盘为 `X:` 时把程序复制到内存盘的临时目录，再从那里启动。
+2. 看到采样计数递增后，关闭 U 盘窗口，安全弹出并拔掉 U 盘。保留鼠标和集线器。
+3. 拍下监测窗口。拔掉整个 Type-C 转接头，等 3 秒插回，等 8 秒再拍一次。
+   记录 xHCI 状态和问题码、原先连接集线器的根端口，以及鼠标所在外接端口的变化。
+
+| 观察 | 可以确认的范围 |
+| --- | --- |
+| 根端口持续未连接 | Windows 集线器驱动未报告连接，仍需区分数据链路、供电和控制器状态 |
+| 枚举失败 | 已检测到连接，设备枚举未完成 |
+| 根端口显示集线器 | 检查外接端口是否出现鼠标的 VID/PID 和配置号 |
+| 查询失败或采样停止 | 检查错误码与时间，不能视作 USB 端口没有设备 |
+
+查询方法参考微软 [USBView 的集线器查询](https://github.com/microsoft/Windows-driver-samples/blob/0250f5db3ef51843d27570c83dc59acd1c1b14b8/usb/usbview/enum.c#L751-L782)
+和[逐端口读取](https://github.com/microsoft/Windows-driver-samples/blob/0250f5db3ef51843d27570c83dc59acd1c1b14b8/usb/usbview/enum.c#L1135-L1144)。
+状态映射依据 [USB_CONNECTION_STATUS](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usbioctl/ne-usbioctl-_usb_connection_status)。
+UniXNU-pong 的设备端日志方案不涉及 WinPE 端口查询。
+
+2026-12-12，从常亮版 WIM 读出 6 个系统 DLL，核对了工具的 48 个函数导入。
+主机模拟覆盖端口状态、短应答、查询错误、1500 次变化和记录条数上限。
+经用户授权，只在 SanDisk 的 Ventoy 数据分区新建 `K60-USB` 并放入两个文件。
+卸载后只读重挂，核对两个文件的 SHA-256，再次卸载。未挂载 `VTOYEFI`。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `K60-USB.exe` | `6ed3176e81ba0810c3aa1c2be09205d09495191b3f61a5f4adfc370b80bb6bf9` |
+| `START.cmd` | `e3ef41f0fcb6b65da62cc6828ae46c9a70be6ea6454773907cd2788525fa77df` |

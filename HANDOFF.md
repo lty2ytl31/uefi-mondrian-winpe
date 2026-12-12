@@ -34,6 +34,9 @@
   PE 中首次重插整个转接头后鼠标灯不亮，再拔插 USB-A 未恢复，桌面时钟仍在走。
   换接带灯转接头后转接头灯亮，鼠标无反应。未记录到时钟寄存器读数。
   [参考时钟对照与写入记录](docs/K60-WINPE.md#eusb2-phy-参考时钟对照)
+- `07fc42b` 为独立的 [PE 桌面 USB 端口监测工具](docs/K60-WINPE.md#pe-桌面-usb-端口监测)。
+  已将程序和启动脚本放入 SanDisk Ventoy 数据分区的 `K60-USB` 目录并读回校验。
+  本地副本在 `out/winpe-performance/usb-ports/K60-USB/`。此次未改手机镜像。
 - OTG 固件沿用 ABL 的电源和时钟配置，重新初始化 eUSB2 PHY 后将 DWC3 切换为主机，
   并在 USB DMA 就绪后发布 `PNP0D10` SSDT。
 - 实机已验证放大后的原生 Boot Manager、音量加减、电源确认、诊断返回、重启和进入
