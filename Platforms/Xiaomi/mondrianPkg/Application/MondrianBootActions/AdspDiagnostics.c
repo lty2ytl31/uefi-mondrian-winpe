@@ -1,25 +1,25 @@
 /** @file
-  Read the K60 ADSP charger transport state and locate its firmware.
+  Inspect the K60 ADSP charger transport and discover its firmware volumes.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Uefi.h>
+#include <Library/ArmLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
-#include <Library/CacheMaintenanceLib.h>
-#include <Library/FileHandleLib.h>
 #include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/MemoryMapHelperLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Protocol/PartitionInfo.h>
 #include <Protocol/SimpleFileSystem.h>
 
+#include "AdspDiagnostics.h"
+
 // K60 stock FDT: smem_region@80900000 and remoteproc-adsp@03000000.
-// Format: linux-mondrian smem.c and qcom_glink_smem.c.
-#define SMEM_BASE              0x80900000
-#define SMEM_TOC_OFFSET        (0x200000 - EFI_PAGE_SIZE)
+// SMEM layout: Linux drivers/soc/qcom/smem.c and PongPower/QcomSmem.c.
 #define SMEM_TOC_MAGIC         0x434F5424  // "$TOC"
 #define SMEM_PARTITION_MAGIC   0x54525024  // "$PRT"
 #define SMEM_TOC_HEADER_SIZE   32
@@ -28,6 +28,7 @@
 #define SMEM_ITEM_HEADER_SIZE  16
 #define SMEM_ITEM_CANARY       0xA5A5
 #define SMEM_ADSP_PID          2
+#define PAR_PAGE_ADDRESS_MASK  0x000FFFFFFFFFF000ULL
 
 #define SMP2P_MAGIC            0x504D5324  // "$SMP"
 #define SMP2P_HEADER_SIZE      20
@@ -51,24 +52,71 @@ enum {
 STATIC CONST UINT16  mAdspItemIds[AdspSmemItemCount] = { 443, 429, 478, 479, 480 };
 
 STATIC
+BOOLEAN
+IsSmemRangeMapped (
+  IN UINTN  Address,
+  IN UINTN  Length
+  )
+{
+  UINTN   El;
+  UINT64  Par;
+
+  // Follow MondrianBootMemoryDxe's translation check before touching RAM.
+  El = ArmReadCurrentEL ();
+  if ((El != AARCH64_EL1) && (El != AARCH64_EL2)) {
+    return FALSE;
+  }
+
+  for (UINTN Page = Address & ~EFI_PAGE_MASK; Page < Address + Length; Page += EFI_PAGE_SIZE) {
+    if (El == AARCH64_EL1) {
+      __asm__ volatile ("at s1e1r, %1; isb; mrs %0, par_el1" : "=r" (Par) : "r" (Page) : "memory");
+    } else {
+      __asm__ volatile ("at s1e2r, %1; isb; mrs %0, par_el1" : "=r" (Par) : "r" (Page) : "memory");
+    }
+
+    if (((Par & BIT0) != 0) || ((Par & PAR_PAGE_ADDRESS_MASK) != Page)) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
+STATIC
 EFI_STATUS
 FindAdspSmemItems (
   OUT ADSP_SMEM_ITEM  Items[AdspSmemItemCount]
   )
 {
-  UINTN   Toc;
-  UINTN   Entry;
-  UINTN   Partition;
-  UINT32  Count;
-  UINT32  Hosts;
-  UINT32  Offset;
-  UINT32  Size;
-  UINT32  End;
-  UINT32  Cached;
+  EFI_MEMORY_REGION_DESCRIPTOR  Region;
+  EFI_STATUS                    Status;
+  UINTN                         Toc;
+  UINTN                         TocOffset;
+  UINTN                         Entry;
+  UINTN                         Partition;
+  UINT32                        Count;
+  UINT32                        Hosts;
+  UINT32                        Offset;
+  UINT32                        Size;
+  UINT32                        End;
+  UINT32                        Cached;
 
   ZeroMem (Items, sizeof (ADSP_SMEM_ITEM) * AdspSmemItemCount);
-  Toc = SMEM_BASE + SMEM_TOC_OFFSET;
-  InvalidateDataCacheRange ((VOID *)Toc, EFI_PAGE_SIZE);
+  Status = LocateMemoryRegionByName ("SMEM", &Region);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if ((Region.ArmAttributes != UNCACHED_UNBUFFERED) || (Region.Length < 2 * EFI_PAGE_SIZE)) {
+    return EFI_UNSUPPORTED;
+  }
+
+  TocOffset = Region.Length - EFI_PAGE_SIZE;
+  Toc       = (UINTN)Region.Address + TocOffset;
+  if (!IsSmemRangeMapped (Toc, EFI_PAGE_SIZE)) {
+    return EFI_NO_MAPPING;
+  }
+
   if ((MmioRead32 (Toc) != SMEM_TOC_MAGIC) || (MmioRead32 (Toc + 4) != 1)) {
     return EFI_UNSUPPORTED;
   }
@@ -87,13 +135,16 @@ FindAdspSmemItems (
 
     Offset = MmioRead32 (Entry);
     Size   = MmioRead32 (Entry + 4);
-    if ((Offset == 0) || ((Offset & 7) != 0) || (Offset >= SMEM_TOC_OFFSET) ||
-        (Size < SMEM_PART_HEADER_SIZE) || (Size > SMEM_TOC_OFFSET - Offset)) {
+    if ((Offset == 0) || ((Offset & 7) != 0) || (Offset >= TocOffset) ||
+        (Size < SMEM_PART_HEADER_SIZE) || (Size > TocOffset - Offset)) {
       return EFI_COMPROMISED_DATA;
     }
 
-    Partition = SMEM_BASE + Offset;
-    InvalidateDataCacheRange ((VOID *)Partition, Size);
+    Partition = (UINTN)Region.Address + Offset;
+    if (!IsSmemRangeMapped (Partition, Size)) {
+      return EFI_NO_MAPPING;
+    }
+
     if ((MmioRead32 (Partition) != SMEM_PARTITION_MAGIC) ||
         (MmioRead32 (Partition + 4) != Hosts) || (MmioRead32 (Partition + 8) != Size)) {
       return EFI_COMPROMISED_DATA;
@@ -198,104 +249,28 @@ ReadAdspSmp2pState (
 
 STATIC
 VOID
-ReportAdspTransport (
-  VOID
-  )
-{
-  ADSP_SMEM_ITEM  Items[AdspSmemItemCount];
-  EFI_STATUS      Status;
-  UINT32          State;
-
-  Status = FindAdspSmemItems (Items);
-  Print (L"ADSP shared memory: %r\r\n", Status);
-  if (EFI_ERROR (Status)) {
-    return;
-  }
-
-  Print (L"ADSP SMP2P RX/TX: %u/%u bytes\r\n", Items[AdspSmp2pRx].Size, Items[AdspSmp2pTx].Size);
-  Status = ReadAdspSmp2pState (&Items[AdspSmp2pRx], &State);
-  if (!EFI_ERROR (Status)) {
-    Print (L"ADSP slave-kernel: %08x (ready %u, fatal %u)\r\n", State, (State & BIT1) != 0, (State & BIT0) != 0);
-  } else {
-    Print (L"ADSP slave-kernel: %r\r\n", Status);
-  }
-
-  Print (L"ADSP GLINK desc/TX/RX: %u/%u/%u B\r\n",
-         Items[AdspGlinkDescriptor].Size, Items[AdspGlinkTx].Size, Items[AdspGlinkRx].Size);
-  if (Items[AdspGlinkDescriptor].Size >= 16) {
-    Print (L"ADSP GLINK RX head/tail: %u/%u\r\n",
-           MmioRead32 (Items[AdspGlinkDescriptor].Address + 12),
-           MmioRead32 (Items[AdspGlinkDescriptor].Address + 8));
-  }
-}
-
-STATIC
-EFI_STATUS
-GetAdspFirmwareSize (
-  IN  EFI_HANDLE  PartitionHandle,
-  OUT UINT64      *Size
-  )
-{
-  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Volume;
-  EFI_FILE_PROTOCOL                *Root;
-  EFI_FILE_PROTOCOL                *Firmware;
-  EFI_STATUS                       Status;
-  UINT32                           ElfMagic;
-  UINTN                            ReadSize;
-
-  gBS->ConnectController (PartitionHandle, NULL, NULL, TRUE);
-  Status = gBS->HandleProtocol (PartitionHandle, &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Volume);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  Status = Volume->OpenVolume (Volume, &Root);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  Status = Root->Open (Root, &Firmware, L"\\image\\adsp.mdt", EFI_FILE_MODE_READ, 0);
-  Root->Close (Root);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  ReadSize = sizeof (ElfMagic);
-  Status   = Firmware->Read (Firmware, &ReadSize, &ElfMagic);
-  if (!EFI_ERROR (Status)) {
-    if ((ReadSize != sizeof (ElfMagic)) || (ElfMagic != 0x464C457F)) {
-      Status = EFI_LOAD_ERROR;
-    } else {
-      Status = FileHandleGetSize (Firmware, Size);
-    }
-  }
-
-  Firmware->Close (Firmware);
-  return Status;
-}
-
-STATIC
-VOID
-ReportAdspFirmware (
-  VOID
+CollectAdspFirmwareVolumes (
+  OUT ADSP_USB_REPORT  *Report
   )
 {
   EFI_HANDLE                   *Handles;
   EFI_PARTITION_INFO_PROTOCOL  *Info;
   UINTN                        Count;
   CHAR16                       Name[ARRAY_SIZE (Info->Info.Gpt.PartitionName) + 1];
-  BOOLEAN                      Found;
   EFI_STATUS                   Status;
-  UINT64                       Size;
 
+  Report->ModemA = EFI_NOT_FOUND;
+  Report->ModemB = EFI_NOT_FOUND;
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiPartitionInfoProtocolGuid, NULL, &Count, &Handles);
   if (EFI_ERROR (Status)) {
-    Print (L"ADSP firmware partition: %r\r\n", Status);
+    Report->ModemA = Status;
+    Report->ModemB = Status;
     return;
   }
 
-  Found = FALSE;
   for (UINTN Index = 0; Index < Count; Index++) {
+    EFI_STATUS  *VolumeStatus;
+
     Status = gBS->HandleProtocol (Handles[Index], &gEfiPartitionInfoProtocolGuid, (VOID **)&Info);
     if (EFI_ERROR (Status) || (Info->Type != PARTITION_TYPE_GPT)) {
       continue;
@@ -303,30 +278,68 @@ ReportAdspFirmware (
 
     CopyMem (Name, Info->Info.Gpt.PartitionName, sizeof (Info->Info.Gpt.PartitionName));
     Name[ARRAY_SIZE (Name) - 1] = L'\0';
-    if ((StrCmp (Name, L"modem_a") != 0) && (StrCmp (Name, L"modem_b") != 0)) {
+    if (StrCmp (Name, L"modem_a") == 0) {
+      VolumeStatus = &Report->ModemA;
+    } else if (StrCmp (Name, L"modem_b") == 0) {
+      VolumeStatus = &Report->ModemB;
+    } else {
       continue;
     }
 
-    Found = TRUE;
-    Status = GetAdspFirmwareSize (Handles[Index], &Size);
-    if (EFI_ERROR (Status)) {
-      Print (L"ADSP %s adsp.mdt: %r\r\n", Name, Status);
-    } else {
-      Print (L"ADSP %s adsp.mdt: ELF, %Lu bytes\r\n", Name, Size);
-    }
+    // Look up an existing filesystem binding without starting a driver or reading UFS.
+    *VolumeStatus = gBS->OpenProtocol (Handles[Index], &gEfiSimpleFileSystemProtocolGuid, NULL, NULL, NULL,
+                                       EFI_OPEN_PROTOCOL_TEST_PROTOCOL);
   }
 
   FreePool (Handles);
-  if (!Found) {
-    Print (L"ADSP: modem_a/b not exposed\r\n");
-  }
 }
 
 VOID
-ReportAdspUsbState (
-  VOID
+CollectAdspUsbState (
+  OUT ADSP_USB_REPORT  *Report
   )
 {
-  ReportAdspTransport ();
-  ReportAdspFirmware ();
+  ADSP_SMEM_ITEM  Items[AdspSmemItemCount];
+
+  ZeroMem (Report, sizeof (*Report));
+  Report->Smem = FindAdspSmemItems (Items);
+  if (!EFI_ERROR (Report->Smem)) {
+    Report->Smp2pRx = Items[AdspSmp2pRx].Size;
+    Report->Smp2pTx = Items[AdspSmp2pTx].Size;
+    Report->Smp2p   = ReadAdspSmp2pState (&Items[AdspSmp2pRx], &Report->SlaveKernel);
+    Report->GlinkDescriptor = Items[AdspGlinkDescriptor].Size;
+    Report->GlinkTx         = Items[AdspGlinkTx].Size;
+    Report->GlinkRx         = Items[AdspGlinkRx].Size;
+    if (Report->GlinkDescriptor >= 16) {
+      Report->GlinkRxHead = MmioRead32 (Items[AdspGlinkDescriptor].Address + 12);
+      Report->GlinkRxTail = MmioRead32 (Items[AdspGlinkDescriptor].Address + 8);
+    }
+  }
+
+  CollectAdspFirmwareVolumes (Report);
+}
+
+VOID
+PrintAdspUsbState (
+  IN CONST ADSP_USB_REPORT  *Report
+  )
+{
+  Print (L"Shared memory: %r\r\n", Report->Smem);
+  if (!EFI_ERROR (Report->Smem)) {
+    Print (L"SMP2P RX/TX: %u/%u bytes\r\n", Report->Smp2pRx, Report->Smp2pTx);
+    if (EFI_ERROR (Report->Smp2p)) {
+      Print (L"slave-kernel: %r\r\n", Report->Smp2p);
+    } else {
+      Print (L"slave-kernel: %08x\r\n", Report->SlaveKernel);
+      Print (L"DSP ready: %u, fatal: %u\r\n", (Report->SlaveKernel & BIT1) != 0, (Report->SlaveKernel & BIT0) != 0);
+    }
+
+    Print (L"GLINK desc/TX/RX: %u/%u/%u B\r\n", Report->GlinkDescriptor, Report->GlinkTx, Report->GlinkRx);
+    if (Report->GlinkDescriptor >= 16) {
+      Print (L"GLINK RX head/tail: %u/%u\r\n", Report->GlinkRxHead, Report->GlinkRxTail);
+    }
+  }
+
+  Print (L"modem_a filesystem: %r\r\n", Report->ModemA);
+  Print (L"modem_b filesystem: %r\r\n", Report->ModemB);
 }

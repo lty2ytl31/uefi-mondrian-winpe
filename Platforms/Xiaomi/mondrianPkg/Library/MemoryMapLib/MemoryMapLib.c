@@ -19,7 +19,8 @@ gMemoryDescriptor[] = {
   {"tme_crash_dump_region", 0x808A0000, 0x00040000, AddMem, MEM_RES  , SYS_MEM_CAP, Reserv , WRITE_BACK_XN},
   {"tme_log_region",     0x808E0000, 0x00004000, AddMem, MEM_RES  , SYS_MEM_CAP, Reserv , WRITE_BACK_XN},
   {"uefi_log_region",    0x808E4000, 0x00010000, AddMem, MEM_RES  , SYS_MEM_CAP, Reserv , WRITE_BACK_XN},
-  {"SMEM",        0x80900000, 0x00200000, AddMem, MEM_RES  , SYS_MEM_CAP, Reserv , WRITE_BACK_XN},
+  // Linux qcom_smem maps this reservation as Normal Non-cacheable via ioremap_wc.
+  {"SMEM",        0x80900000, 0x00200000, AddMem, MEM_RES  , WRITE_COMBINEABLE, Reserv , UNCACHED_UNBUFFERED_XN},
   {"CUCP FW",    0x80B00000, 0x00100000, AddMem, MEM_RES  , SYS_MEM_CAP, Reserv , WRITE_BACK_XN},
   {"cdsp_secure_heap_regi", 0x80C00000, 0x04600000, AddMem, MEM_RES  , SYS_MEM_CAP, Reserv , WRITE_BACK_XN},
   {"video_region",       0x85700000, 0x00700000, AddMem, MEM_RES  , UNCACHEABLE, Reserv , UNCACHED_UNBUFFERED_XN},

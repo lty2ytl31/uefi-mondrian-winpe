@@ -10,6 +10,7 @@
 
 [Sources]
   AdspDiagnostics.c
+  AdspDiagnostics.h
   MondrianBootActions.c
 
 [Packages]
@@ -19,16 +20,16 @@
   SiliciumPkg/SiliciumPkg.dec
 
 [LibraryClasses]
+  ArmLib
   BaseLib
   BaseMemoryLib
-  CacheMaintenanceLib
   ConsoleScaleLib
   DevicePathLib
-  FileHandleLib
   IoLib
   K60SpmiLib
   KeypadDeviceLib
   MemoryAllocationLib
+  MemoryMapHelperLib
   UefiApplicationEntryPoint
   UefiBootManagerLib
   UefiBootServicesTableLib
