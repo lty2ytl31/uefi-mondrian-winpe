@@ -14,6 +14,9 @@
 - UEFI 已实测只读枚举 UFS LUN 0–5，并通过六个 LUN 的主备 GPT CRC 校验。
   PE 启动时从 LUN 0 的 `userdata` 加载 `\EFI\BOOT\BOOTAA64.EFI`，再由 Windows Boot Manager
   将 WIM 加载到内存。常驻固件只枚举 CPU0，`fadee65` 新增可选八核配置。
+- `fadee65` 临时启动已实测进入未精简的 BYDJ PE，任务管理器显示 8 核和
+  8 个逻辑处理器。用户确认 PE 桌面 OTG 可热插拔，但 UEFI 仍需手动扫描。
+  “插槽 8”的显示与实际封装不符，尚未验证调度和缓存拓扑。
 - OTG 固件沿用 ABL 的电源和时钟配置，重新初始化 eUSB2 PHY 后将 DWC3 切换为主机，
   并在 USB DMA 就绪后发布 `PNP0D10` SSDT。
 - 实机已验证放大后的原生 Boot Manager、音量加减、电源确认、诊断返回、重启和进入

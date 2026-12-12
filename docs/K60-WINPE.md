@@ -389,3 +389,8 @@ B 槽报告 `slot-successful: no`、`slot-retry-count: 0`。经授权执行一�
 未刷写 `boot_b` 或 `userdata`。重试计数的处理见
 [Android A/B 启动说明](https://source.android.com/docs/core/architecture/bootloader/updating)。
 临时启动时不要在菜单选 `Restart`，重启会退出本次临时固件。
+
+实机已进入完整的 BYDJ PE V4.0.3。任务管理器显示 8 个内核、8 个逻辑处理器和
+8 张使用率图，内存占用为 2.0/5.4 GB。截图中的“插槽 8”与单 SoC 不一致，
+处理器封装拓扑仍需单独核对。用户确认 PE 桌面可以热拔插 OTG。进入 PE 前
+仍需在 UEFI 菜单手动扫描，尚未验证跳过扫描时的热插拔。未进行性能计时。
