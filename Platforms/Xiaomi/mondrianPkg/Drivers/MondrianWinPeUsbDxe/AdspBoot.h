@@ -42,4 +42,9 @@ MondrianStartAdsp (
   VOID
   );
 
+EFI_STATUS
+MondrianPrepareUsbTypeC (
+  VOID
+  );
+
 #endif

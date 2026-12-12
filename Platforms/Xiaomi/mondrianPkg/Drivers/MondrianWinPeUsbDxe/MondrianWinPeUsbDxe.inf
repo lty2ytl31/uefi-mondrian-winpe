@@ -13,7 +13,10 @@
   AdspBoot.h
   AdspFirmware.c
   AdspPower.c
+  AdspUcsi.c
   MondrianWinPeUsbDxe.c
+  QcomGlink/QcomGlink.c
+  QcomGlink/QcomGlink.h
 
 [Packages]
   MdePkg/MdePkg.dec
