@@ -369,3 +369,50 @@ USB 初始化。直进 PE 或在 PE 中重新连接鼠标仍可能无响应，�
 三组均通过，默认配置的 FVMAIN 与实测 eUSB2 镜像一致，3 核及 8 核配置被拒绝。
 这只能验证表的内容。旧 ADK 八核版曾触发 `0x3E`，双核和四核的实际启动情况、
 任务管理器显示的逻辑处理器数以及拖动窗口的响应速度仍待同一份 BYDJ PE 验证。
+
+### 轻量桌面与 Ventoy 测试 ISO
+
+可以单独试桌面设置。当前 PE 可尝试双击
+`X:\Windows\System32\SystemPropertiesAdvanced.exe`，进入“性能”下的“设置”，
+在“视觉效果”中选“调整为最佳性能”。若希望保持字体清晰，可重新勾选字体平滑。
+
+也可以在 ARM64 PE 内双击 `K60-Desktop.exe`。它调用
+[SystemParametersInfoW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow)
+关闭拖动时显示整个窗口、最小化和还原动画、客户区动画及界面特效。运行后读回
+四项设置并显示逻辑处理器数，不写入用户配置，不常驻。加 `/quiet` 时省略对话框。
+返回码 0 表示四项均已核实，非零时位 0 到位 3 分别对应以上四项未通过的检查。
+
+使用 Clang、LLVM、LLD、MinGW-w64 头文件、Python 3.11 以上、wimlib 和
+xorriso 构建。将 `MINGW_HEADERS` 指向包含 `windows.h` 的 MinGW-w64 头文件目录。
+
+~~~sh
+out=out/winpe-performance
+mkdir -p "$out/obj"
+clang --target=aarch64-w64-windows-gnu -isystem "$MINGW_HEADERS" \
+  -Os -ffreestanding -fno-stack-protector -c scripts/winpe-desktop.c -o "$out/obj/desktop.obj"
+(
+  cd "$out/obj" || exit 1
+  printf '%s\n' 'LIBRARY KERNEL32.dll' EXPORTS ExitProcess GetCommandLineW \
+    GetSystemInfo lstrlenW lstrcmpiW > kernel32.def
+  printf '%s\n' 'LIBRARY USER32.dll' EXPORTS SystemParametersInfoW MessageBoxW > user32.def
+  for dll in kernel32 user32; do
+    llvm-dlltool -m arm64 -d "$dll.def" -l "$dll.lib"
+  done
+  lld-link /machine:arm64 /nodefaultlib /entry:DesktopEntry /subsystem:windows \
+    /opt:ref /Brepro /out:../K60-Desktop.exe desktop.obj kernel32.lib user32.lib
+)
+python3 scripts/build-winpe-desktop.py --media out/bydj-pe-v4.0.3/media \
+  --helper "$out/K60-Desktop.exe" --output "$out/light"
+~~~
+
+打包脚本只接受已核对 SHA-256 的 BYDJ PE V4.0.3 WIM，并要求新输出目录。
+它复制媒体，在副本的 `Program Files\StartAllBack\Personalize.reg` 关闭透明效果，
+将幻灯片设为纯色背景，并在 `regedit.cmd` 退出前调用
+`%SystemRoot%\K60-Desktop.exe /quiet`。大字号菜单、屏幕分辨率和原有驱动保持不变。
+仅将 `light/K60-BYDJ-PE-Light.iso` 复制到 Ventoy 数据分区，保留原文件。
+测试时先用已有的单核固件，避免同时改变桌面和处理器数量。若同时接入鼠标和
+读卡器，需要开机前接好 USB 集线器，PE 内重新连接设备仍可能失败。
+
+离线验证已核对 ISO 的 UEFI 引导记录、ARM64 启动文件、BCD、WIM 文件资源和
+三个更新文件。ARM64 指令模拟配合 Win32 模拟接口验证了正常、静默和失败路径。
+未在手机上启动此 ISO，也未测量实际性能。
