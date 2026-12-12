@@ -21,12 +21,9 @@
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/Usb2HostController.h>
 
-#define BOOT_REPORT_COLUMNS  76
+#include "AdspDiagnostics.h"
 
-VOID
-ReportAdspUsbState (
-  VOID
-  );
+#define BOOT_REPORT_COLUMNS  76
 
 // linux-mondrian: pm8350b.dtsi places PM8350B on primary SPMI SID 3.
 // Stock PmicDxe SCHG tables: DCDC 0x1100, USBIN 0x1300, Type-C 0x1500.
@@ -306,6 +303,27 @@ ScaleBootReportText (
 }
 
 STATIC
+VOID
+ShowAdspDetails (
+  IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *Console
+  )
+{
+  ADSP_USB_REPORT  Report;
+
+  Console->ClearScreen (Console);
+  Print (L"ADSP details\r\nReading shared memory...");
+  ScaleBootReportText (Console);
+
+  CollectAdspUsbState (&Report);
+  Console->ClearScreen (Console);
+  Print (L"ADSP details\r\n");
+  PrintAdspUsbState (&Report);
+  Print (L"Power: return to Boot Manager");
+  ScaleBootReportText (Console);
+  ReadBootReportKey ();
+}
+
+STATIC
 EFI_STATUS
 ShowUsbScanResults (
   VOID
@@ -336,12 +354,7 @@ ShowUsbScanResults (
 
   // Keep the USB result and return keys available before probing ADSP.
   if ((Status == EFI_NO_MEDIA) && (Key.ScanCode == SCAN_UP)) {
-    Console->ClearScreen (Console);
-    Print (L"ADSP diagnostics\r\n");
-    ReportAdspUsbState ();
-    Print (L"Power: return to Boot Manager");
-    ScaleBootReportText (Console);
-    ReadBootReportKey ();
+    ShowAdspDetails (Console);
   }
 
   Console->SetAttribute (Console, OriginalAttribute);
