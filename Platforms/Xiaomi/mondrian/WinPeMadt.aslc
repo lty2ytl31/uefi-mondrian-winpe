@@ -1,7 +1,7 @@
 /** @file
-  SM8475 MADT for single-core WinPE bring-up.
+  SM8475 MADT for WinPE on the first CPU frequency domain.
 
-  CPU0, GICD and ITS match Palima/APIC.aml and the Mondrian device tree.
+  See linux-mondrian 5655859, sm8450.dtsi:55-135 and 5245-5260.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -9,9 +9,35 @@
 #include <IndustryStandard/Acpi.h>
 #include <Library/PcdLib.h>
 
+#define WINPE_CPU_COUNT  FixedPcdGet32 (PcdWinPeCpuCount)
+
+// Retain the boot-tested CPU0 table byte for byte. For the new arrays
+// use the 80-byte GICC defined for MADT revision 5 (ACPI 6.4).
+#if WINPE_CPU_COUNT == 1
+typedef EFI_ACPI_6_5_GIC_STRUCTURE MONDRIAN_GICC;
+#elif WINPE_CPU_COUNT == 2 || WINPE_CPU_COUNT == 4
+typedef EFI_ACPI_6_4_GIC_STRUCTURE MONDRIAN_GICC;
+#else
+#error Unsupported WinPE CPU count
+#endif
+
+// GICv3 uses MPIDR affinity. Leave the legacy CPU interface number zero.
+#define WINPE_GICC(Index)                                                     \
+  {                                                                           \
+    .Type                     = EFI_ACPI_6_4_GIC,                             \
+    .Length                   = sizeof (MONDRIAN_GICC),                       \
+    .Flags                    = EFI_ACPI_6_4_GIC_ENABLED,                     \
+    .AcpiProcessorUid         = (Index),                                      \
+    .MPIDR                    = (Index) * 0x100,                              \
+    .PerformanceInterruptGsiv = 23,                                           \
+    .VGICMaintenanceInterrupt = 25,                                           \
+    .GICRBaseAddress          = FixedPcdGet64 (PcdGicRedistributorsBase) +    \
+                                (Index) * 0x40000,                            \
+  }
+
 typedef struct {
   EFI_ACPI_6_5_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER  Header;
-  EFI_ACPI_6_5_GIC_STRUCTURE                           Gicc;
+  MONDRIAN_GICC                                       Gicc[WINPE_CPU_COUNT];
   EFI_ACPI_6_5_GIC_DISTRIBUTOR_STRUCTURE               Gicd;
   EFI_ACPI_6_5_GIC_ITS_STRUCTURE                       Its;
 } MONDRIAN_WINPE_MADT;
@@ -28,14 +54,14 @@ MONDRIAN_WINPE_MADT Madt = {
     .CreatorRevision = FixedPcdGet32 (PcdAcpiDefaultCreatorRevision),
   },
   .Gicc = {
-    .Type                     = EFI_ACPI_6_5_GIC,
-    .Length                   = sizeof (EFI_ACPI_6_5_GIC_STRUCTURE),
-    .Flags                    = EFI_ACPI_6_5_GIC_ENABLED,
-    .AcpiProcessorUid         = 0,
-    .MPIDR                    = 0,
-    .PerformanceInterruptGsiv = 23,
-    .VGICMaintenanceInterrupt = 25,
-    .GICRBaseAddress           = FixedPcdGet64 (PcdGicRedistributorsBase),
+    WINPE_GICC (0),
+#if WINPE_CPU_COUNT >= 2
+    WINPE_GICC (1),
+#endif
+#if WINPE_CPU_COUNT == 4
+    WINPE_GICC (2),
+    WINPE_GICC (3),
+#endif
   },
   .Gicd = {
     .Type                = EFI_ACPI_6_5_GICD,

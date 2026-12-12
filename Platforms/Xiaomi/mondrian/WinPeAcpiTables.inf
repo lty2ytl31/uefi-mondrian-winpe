@@ -17,11 +17,13 @@
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
   SiliciumPkg/SiliciumPkg.dec
+  mondrianPkg/mondrian.dec
 
 [FeaturePcd]
   gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
 
 [FixedPcd]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeCpuCount
   gArmTokenSpaceGuid.PcdGicDistributorBase
   gArmTokenSpaceGuid.PcdGicRedistributorsBase
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId

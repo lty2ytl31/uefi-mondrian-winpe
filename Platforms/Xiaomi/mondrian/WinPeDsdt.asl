@@ -9,5 +9,27 @@ DefinitionBlock ("", "DSDT", 2, "QCOMM ", "MONDRIAN", 1)
             Name (_UID, Zero)
             Method (_STA, 0, NotSerialized) { Return (0x0F) }
         }
+#if FixedPcdGet32 (PcdWinPeCpuCount) >= 2
+        Device (CPU1)
+        {
+            Name (_HID, "ACPI0007")
+            Name (_UID, One)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+        }
+#endif
+#if FixedPcdGet32 (PcdWinPeCpuCount) == 4
+        Device (CPU2)
+        {
+            Name (_HID, "ACPI0007")
+            Name (_UID, 2)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+        }
+        Device (CPU3)
+        {
+            Name (_HID, "ACPI0007")
+            Name (_UID, 3)
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+        }
+#endif
     }
 }

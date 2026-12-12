@@ -24,3 +24,6 @@
 
 [PcdsFeatureFlag]
   gMondrianPkgTokenSpaceGuid.PcdWinPeUsb|FALSE|BOOLEAN|0x00000001
+
+[PcdsFixedAtBuild]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeCpuCount|1|UINT32|0x00000002
