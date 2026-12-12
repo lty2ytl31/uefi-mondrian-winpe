@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Build a full BYDJ PE test ISO with only the display idle timer disabled."""
+"""Build a full BYDJ PE test ISO with a one-minute or disabled display timer."""
 
 import argparse
 import hashlib
@@ -16,7 +16,7 @@ VIDEOIDLE = r"7516b95f-f776-4464-8c53-06167f40cc99\3c0bc021-c8a8-4e07-a973-6b14c
 SCHEMES = ("381b4222-f694-41f0-9685-ff5bb260df2e", "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")
 
 
-def display_only(raw):
+def display_only(raw, idle_seconds):
     lines = raw.decode("utf-16le").splitlines(keepends=True)
     expected = {(scheme, power) for scheme in SCHEMES for power in ("AC", "DC")}
     prefix = r"HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Control\Power\User\PowerSchemes"
@@ -29,7 +29,7 @@ def display_only(raw):
             match = re.fullmatch(r'"(AC|DC)SettingIndex"=dword:0000012c', line.rstrip())
             if match:
                 expected.remove((current, match[1]))
-                lines[i] = line.replace("0000012c", "00000000")
+                lines[i] = line.replace("0000012c", f"{idle_seconds:08x}")
     if expected:
         raise ValueError("Missing VIDEOIDLE settings in BYDJ PE")
     return "".join(lines).encode("utf-16le")
@@ -43,6 +43,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--media", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--idle-seconds", type=int, choices=(0, 60), default=0,
+        help="Set the AC and DC display timeout in seconds (default: 0, always on)",
+    )
     args = parser.parse_args()
     source, work = args.media.resolve(), args.output.resolve()
     if work.exists() or work.is_relative_to(source):
@@ -51,7 +55,8 @@ def main():
     with original.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != ORIGINAL:
             parser.error("Expected the original ARM64 BYDJ PE V4.0.3 boot.wim")
-    changed = display_only(read_reg(original))
+    changed = display_only(read_reg(original), args.idle_seconds)
+    variant = "DisplayOn" if args.idle_seconds == 0 else f"Display{args.idle_seconds}s"
     work.mkdir(parents=True)
     media = work / "media"
     shutil.copytree(source, media, copy_function=shutil.copyfile)
@@ -67,7 +72,7 @@ def main():
     subprocess.run([
         "xorriso", "-as", "mkisofs", "-iso-level", "3", "-J", "-V", "K60_BYDJ_PE",
         "-e", "efi/microsoft/boot/efisys.bin", "-no-emul-boot",
-        "-o", work / "K60-BYDJ-PE-Full-DisplayOn.iso", media,
+        "-o", work / f"K60-BYDJ-PE-Full-{variant}.iso", media,
     ], check=True)
 
 
