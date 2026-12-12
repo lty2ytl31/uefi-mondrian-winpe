@@ -264,7 +264,8 @@ K60 竖屏上的选择框等比例放大并居中，以便直接阅读和拍摄�
 启用 `MONDRIAN_WINPE_USB=1` 时，可通过 OTG 接入 U 盘并选择 **Rescan USB storage**。
 固件连接 xHCI、USB 总线和大容量存储驱动，原生 Boot Manager 随后刷新启动项。
 在可读的 FAT 卷中发现 `\EFI\BOOT\BOOTAA64.EFI` 后，菜单会出现 **USB boot** 项。
-使用 Ventoy 时也应准备 ARM64 入口。扫描失败时，结果页显示 xHCI 状态和可读取的根端口状态。
+使用 Ventoy 时也应准备 ARM64 入口。扫描页显示 xHCI 根端口状态、已枚举的 USB 接口和磁盘数。
+扫描失败后，音量加显示 USB 驱动日志，音量减显示 ADSP 详情，电源键返回菜单。
 2026-12-10，K60 已从 `boot_b` 显示放大的原生菜单，并通过 **Reboot to Fastboot**
 回到 bootloader fastboot，普通重启也已验证。关机待验证。
 
@@ -292,8 +293,34 @@ PTN3222 中继器连接 USB-C。驱动开启中继器的本地电源，然后释
 
 `104f82a` 在手动 USB 重扫时按 GPT 的活动槽选择 modem 分区，只读加载
 `\image\adsp.mdt` 及其分段。按 K60 的预留区、AOSS、RPMh 和 SMP2P 配置调用 PAS 1
-验签启动，再等待 `slave-kernel` 的 ready 位。镜像已通过构建与校验。ADSP 启动、Type-C
-VBUS 和 Ventoy 启动项均待实机验证。
+验签启动，再等待 `slave-kernel` 的 ready 位。
 [同 SoC 的 ADSP 启动顺序](https://github.com/AGXMX666/UniXNU-pong/blob/ffdad781cb16b42a1fb5c984f77998253b821d8c/drivers/PongPower/PongAdsp.cpp#L522) ·
 [K60 ADSP 预留区](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-memory.dtsi#L40) ·
 [Ventoy 支持的 UEFI 架构](https://ventoy.net/en/faq.html)
+
+2026-12-12，按原厂配置改用 RPMh 活动槽 TCS 0–2 后，实机从 `modem_b` 启动 ADSP，
+SMP2P RX/TX 为 `340/340` 字节，`slave-kernel=00000006`，GLINK 描述符/TX/RX 为
+`32/16384/16384` 字节。`35266b5` 在实机读到了 UCSI 1.0。拔插转接头重扫时报告
+`sink, partner 0`。保持读卡器连接后重启，报告 `source, partner 2`，端口 1 的
+`PORTSC=00000E03` 表明 USB 2.0 高速端口已连接并启用。此时仍显示 `USB disks: 0`。
+
+测试读卡器为 Genesys Logic `05e3:0764`，使用 Bulk-Only Transport。在 VMware 中只读
+核对到两个 LUN，其中一个有 59.5 GiB 卡，卡上的 32 MiB FAT `VTOYEFI` 含 ARM64
+`\EFI\BOOT\BOOTAA64.EFI`。
+
+`40962b4` 的 USB 配置应用 `K60-Dwc3-Event-Ring.patch`。DWC3 的事件环段表基址
+`ERSTBA` 按 K60 Linux 的顺序先写高 32 位，再写低 32 位。重扫通过 MMIO 读取 `PORTSC`，
+避免诊断清除 USB 总线驱动需要的端口变化位。镜像已通过构建、打包校验并写入 `boot_b`。
+[K60 Linux DWC3 主机配置](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/usb/dwc3/host.c#L169) ·
+[K60 Linux xHCI 事件环](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/usb/host/xhci-mem.c#L2348) ·
+[DWC3 寄存器限制](https://lkml.iu.edu/2406.1/01195.html)
+
+`40962b4` 实机日志中，读卡器和接在同一 OTG 转接头上的另一只 SanDisk Ventoy U 盘
+均在分配 USB 地址时返回 xHCI 完成码 4（USB Transaction Error）。
+`out/native-boot-manager` 保存了两张日志照片。
+
+后续测试版在切换角色前复位 DWC3 设备侧状态，并通过 PM8350C GPIO7 复位 PTN3222。
+`K60-Dwc3-Reset-Recovery.patch` 将端口复位后的恢复时间设为 Linux 默认的 50 ms。
+[QcomDwc3 的 SM8475 角色切换](https://github.com/UniXNU/QcomDwc3/blob/f5edd26d8c539a4faff2c6de151ba4a3c8796bde/QcomDwc3.cpp#L665-L683) ·
+[K60 PTN3222 复位引脚配置](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L157) ·
+[Linux USB 复位恢复时间](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/usb/core/hub.c#L3171)

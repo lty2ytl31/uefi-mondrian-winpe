@@ -47,10 +47,12 @@ done
 
 make -C "$EDK_TOOLS_PATH/Source/C" -j"$(nproc)"
 
-ufs_patch="$WORKSPACE/Resources/MuPatches/K60-Ufs-Handoff.patch"
-if ! git -C Mu_Basecore apply --reverse --check "$ufs_patch" 2>/dev/null; then
-  git -C Mu_Basecore apply "$ufs_patch"
-fi
+for patch_name in K60-Ufs-Handoff K60-Native-Boot-Menu K60-Dwc3-Event-Ring K60-Dwc3-Reset-Recovery; do
+  mu_patch="$WORKSPACE/Resources/MuPatches/$patch_name.patch"
+  if ! git -C Mu_Basecore apply --reverse --check "$mu_patch" 2>/dev/null; then
+    git -C Mu_Basecore apply "$mu_patch" || exit 1
+  fi
+done
 
 build -a AARCH64 -p mondrianPkg/mondrian.dsc -b DEBUG -t CLANGPDB \
   -D FD_BASE=0xA7400000 -D FD_SIZE=0x300000 -D FD_BLOCKS=0x300 \
