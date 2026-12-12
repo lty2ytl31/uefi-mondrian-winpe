@@ -787,3 +787,136 @@ SanDisk 的 Ventoy 数据分区新建 `K60-CHECK2`。卸载后只读重挂，核
 | --- | --- |
 | `K60-CHECK2.exe` | `8ab4930ec1eb842eb5c18265e2d4d665c1b7f7c0bd937ad0eb5e935289a0f182` |
 | `START.cmd` | `869915490eba57c6b3fe35ac6e5ed0c0d6e527829a6ef155904d110a8efc218b` |
+
+#### 恢复原版 PE 复测 OTG
+
+2026-12-12，按用户选择只恢复 `userdata`，正常重启后用原有 `boot_b` 进入 PE。
+**鼠标起初能移动，重插整个 Type-C 转接头后失效。** 恢复默认熄屏时间后仍复现，
+不能把重插故障归因于常亮设置。此前只换 USB-A 插头能恢复的测试仍可作为临时用法。
+
+- 核对原版和常亮版 WIM 的 11,607 个路径和文件流哈希，仅
+  `Program Files\StartAllBack\StartAllBack.reg` 不同。第 394–395、398–399 行是平衡和
+  高性能计划的交流、直流 `VIDEOIDLE`，原版 300 秒，常亮版 0 秒。未改睡眠超时、
+  USB 选择性挂起或驱动。原版曾发生黑屏后无法唤醒，黑屏本身不能证明已进入休眠。
+- 临时启动和随后写入的 `f0aac84` 在本地对应同一个 SHA-256
+  `9603ffffb259ee080959a42800057d8c519e772175db75194f3f31de1e2f6b65`。
+  当时两次均用常亮版。后来经单独授权换成了 `04eb919`，本次仍用这个时钟版。
+  本地记录没有指向刷错镜像。临时启动日志只记载大小和结果，设备不支持 Fastboot
+  `fetch`，没有机内分区回读哈希。
+- 本地原版 FAT32 镜像通过 `fsck.fat -n`，SHA-256 为
+  `99a2cdaf4193c88acd6a71f2cc713e0adaa2989efe744ee42403986db0ce906f`。
+  从中取出的 WIM 与 [V4.0.3 发布包](https://github.com/bydjpe-support/BYDJPE/releases/tag/20261112)
+  的 `data/boot/BOOT/boot.wim` 一致，SHA-256 为
+  `fdea3a3e88cd81d48af1fa74e1d7de71a3d0506a241df43ce3dc7169a3a24636`。
+  BCD、`BOOTAA64.EFI` 和 `boot.sdi` 与原引导文件一致。
+- Fastboot 提示跳过复制 `userdata` 的 AVB 页脚，两段发送、写入和正常重启均返回
+  `OKAY`。未写入启动分区、切槽或重置重试次数。重启前 B 槽剩余 4 次，
+  `slot-successful:b=no`，重启后未再查询。日志位于
+  `out/winpe-performance/hw-acpi/original-userdata/`，WIM 对比结果位于同级 `check/`。
+
+### 八核内存和 GPU 的 ACPI 表
+
+`a058c85` 是独立的八核测试配置。**只在构建机校验过，未临时启动或写入手机。**
+保持现有的 UFS、USB、BootShim、打包用 DTB 和 PE，不开发或注入驱动。
+
+| 高地址窗口 | 高地址物理区间，右端不含 | 预计 PE 可见 | 用途 |
+| --- | --- | --- | --- |
+| 5 GiB | `[0x900000000, 0xA40000000)` | 约 5.4 GiB | 保持现有内存布局，单独验证新表 |
+| 8 GiB | `[0x840000000, 0xA40000000)` | 约 8.4 GiB | 在 16 GB 测试机上向低地址扩展 3 GiB |
+
+两个配置均含 384 MiB 低地址常规内存。实际可用量受固件和系统预留影响。
+原始的 5 GiB 来自 `6244582` 提交记录及实际描述符。扩展范围同时落在
+[16 GB 板级描述第 70–77 行](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian.dts#L70)
+和 [12 GB 原厂设备树第 23–30 行](https://github.com/sm8450-mainline/fdt/blob/3e347601d9e91dd2f1f48e51499823225f7bc0bc/mondrian.dts#L23-L30)
+的 DDR 区段内。保留 4–32 GiB 地址空洞，保持原有上界，避开此前观察到的
+`0xA69B78000` 保留区。缺少本台 16 GB 设备完整的运行时保留区清单，未开放全部内存。
+额外的 3 GiB 仍可能导致启动失败或不稳定。
+
+#### 内存与处理器
+
+- [MondrianDdr.h](../Platforms/Xiaomi/mondrianPkg/Include/MondrianDdr.h) 统一设置内存边界。
+  [MemoryMapLib.c 第 69–98 行](../Platforms/Xiaomi/mondrianPkg/Library/MemoryMapLib/MemoryMapLib.c#L69-L98)
+  描述固件内存，`Silicon/Silicium/SiliciumPkg/Library/MemoryInitPeiLib/MemoryInitPei.c`
+  第 89–146 行据此建立 HOB 和 MMU 映射。加载器通过
+  [UEFI GetMemoryMap](https://uefi.org/specs/ACPI/6.6/15_System_Address_Map_Interfaces.html)
+  获取系统内存，单独添加 SRAT 不能扩容。
+- [SRAT](../Platforms/Xiaomi/mondrian/WinPeSrat.aslc) 把 UID 0–7、ITS 0 和五段内存归入域 0。
+  三段启动服务内存避开运行时的 Info Blk 和 Log Buffer，其余两段为低地址常规内存和
+  高地址窗口。帧缓冲、内核保留区和其他保留区不作为可分配内存发布。
+- [PPTT](../Platforms/Xiaomi/mondrian/WinPePptt.aslc) 描述一个物理封装和八个无 SMT 的核心。
+  这样可以验证任务管理器原先显示八个插槽的原因。实际显示尚未验证。
+  CPU 编号和三个时钟域参考 [sm8450.dtsi 第 55–246 行](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8450.dtsi#L55)，
+  封装关系参考 `Silicium-ACPI` 的 `1c8bd63` 中
+  `Silicon/Qualcomm/Palima/Decompiled/PPTT.dsl` 第 56–68、136–147 行。
+  依照 [ACPI 6.5 第 5.2.16、5.2.30 节](https://uefi.org/sites/default/files/resources/ACPI_Spec_6_5_Aug29.pdf)，
+  未测全缓存属性前省略可选的缓存节点。
+
+#### GPU 枚举
+
+[WinPeGpu.asl](../Platforms/Xiaomi/mondrian/WinPeGpu.asl) 单独发布 `\_SB.GPU0`。
+`_STR` 为 `Qualcomm Adreno 730 (SM8475)`，类别为 3D 控制器。
+`ACPI\K60G0730` 是项目自定的枚举 ID，未确认相应的厂商 Windows ID。
+设备管理器可能显示未知设备。该表没有寄存器写操作，不启动 GPU 或接管显示。
+没有匹配的图形驱动，不能据此获得 Adreno 硬件加速或保证桌面更流畅。
+[微软对 BasicDisplay 和 BasicRender 的说明](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/microsoft-basic-display-driver)
+介绍了 UEFI 帧缓冲与软件渲染的关系。
+
+- [sm8450.dtsi 第 2427–2445 行](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8450.dtsi#L2427)
+  给出主寄存器、CX 和 CX 调试区，基址及长度依次为 `0x03D00000+0x40000`、
+  `0x03D9E000+0x1000` 和 `0x03D61000+0x800`。高电平 SPI 300 对应 GSIV 332。
+  未声明显示引擎、GMU 或 SMMU 资源。
+- [K60 GPU 覆盖文件第 3–10 行](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-gpu.dtsi#L3)
+  和 [原厂设备树第 17560–17570 行](https://github.com/sm8450-mainline/fdt/blob/3e347601d9e91dd2f1f48e51499823225f7bc0bc/mondrian.dts#L17560-L17570)
+  确认 Adreno 730v3。检查 UniXNU-pong `ffdad78` 的 `board.toml`、`scripts/`、
+  `migration/` 和 [userland/README.md 第 23、70 行](https://github.com/AGXMX666/UniXNU-pong/blob/ffdad781cb16b42a1fb5c984f77998253b821d8c/userland/README.md#L23-L70)，
+  没有找到适用于 K60 的 WinPE 内存或 GPU ACPI 先行实现。
+
+#### 构建与离线核对
+
+按 [README 的构建步骤](../README.md#构建固件) 设置环境和应用补丁后，在仓库根目录执行。
+保留默认的 `MONDRIAN_WINPE_HW=0` 时不会加入上述三张表。启用时要求八核、USB
+和固件侧只读 UFS。下列命令只生成和检查本地文件。
+
+```bash
+set -euo pipefail
+mkdir -p out/hw-check
+for high in 5 8; do
+  build -a AARCH64 -p mondrianPkg/mondrian.dsc -b DEBUG -t CLANGPDB \
+    -D FD_BASE=0xA7400000 -D FD_SIZE=0x300000 -D FD_BLOCKS=0x300 \
+    -D DEVICE_MODEL=0 -D ENABLE_SECUREBOOT=0 \
+    -D MONDRIAN_WINPE=1 -D MONDRIAN_UEFI_UFS=1 -D MONDRIAN_WINPE_USB=1 \
+    -D MONDRIAN_WINPE_CPUS=8 -D MONDRIAN_WINPE_HW=1 -D MONDRIAN_WINPE_HIGH_GIB="$high"
+  fd="Build/mondrianWinPeHw${high}GiBPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
+  base="out/hw-check/k60-winpe-hw-8cpu-${high}g"
+  cat BootShim/BootShim.bin "$fd" | gzip -n -9 > "$base.kernel"
+  cat Resources/DTBs/mondrian.dtb >> "$base.kernel"
+  python3 Resources/Scripts/mkbootimg.py --header_version 4 --kernel "$base.kernel" --output "$base.img"
+  python3 scripts/verify-winpe-hw.py "$base.img" --high-gib "$high"
+done
+```
+
+2026-12-12 的本地镜像位于 `out/winpe-performance/hw-acpi/`。均为 496 KiB Android
+boot v4 固件，不含 PE 或 ramdisk。构建时间会影响哈希。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `k60-winpe-hw-8cpu-5g.img` | `ee6cff459aa313fc56de3545c6046abe7752514d0b532ed68ad36cdaf57382a7` |
+| `k60-winpe-hw-8cpu-8g.img` | `fa78437a4f6c79908dde23e2b0a38c7e3e2f1ed3dab711374741460536bee529` |
+
+- [校验脚本](../scripts/verify-winpe-hw.py) 从成品提取固件和 ACPI，确认 SEC 和
+  FVMAIN 内共 16 份内存描述符一致，SRAT 匹配内存、MADT 和 ITS，PPTT 的八个叶节点
+  对应 UID 0–7。用 `acpiexec` 求值 CPU 与 GPU 对象，核对名称、硬件 ID、资源和中断。
+  C 生成的二进制表在安装时按表头长度计算校验和，见
+  `Mu_Basecore/MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatform.c` 第 189–229 行。
+- 另行同时加载 DSDT、USB 和 GPU 两张 SSDT，两个配置都能取到 `PNP0D10` 和
+  `K60G0730` 的资源。两版 FVMAIN 中 52 个 EFI 模块的可执行节逐字节一致。
+  和现有时钟版对比，原四张静态表保持一致。重新构建导致的 FVMAIN 指令差异
+  均为自动生成的断言行号，SEC 另有构建时间和字符串地址的差异。构建沿用时钟版
+  已有的 `HwResetSystemLib` 库类别警告。
+- 构建拒绝无效开关、缺少开关时的扩容、错误核数和不支持的容量。离线测试还验证
+  错误的配置、旧 SRAT、单份映射不一致、错误的父节点、AML 校验和错误和重算校验和
+  后的错误 GPU 中断号都被拒绝。构建与校验日志见 `5g/`、`8g/` 和 `check/`。
+
+后续实机验证应分别记录任务管理器的内存总量、物理插槽、核心和逻辑处理器数，
+并在设备管理器的硬件 ID 中查找 `ACPI\K60G0730`。即使设备名称未解析，也可用硬件 ID
+核对枚举。未测量内存压力下的稳定性和桌面响应速度。
