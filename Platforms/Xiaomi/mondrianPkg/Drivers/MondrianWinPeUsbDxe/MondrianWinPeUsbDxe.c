@@ -103,7 +103,10 @@
 #define XHCI_CONTROLLER_NOT_READY   BIT11
 #define XHCI_PORTSC_BASE            0x400
 #define XHCI_PORTSC_STRIDE          0x10
+#define XHCI_PORTSC_CONNECTED       BIT0
+#define XHCI_PORTSC_ENABLED         BIT1
 #define XHCI_PORTSC_OVERCURRENT     BIT3
+#define XHCI_PORTSC_RESET           BIT4
 #define XHCI_PORTSC_POWER           BIT9
 #define XHCI_PORTSC_RW_STICKY       (BIT5 | BIT6 | BIT7 | BIT8 | BIT9 | BIT14 | BIT15 | BIT25 | BIT26 | BIT27)
 #define USB_DMA_STREAM_ID           0
@@ -375,25 +378,35 @@ PrepareUsbHost (
 
 STATIC
 VOID
-EnableXhciRootPortPower (
-  VOID
+ConnectXhciRootPorts (
+  IN EFI_USB2_HC_PROTOCOL  *Usb2Host
   )
 {
   UINT32   Ports;
   UINT32   FirstPort;
+  UINTN    Operational;
   BOOLEAN  Switchable;
 
-  Ports      = MmioRead32 (DWC3_BASE + XHCI_HCSPARAMS1) >> 24;
-  FirstPort  = (MmioRead32 (DWC3_BASE) & 0xFF) + XHCI_PORTSC_BASE;
-  Switchable = (MmioRead32 (DWC3_BASE + XHCI_HCCPARAMS1) & XHCI_HCCPARAMS1_PPC) != 0;
+  Ports       = MmioRead32 (DWC3_BASE + XHCI_HCSPARAMS1) >> 24;
+  Operational = DWC3_BASE + (MmioRead32 (DWC3_BASE) & 0xFF);
+  FirstPort   = (UINT32)(Operational - DWC3_BASE) + XHCI_PORTSC_BASE;
+  Switchable  = (MmioRead32 (DWC3_BASE + XHCI_HCCPARAMS1) & XHCI_HCCPARAMS1_PPC) != 0;
   if (Ports > (XHCI_REG_SIZE - FirstPort) / XHCI_PORTSC_STRIDE) {
     return;
   }
 
-  Print (L"xHCI root port power control: %s\r\n", Switchable ? L"supported" : L"fixed");
-  for (UINT32 Index = 0; Index < Ports; Index++) {
-    UINTN  Register = DWC3_BASE + FirstPort + Index * XHCI_PORTSC_STRIDE;
-    UINT32 State    = MmioRead32 (Register);
+  for (UINT8 Index = 0; Index < Ports; Index++) {
+    UINTN       Register = DWC3_BASE + FirstPort + Index * XHCI_PORTSC_STRIDE;
+    UINT32      State;
+    UINT32      Before;
+    EFI_TPL     OldTpl;
+    EFI_STATUS  Status;
+    BOOLEAN     Reset;
+
+    // Keep the port stable against UsbBusDxe's TPL_CALLBACK poll while
+    // checking whether a reset is needed.
+    OldTpl = gBS->RaiseTPL (TPL_CALLBACK);
+    State  = MmioRead32 (Register);
 
     if (Switchable && ((State & (XHCI_PORTSC_POWER | XHCI_PORTSC_OVERCURRENT)) == 0)) {
       // Preserve sticky fields and leave write-one-to-clear status bits alone.
@@ -401,7 +414,28 @@ EnableXhciRootPortPower (
       State = MmioRead32 (Register);
     }
 
-    Print (L"xHCI port %u PORTSC: %08x\r\n", Index + 1, State);
+    Before = State;
+    Status = EFI_SUCCESS;
+    Reset  = (State & (XHCI_PORTSC_CONNECTED | XHCI_PORTSC_ENABLED |
+                       XHCI_PORTSC_OVERCURRENT | XHCI_PORTSC_RESET)) == XHCI_PORTSC_CONNECTED;
+    if (Reset) {
+      // An attached device may still be waiting for its first reset.
+      Status = Usb2Host->SetRootHubPortFeature (Usb2Host, Index, EfiUsbPortReset);
+      State  = MmioRead32 (Register);
+    }
+
+    gBS->RestoreTPL (OldTpl);
+    if (Reset) {
+      Print (L"USB %u reset: %08x -> %08x (%r)\r\n", Index + 1, Before, State, Status);
+    }
+  }
+
+  // Keep the root hub change flags available for the enumeration timer.
+  gBS->Stall (1500000);
+  Print (L"xHCI USBSTS: %08x\r\n", MmioRead32 (Operational + XHCI_USBSTS));
+  for (UINT32 Index = 0; Index < Ports; Index++) {
+    Print (L"xHCI port %u PORTSC: %08x\r\n", Index + 1,
+           MmioRead32 (DWC3_BASE + FirstPort + Index * XHCI_PORTSC_STRIDE));
   }
 }
 
@@ -450,10 +484,7 @@ GetUsbController (
     return Status;
   }
 
-  // Mu's xHCI driver ignores PortPower. Set PP after the controller reset.
-  EnableXhciRootPortPower ();
-  // Allow the USB bus to identify storage behind an attached hub.
-  gBS->Stall (1500000);
+  ConnectXhciRootPorts (Usb2Host);
   *Controller = mController;
   return EFI_SUCCESS;
 }
