@@ -40,6 +40,8 @@
 #define GCC_CFG_NOC_USB3_PRIM_CBCR   0x00149084
 #define GCC_AGGRE_USB3_PRIM_CBCR     0x00149088
 #define GCC_USB_PHY_CFG_AHB2PHY_BCR  0x0017A000
+// Stock mondrian: GCC clock 31 feeds the eUSB2 PHY, 175 feeds DWC3.
+#define GCC_EUSB3_0_CLKREF_CBCR      0x0019C00C
 #define GCC_USB3_0_CLKREF_CBCR       0x0019C010
 #define GCC_GDSC_POWER_ON            BIT31
 #define GCC_BLOCK_RESET             BIT0
@@ -173,6 +175,8 @@ STATIC UINTN       mHostRestarts;
 STATIC EFI_HANDLE  mController;
 STATIC EFI_STATUS  mRepeaterStatus;
 STATIC EFI_STATUS  mPhyStatus;
+STATIC BOOLEAN     mEusbRefSampled;
+STATIC UINT32      mEusbRefAtEntry;
 BOOLEAN            gMondrianUsbDiagnostics;
 
 STATIC
@@ -207,6 +211,7 @@ PrepareUsbClocks (
     GCC_USB30_PRIM_SLEEP_CBCR,
     GCC_USB30_PRIM_MOCK_UTMI_CBCR,
     GCC_USB3_0_CLKREF_CBCR,
+    GCC_EUSB3_0_CLKREF_CBCR,
   };
   UINT32  Power;
   UINT32  Reset;
@@ -217,6 +222,13 @@ PrepareUsbClocks (
   if (((Power & GCC_GDSC_POWER_ON) == 0) || ((Reset & GCC_BLOCK_RESET) != 0)) {
     USB_REPORT (L"K60 USB power: GDSCR %08x, BCR %08x\r\n", Power, Reset);
     return EFI_NOT_READY;
+  }
+
+  // Compare normal boot with a USB download. Preserve the initial sample
+  // across menu scans and host restarts in this firmware session.
+  if (!mEusbRefSampled) {
+    mEusbRefAtEntry = MmioRead32 (GCC_EUSB3_0_CLKREF_CBCR);
+    mEusbRefSampled = TRUE;
   }
 
   for (UINTN Index = 0; Index < ARRAY_SIZE (Branches); Index++) {
@@ -231,6 +243,17 @@ PrepareUsbClocks (
   }
 
   return EFI_SUCCESS;
+}
+
+STATIC
+VOID
+ReportEusbRefClock (
+  VOID
+  )
+{
+  if (mEusbRefSampled) {
+    Print (L"eUSB2 ref: %08x -> %08x\r\n", mEusbRefAtEntry, MmioRead32 (GCC_EUSB3_0_CLKREF_CBCR));
+  }
 }
 
 STATIC
@@ -716,6 +739,10 @@ ConnectUsbController (
 
   USB_REPORT (L"OTG host restarts: %u\r\n", mHostRestarts);
   Status = PrepareUsbHost ();
+  if (gMondrianUsbDiagnostics) {
+    ReportEusbRefClock ();
+  }
+
   if (EFI_ERROR (Status)) {
     return Status;
   }
@@ -902,6 +929,10 @@ SetMenuNotifications (
   EFI_STATUS  Status;
 
   Status = MondrianSetTypeCNotifications (Enable);
+  if (!Enable) {
+    ReportEusbRefClock ();
+  }
+
   if (Enable && EFI_ERROR (Status)) {
     // Restore the normal menu probe if a timed-out handoff invalidated
     // the PPM session. A controller with live devices stays connected.
