@@ -58,4 +58,9 @@ MondrianPollUsbTypeC (
   IN BOOLEAN  CheckIdle
   );
 
+EFI_STATUS
+MondrianSetTypeCNotifications (
+  IN BOOLEAN  Enable
+  );
+
 #endif

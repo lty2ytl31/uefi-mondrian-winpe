@@ -1,5 +1,5 @@
 diff --git a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
-index 5bba6ea816..fe5ad59c31 100644
+index 5bba6ea816..ac96326b0f 100644
 --- a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
 +++ b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
 @@ -7,6 +7,9 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -46,7 +46,7 @@ index 5bba6ea816..fe5ad59c31 100644
    )
  {
    EFI_STRING  String;
-@@ -722,6 +734,10 @@ DrawBootPopupMenu (
+@@ -722,21 +734,58 @@ DrawBootPopupMenu (
    // Print Selected item
    //
    BootMenuSelectItem (BootMenuData->SelectItem, BootMenuData);
@@ -57,7 +57,65 @@ index 5bba6ea816..fe5ad59c31 100644
    return EFI_SUCCESS;
  }
  
-@@ -976,6 +992,117 @@ BdsSetConsoleMode (
++STATIC
++VOID
++BootMenuOption (
++  IN EFI_BOOT_MANAGER_LOAD_OPTION  *Option,
++  IN MONDRIAN_USB_HOST_PROTOCOL    *UsbHost OPTIONAL,
++  IN UINTN                         DefaultNumber
++  )
++{
++  EFI_STATUS  Status;
++  BOOLEAN     InternalPe;
++
++  // ReadyToBoot is also signaled for the diagnostic applications. Only
++  // pause connector events for the registered internal PE boot option.
++  InternalPe = (UsbHost != NULL) && (DefaultNumber != LoadOptionNumberUnassigned) &&
++               (Option->OptionNumber == DefaultNumber) && (Option->Description != NULL) &&
++               (StrCmp (Option->Description, L"BYDJ PE") == 0);
++  if (InternalPe) {
++    Status = UsbHost->SetMenuNotifications (UsbHost, FALSE);
++    Print (L"K60 UCSI handoff: %r\r\n", Status);
++    gBS->Stall (1000000);
++  }
++
++  EfiBootManagerBoot (Option);
++  if (InternalPe) {
++    // The loader returned. Restore even if the last GLINK reply was lost.
++    UsbHost->SetMenuNotifications (UsbHost, TRUE);
++  }
++}
++
+ /**
+   This function uses to boot from selected item
+ 
+   @param   BootOptions            Pointer to EFI_BOOT_MANAGER_LOAD_OPTION array.
+   @param   BootOptionCount        Number of boot option.
+   @param   SelectItem             Current selected item.
++  @param   UsbHost                Optional K60 menu USB host.
++  @param   DefaultNumber          Registered internal PE boot option.
+ **/
+ VOID
+ BootFromSelectOption (
+   IN   EFI_BOOT_MANAGER_LOAD_OPTION  *BootOptions,
+   IN   UINTN                         BootOptionCount,
+-  IN   UINTN                         SelectItem
++  IN   UINTN                         SelectItem,
++  IN   MONDRIAN_USB_HOST_PROTOCOL    *UsbHost OPTIONAL,
++  IN   UINTN                         DefaultNumber
+   )
+ {
+   UINTN  ItemNum;
+@@ -750,7 +799,7 @@ BootFromSelectOption (
+     }
+ 
+     if (ItemNum++ == SelectItem) {
+-      EfiBootManagerBoot (&BootOptions[Index]);
++      BootMenuOption (&BootOptions[Index], UsbHost, DefaultNumber);
+       break;
+     }
+   }
+@@ -976,6 +1025,117 @@ BdsSetConsoleMode (
    return EFI_SUCCESS;
  }
  
@@ -175,7 +233,7 @@ index 5bba6ea816..fe5ad59c31 100644
  /**
    Display the boot popup menu and allow user select boot item.
  
-@@ -1006,6 +1133,14 @@ BootManagerMenuEntry (
+@@ -1006,6 +1166,14 @@ BootManagerMenuEntry (
    EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *SimpleTextOut;
    UINTN                            BootTextColumn;
    UINTN                            BootTextRow;
@@ -190,10 +248,11 @@ index 5bba6ea816..fe5ad59c31 100644
  
    //
    // Set Logo status invalid when boot manager menu is launched
-@@ -1031,6 +1166,14 @@ BootManagerMenuEntry (
+@@ -1031,6 +1199,15 @@ BootManagerMenuEntry (
    // Connect all prior to entering the platform setup menu.
    //
    EfiBootManagerConnectAll ();
++  DefaultNumber   = LoadOptionNumberUnassigned;
 +  RefreshOnReturn = GetK60DefaultOption (ImageHandle, &DefaultNumber);
 +  UsbHost         = NULL;
 +  if (RefreshOnReturn &&
@@ -205,7 +264,7 @@ index 5bba6ea816..fe5ad59c31 100644
    EfiBootManagerRefreshAllBootOption ();
  
    BootOption = EfiBootManagerGetLoadOptions (&BootOptionCount, LoadOptionTypeBoot);
-@@ -1095,36 +1238,126 @@ BootManagerMenuEntry (
+@@ -1095,36 +1272,126 @@ BootManagerMenuEntry (
    //
    // Initialize Boot menu data
    //
@@ -300,7 +359,7 @@ index 5bba6ea816..fe5ad59c31 100644
 +
 +      gST->ConOut->ClearScreen (gST->ConOut);
 +      BdsSetConsoleMode (FALSE);
-+      EfiBootManagerBoot (DefaultOption);
++      BootMenuOption (DefaultOption, UsbHost, DefaultNumber);
 +      BdsSetConsoleMode (TRUE);
 +      DrawBootPopupMenu (&BootMenuData, RefreshOnReturn);
 +      continue;
@@ -335,7 +394,13 @@ index 5bba6ea816..fe5ad59c31 100644
                break;
  
              case SCAN_ESC:
-@@ -1153,7 +1386,15 @@ BootManagerMenuEntry (
+@@ -1148,12 +1415,20 @@ BootManagerMenuEntry (
+           // Set boot resolution for normal boot
+           //
+           BdsSetConsoleMode (FALSE);
+-          BootFromSelectOption (BootOption, BootOptionCount, BootMenuData.SelectItem);
++          BootFromSelectOption (BootOption, BootOptionCount, BootMenuData.SelectItem, UsbHost, DefaultNumber);
+           //
            // Back to boot manager menu again, set back to setup resolution
            //
            BdsSetConsoleMode (TRUE);
@@ -352,7 +417,7 @@ index 5bba6ea816..fe5ad59c31 100644
            break;
  
          default:
-@@ -1162,10 +1403,22 @@ BootManagerMenuEntry (
+@@ -1162,10 +1437,22 @@ BootManagerMenuEntry (
      }
    }
  
