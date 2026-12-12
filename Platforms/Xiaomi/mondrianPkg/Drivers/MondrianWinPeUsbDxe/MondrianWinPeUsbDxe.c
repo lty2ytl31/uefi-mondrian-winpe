@@ -28,6 +28,7 @@
 #include "AdspBoot.h"
 
 // linux-mondrian: sm8450.dtsi (usb_1), gcc-sm8450.c (usb30_prim).
+#define GCC_QUSB2PHY_PRIM_BCR        0x00122000
 #define GCC_USB30_PRIM_BCR           0x00149000
 #define GCC_USB30_PRIM_GDSCR         0x00149004
 #define GCC_USB30_PRIM_MASTER_CBCR   0x00149018
@@ -35,6 +36,8 @@
 #define GCC_USB30_PRIM_MOCK_UTMI_CBCR  0x00149024
 #define GCC_CFG_NOC_USB3_PRIM_CBCR   0x00149084
 #define GCC_AGGRE_USB3_PRIM_CBCR     0x00149088
+#define GCC_USB_PHY_CFG_AHB2PHY_BCR  0x0017A000
+#define GCC_USB3_0_CLKREF_CBCR       0x0019C010
 #define GCC_GDSC_POWER_ON            BIT31
 #define GCC_BLOCK_RESET             BIT0
 #define GCC_BRANCH_OFF              BIT31
@@ -103,6 +106,34 @@
 #define PMIC_GPIO_LEVEL_HIGH        BIT7
 #define PMIC_GPIO_MASTER_ENABLE     BIT7
 
+// linux-mondrian: phy-snps-eusb2.c and the K60 usb_1_hsphy node.
+#define EUSB2_PHY_BASE              0x088E3000
+#define EUSB2_UTMI_CTRL0            0x3C
+#define EUSB2_UTMI_CTRL5            0x50
+#define EUSB2_COMMON_CTRL0          0x54
+#define EUSB2_PLL_CPBIAS            0x58
+#define EUSB2_PLL_FB_DIV_LOW        0x5C
+#define EUSB2_PLL_FB_DIV_HIGH       0x60
+#define EUSB2_HS_PHY_CTRL2          0x64
+#define EUSB2_PLL_INT_GMP           0x68
+#define EUSB2_PLL_PROP_VREF         0x6C
+#define EUSB2_PLL_VCO               0x70
+#define EUSB2_HS_TX_TUNE            0x78
+#define EUSB2_TX_TUNE               0x7C
+#define EUSB2_CFG0                  0x94
+#define EUSB2_UTMI_COMMON_CTRL0     0x98
+#define EUSB2_FSEL_SEL              0xB8
+#define EUSB2_APB_ACCESS_CMD        0x130
+#define EUSB2_OVERRIDE              BIT1
+#define EUSB2_POR                   BIT1
+#define EUSB2_PHY_ENABLE            BIT0
+#define EUSB2_SIDDQ_SEL             BIT1
+#define EUSB2_SIDDQ                 BIT2
+#define EUSB2_RETENABLEN            BIT3
+#define EUSB2_SUSPEND_N             BIT2
+#define EUSB2_SUSPEND_N_SEL         BIT3
+#define EUSB2_VBUS_DET_EXT_SEL      BIT4
+
 // Keep the xHCI register window in sync with WinPeUsb.asl.
 #define XHCI_REG_SIZE               0x8000
 #define XHCI_HCSPARAMS1             0x04
@@ -131,6 +162,8 @@
 
 STATIC BOOLEAN     mHostReady;
 STATIC EFI_HANDLE  mController;
+STATIC EFI_STATUS  mRepeaterStatus;
+STATIC EFI_STATUS  mPhyStatus;
 
 STATIC
 EFI_STATUS
@@ -163,12 +196,12 @@ PrepareUsbClocks (
     GCC_USB30_PRIM_MASTER_CBCR,
     GCC_USB30_PRIM_SLEEP_CBCR,
     GCC_USB30_PRIM_MOCK_UTMI_CBCR,
+    GCC_USB3_0_CLKREF_CBCR,
   };
   UINT32  Power;
   UINT32  Reset;
 
-  // The temporary boot starts from ABL fastboot. Reuse its clock rates,
-  // power domain, eUSB2 PHY and PTN3222 supply/reset state.
+  // Keep ABL's clock rates and the power domain already used by the USB core.
   Power = MmioRead32 (GCC_USB30_PRIM_GDSCR);
   Reset = MmioRead32 (GCC_USB30_PRIM_BCR);
   if (((Power & GCC_GDSC_POWER_ON) == 0) || ((Reset & GCC_BLOCK_RESET) != 0)) {
@@ -315,6 +348,69 @@ ResetUsb2Repeater (
 
 STATIC
 EFI_STATUS
+InitializeUsb2Phy (
+  VOID
+  )
+{
+  STATIC CONST struct {
+    UINT16  Offset;
+    UINT8   Mask;
+    UINT8   Value;
+  } PhySettings[] = {
+    { EUSB2_CFG0,              EUSB2_OVERRIDE, EUSB2_OVERRIDE },
+    { EUSB2_UTMI_CTRL5,        EUSB2_POR, EUSB2_POR },
+    { EUSB2_COMMON_CTRL0,      EUSB2_PHY_ENABLE | EUSB2_RETENABLEN, EUSB2_PHY_ENABLE | EUSB2_RETENABLEN },
+    { EUSB2_APB_ACCESS_CMD,    BIT2, BIT2 },
+    { EUSB2_UTMI_COMMON_CTRL0, BIT6, 0 },
+    // SM8450 RPMH CXO is the 76.8 MHz board oscillator divided by four.
+    { EUSB2_FSEL_SEL,          BIT0, BIT0 },
+    { EUSB2_COMMON_CTRL0,      0x70, 0x00 },
+    { EUSB2_PLL_FB_DIV_LOW,    0xFF, 0x90 },
+    { EUSB2_PLL_FB_DIV_HIGH,   0xFF, 0x01 },
+    { EUSB2_PLL_CPBIAS,        0xFE, 0x00 },
+    { EUSB2_PLL_INT_GMP,       0xFF, 0x21 },
+    { EUSB2_PLL_PROP_VREF,     0xDF, 0x50 },
+    { EUSB2_PLL_VCO,           0x07, 0x00 },
+    { EUSB2_HS_PHY_CTRL2,      EUSB2_VBUS_DET_EXT_SEL, EUSB2_VBUS_DET_EXT_SEL },
+    { EUSB2_TX_TUNE,           0x7F, 0x48 },
+    { EUSB2_HS_TX_TUNE,        0xF8, 0x18 },
+    { EUSB2_HS_PHY_CTRL2,      EUSB2_SUSPEND_N | EUSB2_SUSPEND_N_SEL, EUSB2_SUSPEND_N | EUSB2_SUSPEND_N_SEL },
+    { EUSB2_UTMI_CTRL0,        BIT0, BIT0 },
+    { EUSB2_COMMON_CTRL0,      EUSB2_SIDDQ_SEL | EUSB2_SIDDQ, EUSB2_SIDDQ_SEL },
+    { EUSB2_UTMI_CTRL5,        EUSB2_POR, 0 },
+    { EUSB2_HS_PHY_CTRL2,      EUSB2_SUSPEND_N_SEL, 0 },
+    { EUSB2_CFG0,              EUSB2_OVERRIDE, 0 },
+  };
+  EFI_STATUS  Status;
+  UINTN       Register;
+  UINT32      State;
+
+  if ((MmioRead32 (GCC_USB_PHY_CFG_AHB2PHY_BCR) & GCC_BLOCK_RESET) != 0) {
+    return EFI_NOT_READY;
+  }
+
+  MmioOr32 (GCC_QUSB2PHY_PRIM_BCR, GCC_BLOCK_RESET);
+  MicroSecondDelay (100);
+  MmioAnd32 (GCC_QUSB2PHY_PRIM_BCR, ~(UINT32)GCC_BLOCK_RESET);
+  Status = WaitForRegister (GCC_QUSB2PHY_PRIM_BCR, GCC_BLOCK_RESET, 0);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  for (UINTN Index = 0; Index < ARRAY_SIZE (PhySettings); Index++) {
+    Register = EUSB2_PHY_BASE + PhySettings[Index].Offset;
+    MmioAndThenOr32 (Register, ~(UINT32)PhySettings[Index].Mask, PhySettings[Index].Value);
+    // A readback drains posted writes through the PHY APB bridge.
+    MmioRead32 (Register);
+  }
+
+  MicroSecondDelay (2000);
+  State = MmioRead32 (EUSB2_PHY_BASE + EUSB2_COMMON_CTRL0);
+  return ((State & (EUSB2_PHY_ENABLE | EUSB2_SIDDQ)) == EUSB2_PHY_ENABLE) ? EFI_SUCCESS : EFI_DEVICE_ERROR;
+}
+
+STATIC
+EFI_STATUS
 StartUsbHost (
   OUT UINT32  *Capability
   )
@@ -362,10 +458,6 @@ StartUsbHost (
   MmioAnd32 (QSCRATCH_HS_PHY_CTRL, ~(UINT32)(QSCRATCH_VBUS_VALID | QSCRATCH_SW_SESSVLD_SEL));
   MmioAnd32 (QSCRATCH_SS_PHY_CTRL, ~(UINT32)QSCRATCH_SS_PWR_PRESENT);
 
-  // Start the PTN3222 from reset before the controller sends host signaling.
-  Status = ResetUsb2Repeater ();
-  Print (L"PTN3222 reset: %r\r\n", Status);
-
   // Reset the old gadget state before switching roles, as QcomDwc3 does
   // for the same SM8475 controller. ABL owns the preceding initialization.
   if (Mode == DWC3_CURRENT_MODE_DEVICE) {
@@ -376,6 +468,15 @@ StartUsbHost (
 
   MmioAnd32 (DWC3_GUSB2PHYCFG, ~(UINT32)(DWC3_USB2_SUSPHY | DWC3_USB2_ENBLSLPM));
   MmioAnd32 (DWC3_GUSB3PIPECTL, ~(UINT32)DWC3_USB3_SUSPHY);
+
+  // Bring up the repeater and its local PHY before selecting host mode.
+  mRepeaterStatus = ResetUsb2Repeater ();
+  mPhyStatus      = InitializeUsb2Phy ();
+  if (EFI_ERROR (mPhyStatus)) {
+    Print (L"eUSB2 PHY: %r, PTN3222 reset: %r\r\n", mPhyStatus, mRepeaterStatus);
+    return mPhyStatus;
+  }
+
   MmioAndThenOr32 (DWC3_GCTL, ~(UINT32)DWC3_PORT_CAP_MASK, DWC3_PORT_CAP_HOST);
 
   Status = WaitForRegister (DWC3_GSTS, DWC3_CURRENT_MODE_MASK, DWC3_CURRENT_MODE_HOST);
@@ -524,6 +625,7 @@ GetUsbController (
   if (EFI_ERROR (Status)) {
     return Status;
   }
+  Print (L"eUSB2 PHY: %r, PTN3222 reset: %r\r\n", mPhyStatus, mRepeaterStatus);
 
   if (mController == NULL) {
     Status = RegisterNonDiscoverableMmioDevice (
