@@ -5,6 +5,7 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include <Uefi.h>
+#include <PiDxe.h>
 #include <Library/AcpiTableUpdateLib.h>
 #include <Library/BaseLib.h>
 #include <Library/DebugLib.h>
