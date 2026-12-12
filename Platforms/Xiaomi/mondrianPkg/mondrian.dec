@@ -18,11 +18,13 @@
   MondrianAdspSmemLib|Include/Library/MondrianAdspSmemLib.h
 
 [Guids]
+  gMondrianDdrMapHobGuid                 = { 0x3488320a, 0x77ad, 0x4c72, { 0xb2, 0x15, 0xdf, 0xf3, 0x6a, 0x2d, 0xd6, 0xf8 } }
   ## Package token space. Same value as PLATFORM_GUID in mondrian.dsc.
   gMondrianPkgTokenSpaceGuid              = { 0xB1604F78, 0xDF37, 0x4803, { 0x8B, 0xC0, 0xBE, 0xF3, 0x97, 0xB8, 0x82, 0xB9 } }
   gMondrianWinPeUsbAcpiFileGuid           = { 0xAF315CA8, 0x369C, 0x491A, { 0xB8, 0xEF, 0x82, 0x63, 0x5C, 0xB8, 0xFE, 0x40 } }
 
 [PcdsFeatureFlag]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat|FALSE|BOOLEAN|0x00000005
   gMondrianPkgTokenSpaceGuid.PcdWinPeUsb|FALSE|BOOLEAN|0x00000001
   gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi|FALSE|BOOLEAN|0x00000003
 

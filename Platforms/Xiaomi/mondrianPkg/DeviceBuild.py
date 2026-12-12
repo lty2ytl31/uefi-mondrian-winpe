@@ -179,6 +179,7 @@ class PlatformBuilder (UefiBuilder, BuildSettingsManager):
         self.env.SetValue ("BLD_*_MONDRIAN_WINPE_CPUS", self.env.GetValue("MONDRIAN_WINPE_CPUS", "1"), "WinPE ACPI CPU count")
         self.env.SetValue ("BLD_*_MONDRIAN_WINPE_HW", self.env.GetValue("MONDRIAN_WINPE_HW", "0"), "WinPE SRAT, PPTT and Adreno SSDT")
         self.env.SetValue ("BLD_*_MONDRIAN_WINPE_HIGH_GIB", self.env.GetValue("MONDRIAN_WINPE_HIGH_GIB", "5"), "WinPE high DDR window in GiB")
+        self.env.SetValue ("BLD_*_MONDRIAN_WINPE_DDR16", self.env.GetValue("MONDRIAN_WINPE_DDR16", "0"), "WinPE runtime Mondrian 16 GiB map")
 
         return 0
 

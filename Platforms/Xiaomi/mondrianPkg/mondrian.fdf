@@ -117,8 +117,11 @@ READ_LOCK_STATUS   = TRUE
 !endif
 !endif
 
-  # RAM Manager
+  # The DDR16 SEC map already accounts for all banks and their carveouts.
+  # A second pass over raw SMEM ranges could add the excluded pages back.
+!if $(MONDRIAN_WINPE_DDR16) != 1
   INF SiliciumPkg/Drivers/RamManagerDxe/RamManagerDxe.inf
+!endif
 
   # SmBios
   INF MdeModulePkg/Universal/SmbiosDxe/SmbiosDxe.inf

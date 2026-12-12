@@ -25,6 +25,14 @@
   DEFINE MONDRIAN_WINPE_CPUS     = 1
   DEFINE MONDRIAN_WINPE_HW       = 0
   DEFINE MONDRIAN_WINPE_HIGH_GIB = 5
+  DEFINE MONDRIAN_WINPE_DDR16    = 0
+!if $(MONDRIAN_WINPE_DDR16) == 1
+!if $(MONDRIAN_WINPE_HW) != 1 || $(MONDRIAN_WINPE_HIGH_GIB) != 5
+  !error MONDRIAN_WINPE_DDR16 requires MONDRIAN_WINPE_HW=1 and the default 5 GiB fallback
+!endif
+!elseif $(MONDRIAN_WINPE_DDR16) != 0
+  !error MONDRIAN_WINPE_DDR16 must be 0 or 1
+!endif
 !if $(MONDRIAN_WINPE_HW) != 0 && $(MONDRIAN_WINPE_HW) != 1
   !error MONDRIAN_WINPE_HW must be 0 or 1
 !endif
@@ -48,7 +56,9 @@
 !if $(MONDRIAN_WINPE) != 1 || $(MONDRIAN_UEFI_UFS) != 1
   !error MONDRIAN_WINPE_USB requires the BYDJ PE profile (MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1)
 !endif
-!if $(MONDRIAN_WINPE_HW) == 1
+!if $(MONDRIAN_WINPE_DDR16) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianWinPeDdr16Pkg
+!elseif $(MONDRIAN_WINPE_HW) == 1
   OUTPUT_DIRECTORY               = Build/mondrianWinPeHw$(MONDRIAN_WINPE_HIGH_GIB)GiBPkg
 !elseif $(MONDRIAN_WINPE_CPUS) == 1
   OUTPUT_DIRECTORY               = Build/mondrianWinPeUsbPkg
@@ -114,8 +124,15 @@
   #
   gQcomPkgTokenSpaceGuid.PcdPlatformType|"LA"
 
+!if $(MONDRIAN_WINPE_DDR16) == 1
+[LibraryClasses.common.SEC]
+  MemoryMapLib|mondrianPkg/Library/MemoryMapLib/FullMemoryMapLib.inf
+!endif
+
 [LibraryClasses]
-!if $(MONDRIAN_WINPE) == 1 || $(MONDRIAN_UEFI_UFS) == 1
+!if $(MONDRIAN_WINPE_DDR16) == 1
+  AcpiTableUpdateLib|mondrianPkg/Library/WinPeDdrAcpiLib/WinPeDdrAcpiLib.inf
+!elseif $(MONDRIAN_WINPE) == 1 || $(MONDRIAN_UEFI_UFS) == 1
   AcpiTableUpdateLib|SiliciumNullPkg/Library/AcpiTableUpdateLibNull/AcpiTableUpdateLibNull.inf
 !else
   # UniXNU boot manager core; DarwinBoot provides the XNU loader protocol.
@@ -250,6 +267,9 @@
 [PcdsFeatureFlag]
 !if $(MONDRIAN_WINPE_HW) == 1
   gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi|TRUE
+!if $(MONDRIAN_WINPE_DDR16) != 1
+  gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat|TRUE
+!endif
 !endif
 !if $(MONDRIAN_WINPE_USB) == 1
   gMondrianPkgTokenSpaceGuid.PcdWinPeUsb|TRUE

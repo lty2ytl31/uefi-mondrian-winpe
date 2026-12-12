@@ -13,6 +13,8 @@
 #include <Library/ConsoleScaleLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
+#include <Library/HobLib.h>
+#include <MondrianBanks.h>
 #include <Library/K60BootMode.h>
 #include <Library/K60SpmiLib.h>
 #include <Library/MemoryAllocationLib.h>
@@ -468,6 +470,31 @@ RunUfsDiagnostics (
   return gBS->StartImage (Probe, NULL, NULL);
 }
 
+STATIC
+VOID
+ReportDdrMap (VOID)
+{
+  EFI_HOB_GUID_TYPE *Hob = GetFirstGuidHob (&gMondrianDdrMapHobGuid);
+  MONDRIAN_DDR_MAP  *Map;
+  UINT64             Memory = 0;
+
+  if (Hob == NULL || GET_GUID_HOB_DATA_SIZE (Hob) < sizeof (*Map)) {
+    return;
+  }
+
+  Map = GET_GUID_HOB_DATA (Hob);
+  if (Map->Usable.Count > MONDRIAN_MAX_RANGES) {
+    return;
+  }
+  for (UINT32 I = 0; I < Map->Usable.Count; ++I) {
+    Memory += Map->Usable.Ranges[I].End - Map->Usable.Ranges[I].Base;
+  }
+
+  Print (L"DDR %s, %u MiB mapped, ABL %u, code %u\r\n",
+         Map->Result == DdrFull ? L"16 GiB" : L"fallback",
+         (UINT32)(Memory >> 20), Map->Tuples, Map->Result);
+}
+
 EFI_STATUS
 EFIAPI
 MondrianBootActionsEntry (
@@ -509,6 +536,7 @@ MondrianBootActionsEntry (
     case MondrianBootActionUfsDiagnostics:
       Status = RunUfsDiagnostics (ImageHandle, Image->DeviceHandle);
       Print (L"\r\nK60 UFS diagnostics: %r\r\n", Status);
+      ReportDdrMap ();
       break;
     case MondrianBootActionUsbRescan:
       return ShowUsbScanResults ();

@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+#ifndef MONDRIAN_BANKS_H_
+#define MONDRIAN_BANKS_H_
+
+#include <Base.h>
+
+#define MONDRIAN_MAX_RANGES  40
+#define MONDRIAN_BANKS       5
+#define MONDRIAN_STAGING     0xA8300000ULL
+#define MONDRIAN_SPLASH      0xB8000000ULL
+
+typedef struct {
+  UINT64  Base;
+  UINT64  End;  // Exclusive
+} DDR_SPAN;
+
+typedef struct {
+  UINT32    Count;
+  UINT32    Reserved;
+  DDR_SPAN  Ranges[MONDRIAN_MAX_RANGES];
+} DDR_LIST;
+
+// The SEC constructor copies this snapshot into a GUID HOB after MMU setup.
+typedef struct {
+  UINT32    Result;
+  UINT32    Tuples;
+  DDR_SPAN  Banks[MONDRIAN_BANKS];
+  DDR_LIST  Usable;
+} MONDRIAN_DDR_MAP;
+
+enum {
+  DdrUnknown,
+  DdrFull,
+  DdrInvalidFdt,
+  DdrWrongBanks,
+  DdrBadReservations,
+  DdrMapLimit
+};
+
+UINT32
+MondrianReadBanks (
+  IN  CONST VOID        *Fdt,
+  IN  UINTN             Available,
+  OUT MONDRIAN_DDR_MAP  *Map,
+  OUT DDR_LIST          *Extra
+  );
+
+#endif
