@@ -114,7 +114,8 @@ def memory_ranges(fd, fv, gib):
 def affinity(tables, ranges):
     madt, srat, pptt = (tables[key] for key in (b'APIC', b'SRAT', b'PPTT'))
     check(len(madt) == 728 and madt[8] == 5, 'MADT layout')
-    check(len(srat) == 404 and srat[8] == 3 and srat[36:48] == bytes([1])+bytes(11), 'SRAT header')
+    check(len(srat) == 204 + 40 * len(ranges) and srat[8] == 3 and
+          srat[36:48] == bytes([1])+bytes(11), 'SRAT header')
     check(len(pptt) == 216 and pptt[8] == 3, 'PPTT header')
     check(struct.unpack_from('<BBHIIII', pptt, 36) == (0, 20, 0, 1, 0, 0, 0), 'physical package')
     for uid, clock in enumerate([0, 0, 0, 0, 1, 1, 1, 2]):

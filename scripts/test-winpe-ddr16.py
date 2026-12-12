@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Exercise K60 DDR16 SEC and BDS functions built with DEBUG_CLANGPDB.
+
+Run from the firmware checkout with the matching build tree and boot image.
+Needs python3-pefile, python3-unicorn and device-tree-compiler, plus acpiexec.
+This is a component test with mocked HOB and protocol calls, not a full boot.
+"""
+import argparse
+import re
+import runpy
+import struct
+import subprocess
+from pathlib import Path
+import pefile
+import unicorn as u
+from unicorn.arm64_const import (
+    UC_ARM64_REG_SP,
+    UC_ARM64_REG_X0,
+    UC_ARM64_REG_X29,
+    UC_ARM64_REG_X30,
+    UC_ARM64_REG_PC,
+)
+
+root = Path("Build/mondrianWinPeDdr16Pkg/DEBUG_CLANGPDB")
+aarch = root / "AARCH64"
+sec = aarch / "SiliciumPkg/Sec/Sec/DEBUG/Sec.dll"
+bds = aarch / "MdeModulePkg/Universal/BdsDxe/BdsDxe/DEBUG/BdsDxe.dll"
+FDT, BASE, BUF, END = 0xB6760000, 0x100000, 0x300000, 0x3FF000
+fmt = struct.Struct("<32sQQIIIII4x")
+banks = [
+    (0x80000000, 0x6A000000),
+    (0xF4600000, 0xBA00000),
+    (0x800000000, 0x35300000),
+    (0x835900000, 0x1E00000),
+    (0x840000000, 0x140000000),
+    (0x980000000, 0x200000000),
+]
+merged = banks[:4] + [(0x840000000, 0x340000000)]
+
+
+def tree(banks, reserved="", header="", size=16, extra=""):
+    regs = " ".join(
+        "%d 0x%x %d 0x%x" % (a >> 32, a & 0xFFFFFFFF, b >> 32, b & 0xFFFFFFFF) for a, b in banks
+    )
+    dts = """/dts-v1/;
+    %s
+    / {
+        #address-cells = <2>; #size-cells = <2>; compatible = "xiaomi,mondrian";
+        memory@900000000 {
+            device_type = "memory";
+            %s
+            reg = <%s>;
+        };
+        %s
+        %s
+    };""" % (
+        header,
+        "ddr_size = <%d>;" % size if size else "",
+        regs,
+        reserved,
+        extra,
+    )
+    return subprocess.check_output(["dtc", "-q", "-I", "dts", "-O", "dtb"], input=dts.encode())
+
+
+# Keep candidate DDR completely unmapped: a stray read or write faults.
+class Arm:
+    def __init__(self, path):
+        self.uc = u.Uc(u.UC_ARCH_ARM64, u.UC_MODE_ARM)
+        self.uc.mem_map(BASE, 0x300000)
+        self.uc.mem_map(FDT, 0x100000)
+        self.uc.mem_write(BASE, pefile.PE(str(path)).get_memory_mapped_image())
+        sym = path.with_suffix(".map")
+        self.addr = {
+            k: BASE + int(off, 16)
+            for off, k in re.findall(r"^([0-9a-fA-F]+)\s+\w+\s+\d+\s+(\w+)$", sym.read_text(), re.M)
+        }
+        self.uc.reg_write(UC_ARM64_REG_SP, BUF + 0x40000)
+        self.uc.reg_write(UC_ARM64_REG_X29, BUF + 0x40930)
+        self.uc.reg_write(UC_ARM64_REG_X30, END)
+
+    def arg(self, i):
+        return self.uc.reg_read(UC_ARM64_REG_X0 + i)
+
+    def run(self, start, stop=END, *args):
+        for i, v in enumerate(args):
+            self.uc.reg_write(UC_ARM64_REG_X0 + i, v)
+        try:
+            self.uc.emu_start(start, stop, count=2000000)
+        finally:
+            pc = self.uc.reg_read(UC_ARM64_REG_PC)
+            if pc != stop:
+                print("unexpected PC", hex(pc - BASE))
+        assert pc == stop
+
+    def read(self, p, n):
+        return bytes(self.uc.mem_read(p, n))
+
+    def write(self, p, data):
+        self.uc.mem_write(p, data)
+
+    def ptr(self, p, val):
+        self.write(p, struct.pack("<Q", val))
+
+
+def init(blob, addr=FDT):
+    arm = Arm(sec)
+    arm.ptr(arm.addr["gSecEntryArg0"], addr)
+    arm.write(FDT, blob)
+    arm.run(arm.addr["GetMemoryMap"], END, BUF, BUF + 8)
+    base, count = struct.unpack("<QB", arm.read(BUF, 9))
+    assert 0 < count < 128
+    raw = arm.read(base, count * fmt.size)
+    # MemoryPeim performs the same sort before the SEC constructor runs.
+    rows = sorted(fmt.iter_unpack(raw), key=lambda r: r[1])
+    for a, b in zip(rows, rows[1:]):
+        if a[1] >= 0x80000000:
+            assert a[1] + a[2] <= b[1], (a, b)
+    arm.write(base, b"".join(fmt.pack(*row) for row in rows))
+    arm.run(arm.addr["PublishDdrMap"], arm.addr["BuildGuidDataHob"])
+    assert arm.arg(0) == arm.addr["gMondrianDdrMapHobGuid"]
+    result = arm.read(arm.arg(1), arm.arg(2))
+    n = struct.unpack_from("<I", result, 88)[0]
+    spans = [struct.unpack_from("<QQ", result, 96 + i * 16) for i in range(n)]
+
+    return result, spans, rows
+
+
+def acpi(hob):
+    arm = Arm(bds)
+    bs, acpi, bios, orig = BUF + 0x10000, BUF + 0x11000, BUF + 0x12000, BUF + 0x13000
+    arm.write(
+        BUF,
+        struct.pack("<HHI", 4, len(hob) + 24, 0) + arm.read(arm.addr["gMondrianDdrMapHobGuid"], 16) + hob,
+    )
+    arm.ptr(arm.addr["gBS"], bs)
+
+    arm.ptr(bs + 0x140, END + 4)
+    arm.ptr(acpi, END + 8)
+    arm.ptr(bios, END + 12)
+    arm.ptr(bios + 16, END + 16)
+    arm.ptr(bios + 24, END + 20)
+    arm.write(orig, struct.pack("<BBHIIHBQQ", 19, 31, 0x1100, 0, 0, 0x101, 1, 0, 0))
+    tables = []
+    maps = []
+    removed = []
+
+    # Mock only the firmware interfaces. The table formats, addresses
+    # and checksums are produced by the actual code in BdsDxe.
+    def fake(mu, pc, size, user):
+        ret = 0
+        if pc == arm.addr["GetFirstGuidHob"]:
+            assert arm.arg(0) == arm.addr["gMondrianDdrMapHobGuid"]
+            ret = BUF
+        elif pc == END + 4:
+            guid = arm.arg(0)
+            assert guid in [arm.addr[k] for k in ["gEfiAcpiTableProtocolGuid", "gEfiSmbiosProtocolGuid"]]
+            arm.ptr(arm.arg(2), acpi if guid == arm.addr["gEfiAcpiTableProtocolGuid"] else bios)
+        elif pc == END + 8:
+            tables.append(arm.read(arm.arg(1), arm.arg(2)))
+        elif pc == END + 20:
+            arm.ptr(arm.arg(3), orig)
+            arm.write(arm.arg(1), struct.pack("<H", 0x1100))
+        elif pc == END + 12:
+            rec = arm.read(arm.arg(3), 33)
+            assert rec[0:2] == bytes([19, 31]) and rec[12:15] == b"\x01\x01\x01" and not any(rec[15:])
+            a, b = struct.unpack_from("<II", rec, 4)
+            maps.append((a << 10, (b + 1 - a) << 10))
+            arm.write(arm.arg(2), struct.pack("<H", 0x1200 + len(maps)))
+        elif pc == END + 16:
+            removed.append(arm.arg(1))
+        else:
+            assert pc in [arm.addr["DebugPrint"], arm.addr["DebugPrintLevelEnabled"]]
+        mu.reg_write(UC_ARM64_REG_X0, ret)
+        mu.reg_write(UC_ARM64_REG_PC, mu.reg_read(UC_ARM64_REG_X30))
+
+    for p in [arm.addr[k] for k in ["GetFirstGuidHob", "DebugPrint", "DebugPrintLevelEnabled"]] + [
+        END + 4 * i for i in range(1, 6)
+    ]:
+        arm.uc.hook_add(u.UC_HOOK_CODE, fake, begin=p, end=p)
+    arm.run(arm.addr["UpdateAcpiTables"])
+    assert len(tables) == 1
+    t = tables[0]
+    assert t[:4] == b"SRAT" and sum(t) % 256 == 0 and len(t) == struct.unpack_from("<I", t, 4)[0]
+    assert maps == (merged if hob[0] == 1 else []), maps
+    assert removed == ([0x1100] if hob[0] == 1 else [])
+    return t
+
+
+def verify_footprint(v, image):
+    fd, fv = v["payload"](image)
+    tables = v["read_tables"](fv)
+    assert set(tables) == {b"FACP", b"APIC", b"GTDT", b"DSDT", b"SSDT", b"PPTT"}
+    assert fd == (root / "FV/SILICIUM_UEFI.fd").read_bytes()
+    for path, data in ((sec, fd), (bds, fv)):
+        pe = pefile.PE(str(path))
+        section = next(s for s in pe.sections if s.Name.startswith(b".text"))
+        # GenFv relocates the SEC absolute entry literal to the FD base.
+        mapped = pe.get_memory_mapped_image(ImageBase=0xA7400000 if path == sec else 0)
+        pos = section.VirtualAddress
+        assert data.count(mapped[pos : pos + section.Misc_VirtualSize]) == 1, path
+    # Before the FDT is read, SEC and the DXE modules contain the same fallback.
+    print("Static fallback in the packed image:")
+    fallback = v["memory_ranges"](fd, fv, 5)
+    v["aml"](tables)
+    return tables, fallback
+
+
+def run_tests():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path)
+    parser.add_argument("--save", type=Path)
+    args = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError("Assertions are required")
+    v = runpy.run_path(str(Path(__file__).with_name("verify-winpe-hw.py")))
+    tables, fallback = verify_footprint(v, args.image)
+    expected = [
+        (0x80640000, 0x80800000),
+        (0x808F4000, 0x80900000),
+        (0x85200000, 0x85700000),
+        (0x85E00000, 0x88000000),
+        (0x8B91C000, 0x8BA00000),
+        (0xA2E00000, 0xA6B80000),
+        (0xA6E40000, 0xA6F00000),
+        *fallback[:3],
+        (0xBAB00000, 0xDF000000),
+        (0xF4600000, 0x100000000),
+        (0x800000000, 0x835300000),
+        (0x835900000, 0x837700000),
+        (0x840000000, 0xB80000000),
+    ]
+
+    def test(name, dt, code, wanted, addr=FDT):
+        h, spans, rows = init(dt, addr)
+        assert h[0] == code and spans == wanted, (name, h[:8], spans)
+        assert len(rows) < 128
+        eligible = []
+        for label, a, sz, hob, res, caps, kind, attr in rows:
+            if hob == 1 and res == 0 and kind in (4, 7):
+                assert a % 4096 == sz % 4096 == 0 and sz and caps == 0x703C07 and attr == 1
+                if eligible and eligible[-1][1] == a:
+                    eligible[-1] = (eligible[-1][0], a + sz)
+                else:
+                    eligible.append((a, a + sz))
+        assert spans == eligible
+        t = acpi(h)
+        assert len(t) == 204 + 40 * len(spans)
+        for i, (a, b) in enumerate(spans):
+            assert struct.unpack_from("<BBIHQQIIQ", t, 204 + 40 * i) == (1, 40, 0, 0, a, b - a, 0, 1, 0)
+        # Compare the fixed CPU, ITS and topology fields to the earlier profile.
+        if name in ("six", "template"):
+            v["affinity"](tables | {b"SRAT": t}, spans)
+        if args.save and name in ("six", "template", "reserve"):
+            args.save.mkdir(exist_ok=True, parents=True)
+            (args.save / f"{name}.srat").write_bytes(t)
+        print(f"{name:16} code {code}, {len(spans)} spans, {sum(b-a for a,b in spans)/2**20:.3f} MiB")
+
+    test("six", tree(banks), 1, expected)
+    test("merged", tree(merged, size=None), 1, expected)
+    test("unsorted", tree(banks[::-1]), 1, expected)
+    test("template", Path("Resources/DTBs/mondrian.dtb").read_bytes(), 3, fallback)
+    test("12 GiB", tree(merged[:4] + [(0x840000000, 0x240000000)], size=12), 3, fallback)
+    test("wrong SKU", tree(banks, size=12), 3, fallback)
+    test(
+        "two nodes",
+        tree(banks, extra='memory@1 { device_type = "memory"; reg = <0 0 0 0x1000>; };'),
+        3,
+        fallback,
+    )
+    test("same size hole", tree(banks[:-1] + [(0x970000000, 0x200000000)]), 3, fallback)
+    test("missing", tree(banks[:5]), 3, fallback)
+    test("duplicate", tree(banks[:-1] + [banks[4]]), 3, fallback)
+    test("misplaced", tree([(0x100000000, banks[0][1])] + banks[1:]), 3, fallback)
+    test("wrap", tree(banks + [(0xFFFFFFFFFFFFF000, 0x1000)]), 3, fallback)
+    test("staging bound", tree(banks), 2, fallback, 0xB7FFFFF8)
+    test("bad pointer", tree(banks), 2, fallback, 0xDEADBEEF)
+    test("bad DTB", bytes(256), 2, fallback)
+    test(
+        "restricted",
+        tree(banks, extra="chosen { linux,usable-memory-range = <0 0 0 0x1000>; };"),
+        4,
+        fallback,
+    )
+    reserved = "reserved-memory { #address-cells=<2>; #size-cells=<2>; ranges; test@a69b78000 { reg=<0xa 0x69b78000 0 0x3000>; no-map; }; };"
+    header = "/memreserve/ 0x840000008 0x100;"
+    carve = expected[:-1] + [(0x840001000, 0xA69B78000), (0xA69B7B000, 0xB80000000)]
+    test("reserve", tree(banks, reserved, header), 1, carve)
+    test("bad reserve", tree(banks, reserved.replace("0 0x3000", "0")), 4, fallback)
+    test(
+        "map too big",
+        tree(banks, header="".join(f"/memreserve/ {0x850000000+i*8192} 4096;\n" for i in range(45))),
+        4,
+        fallback,
+    )
+    print("DDR16 linked SEC, SRAT and physical SMBIOS bank checks passed.")
+
+
+if __name__ == "__main__":
+    run_tests()
