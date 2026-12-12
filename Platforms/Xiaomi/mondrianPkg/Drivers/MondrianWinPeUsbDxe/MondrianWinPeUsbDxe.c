@@ -419,7 +419,10 @@ GetUsbController (
   *Controller = NULL;
   // The K60 charger firmware owns Type-C VBUS. USB enumeration can also
   // succeed with an externally powered connection, so keep probing on error.
-  MondrianStartAdsp ();
+  if (!EFI_ERROR (MondrianStartAdsp ())) {
+    MondrianPrepareUsbTypeC ();
+  }
+
   Status = PrepareUsbHost ();
   if (EFI_ERROR (Status)) {
     return Status;
