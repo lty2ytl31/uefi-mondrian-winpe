@@ -744,3 +744,10 @@ cc -std=c11 -Wall -Wextra scripts/test-winpe-usb-recheck.c -o "$dest/policy-test
 | --- | --- |
 | `K60-RECHECK.exe` | `d4baab5c963efba51a7922edd9dfb6f918338061ce9c3582b70030bc8054af50` |
 | `START.cmd` | `bc59c9ac3cb58ca79d8f0d734e92b62f5690b6266b1a0c4ee7252faff9503b1b` |
+
+2026-12-12，用户实测拔掉 SanDisk 后一直没有出现绿色确认行。第 30 秒设备列表
+缩短，第 61 秒根 P1 一度显示 `0000:0000`、配置 0，第 64 秒变成未连接。
+第 114 秒第 225 次采样，根 P1、P2 都未连接，xHCI 设备节点为 `0180000A`，
+最近电源状态为 D0。工具仍在“仅监测”，未执行控制器重启，没有 PnPUtil 返回码。
+旧版的“端口查询或根集线器归属检查未通过”合并了多个条件，无法从照片区分原因。
+原图只保存在本地 `out/winpe-performance/usb-recheck/hardware/recheck-171330.jpg`。
