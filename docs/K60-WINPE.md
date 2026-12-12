@@ -339,3 +339,15 @@ PHY 和 PTN3222 复位结果。该版已写入 `boot_b`。
 用同一版固件换接鼠标后，用户确认内置 BYDJ PE V4.0.3 进入桌面并能移动鼠标。
 验收镜像、SHA-256 校验文件、fastboot 日志和 `k60-usb-eusb2-scan-success.jpg` 位于
 `out/native-boot-manager`。
+
+### WinPE USB 热插拔
+
+`c8ee957` 实机需要先在 UEFI 扫描鼠标，再进 PE 才能移动指针。桌面上拔插整个 OTG
+转接头或仅拔插鼠标 USB-A 插头，指针均未恢复。旧启动路径仅在手动扫描时启动 ADSP
+和初始化 UCSI。`384993f` 在内置 `BYDJ PE` 的 ReadyToBoot 路径补上这两步，并在交接前
+关闭连接器变化通知，由充电固件继续管理 Type-C 端口。返回 UEFI 重扫时恢复变化通知。
+[K60 原厂 USB-C 通知处理](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/989b27aa8391a2ede9b067b53877c4c3343955fe/drivers/usb/typec/ucsi/ucsi_glink.c#L224-L263) ·
+[Windows UCSI 传输要求](https://learn.microsoft.com/windows-hardware/drivers/usbcon/ucsi)
+
+`out/native-boot-manager/k60-winpe-native-boot-manager-usb-handoff.img` 已构建并校验，
+直接启动和两种拔插方式待实机验证。

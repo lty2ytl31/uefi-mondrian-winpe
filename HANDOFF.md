@@ -33,6 +33,8 @@
   进入桌面，鼠标能移动。
   eUSB2 PHY 初始化成功，PTN3222 复位检查报告 `Not Ready`。
   [USB 复测记录与来源](docs/K60-WINPE.md#u-盘启动)
+- `c8ee957` 直接启动 PE 时鼠标无响应，先在 UEFI 扫描可以使用。进入 PE 后，拔插整个
+  OTG 转接头或仅拔插鼠标 USB-A 插头，都没有恢复指针移动。
 - 最近一次按授权直刷 `boot_b` 后，B 槽报告 `slot-retry-count: 7`。后续进入 fastboot 时应
   重新核对槽位，重试计数耗尽时 ABL 可能切槽。该设备的 fastboot 不支持 `fetch`，
   原 `boot_b` 未能备份。
@@ -40,6 +42,8 @@
 
 ## 下一轮验证
 
+- 用 `fastboot boot` 临时加载 `384993f` 测试镜像。接好鼠标后直接选 `BYDJ PE`，确认鼠标
+  能移动，再依次验证鼠标 USB-A 拔插和整个 OTG 转接头拔插。
 - WinPE 中的键盘输入、鼠标点击和 U 盘文件读取待验证。Windows 11 安装仍需核对设备驱动。
 
 ## 构建与本地镜像
@@ -50,12 +54,14 @@
   [UFS 驱动](Platforms/Xiaomi/mondrianPkg/Drivers/MondrianUfsDxe) ·
   [OTG DXE 驱动](Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWinPeUsbDxe) ·
   [K60 USB 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L114)
-- 当前测试镜像为 `out/native-boot-manager/k60-winpe-native-boot-manager-eusb2.img`。
+- 实机已验收的 USB 启动镜像为 `out/native-boot-manager/k60-winpe-native-boot-manager-eusb2.img`。
   同目录有 SHA-256 校验文件、构建日志和 `fastboot-flash-eusb2-boot_b.log`，还有
   `k60-usb-eusb2-scan-success.jpg` 的实机扫描照片。
   源码见 [K60 原生启动菜单功能分支](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/feat/k60-native-boot-manager)。
   V4.0.3 的 FAT32 镜像和写入日志在 `out/bydj-pe-v4.0.3/`，旧版 PE 镜像在 `out/bydj-pe/`。
   PE 安装包可从项目官方渠道获取。[BYDJ PE 官方发布页](https://github.com/bydjpe-support/BYDJPE/releases/tag/20261112)
+- `384993f` 临时启动镜像为 `out/native-boot-manager/k60-winpe-native-boot-manager-usb-handoff.img`，
+  同目录有 SHA-256 校验文件和 `build-winpe-usb-handoff.log`。已完成构建和打包验证，待实机测试。
 
 ## UniXNU 27 上游记录（2026-11-25）
 
