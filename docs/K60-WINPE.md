@@ -4,9 +4,10 @@ WinPE 模式使用 K60 的 ABL、BootShim、帧缓冲和实体按键。固件从
 交给它的只读 GPT 内存盘中的 FAT32 EFI 系统分区启动 ARM64 Windows
 Boot Manager。FADT 和 GTDT 来自同为 SM8475 的 Palima 包。
 
-完整八核表在实机上启动到了 Windows 内核，随后触发
-MULTIPROCESSOR_CONFIGURATION_NOT_SUPPORTED（0x3E）。当前调试版本的
-DSDT 和 MADT 仅枚举启动核心 CPU0，并保留 GICv3 和 ITS。
+早期 ADK WinPE 使用八核表，在实机上启动到 Windows 内核后触发
+MULTIPROCESSOR_CONFIGURATION_NOT_SUPPORTED（0x3E）。默认配置的
+DSDT 和 MADT 仅枚举启动核心 CPU0，并保留 GICv3 和 ITS。完整 BYDJ PE
+使用的八核测试配置见[桌面性能实验](#bydj-pe-桌面性能实验)。
 [Microsoft 停止代码文档](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/bug-check-0x3e--multiprocessor-configuration-not-supported)
 
 2026-12-10，Redmi K60 实机通过 fastboot 临时启动单核镜像，用户确认
@@ -346,26 +347,45 @@ PHY 和 PTN3222 复位结果。该版已写入 `boot_b`。
 USB 初始化。直进 PE 或在 PE 中重新连接鼠标仍可能无响应，测试时保持鼠标连接，
 先在原生菜单执行 `Rescan USB storage`，然后选 `BYDJ PE`。
 
-在上述 USB 配置的 `stuart_build` 命令加 `MONDRIAN_WINPE_CPUS=2` 或
-`MONDRIAN_WINPE_CPUS=4`，打包时从相应目录取固件。使用 BaseTools 时给
-参数加 `-D`。省略该参数仍构建单核版。
+在上述 USB 配置的 `stuart_build` 命令加 `MONDRIAN_WINPE_CPUS=8`，
+打包时从相应目录取固件。使用 BaseTools 时给参数加 `-D`。
+省略该参数仍构建单核版，其他配置见下表。
 
 | 核数 | DSDT 和 MADT 的 UID | `Build/` 下的 USB 配置目录 |
 | --- | --- | --- |
 | 1 | 0 | `mondrianWinPeUsbPkg` |
 | 2 | 0、1 | `mondrianWinPeUsb2CpuPkg` |
 | 4 | 0 至 3 | `mondrianWinPeUsb4CpuPkg` |
+| 8 | 0 至 7 | `{{SECRET_inf7d4p0}}` |
 
-只枚举 [同一频域的 CPU0 至 CPU3](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8450.dtsi#L55)。
+单核、双核和四核只用第一个频域。八核配置按
+[K60 的设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8450.dtsi#L55)
+第 55–245 行枚举全部核心。按 `Silicium-ACPI` 的
+`Silicon/Qualcomm/Palima/Decompiled/APIC.dsl` 第 27–209 行，CPU0 至 CPU3
+能效等级为 0，CPU4 至 CPU6 为 1，CPU7 为 2。启动核 CPU0 排在第一项。
 各核 MPIDR 间隔为 `0x100`，[GICR](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8450.dtsi#L5245)
 从 `0x17180000` 起间隔 `0x40000`。Palima 的 `Decompiled/FACP.dsl` 第 99–100 行
-指定 PSCI 使用 SMC。双核和四核配置按 MADT 修订版 5 使用 80 字节 GICC，
+指定 PSCI 使用 SMC。多核配置按 MADT 修订版 5 使用 80 字节 GICC，
 单核保留实测过的 82 字节条目。没有改频率或电压。UniXNU-pong 的
 `drivers/ArmCpu/PongCpuPolicy.h` 第 2–4 行记录了同 SoC 的分组，未找到
 该项目启动多核 WinPE 的先行实现。
 
 2026-12-12 离线检查从 Android v4 镜像解压固件并读回 ACPI 表，用
 `acpiexec` 求值各核的 `_HID`、`_UID` 和 `_STA`，与 GICC 逐一核对。
-三组均通过，默认配置的 FVMAIN 与实测 eUSB2 镜像一致，3 核及 8 核配置被拒绝。
-这只能验证表的内容。旧 ADK 八核版曾触发 `0x3E`，双核和四核的实际启动情况、
-任务管理器显示的逻辑处理器数以及拖动窗口的响应速度仍待同一份 BYDJ PE 验证。
+八核版的 DSDT 和 MADT 各有 8 个启用的处理器条目。FVMAIN 中 52 个 EFI 模块的
+可执行节与 `c8ee957` 一致。重新构建的单核、双核、四核 DSDT 和 MADT 与加入
+八核配置前逐字节一致，3、7、9 核配置被拒绝。
+
+#### 完整 BYDJ PE V4.0.3 的八核测试
+
+`fadee65` 的 `out/winpe-performance/k60-winpe-8cpu.img` 为 496 KiB 固件，
+不带 ramdisk。沿用 `userdata` 上的 BYDJ PE V4.0.3 ARM64，未改 BCD、启动脚本、
+驱动或视觉效果。原始 WIM 和 FAT 卷备份的 SHA-256 均通过核对。
+
+2026-12-12，第一次 `fastboot boot` 传输成功，ABL 在加载时返回 `Not Found`。
+B 槽报告 `slot-successful: no`、`slot-retry-count: 0`。经授权执行一次
+`fastboot set_active b`，仍使用 B 槽，重试计数恢复为 7。同一镜像再次执行
+`fastboot boot` 返回 `Booting OKAY`。此操作只更新了槽位启动元数据，
+未刷写 `boot_b` 或 `userdata`。重试计数的处理见
+[Android A/B 启动说明](https://source.android.com/docs/core/architecture/bootloader/updating)。
+临时启动时不要在菜单选 `Restart`，重启会退出本次临时固件。

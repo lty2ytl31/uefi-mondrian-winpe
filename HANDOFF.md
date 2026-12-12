@@ -13,7 +13,7 @@
   960 MiB FAT32 卷。
 - UEFI 已实测只读枚举 UFS LUN 0–5，并通过六个 LUN 的主备 GPT CRC 校验。
   PE 启动时从 LUN 0 的 `userdata` 加载 `\EFI\BOOT\BOOTAA64.EFI`，再由 Windows Boot Manager
-  将 WIM 加载到内存。WinPE 的 ACPI 配置当前只枚举 CPU0。
+  将 WIM 加载到内存。常驻固件只枚举 CPU0，`fadee65` 新增可选八核配置。
 - OTG 固件沿用 ABL 的电源和时钟配置，重新初始化 eUSB2 PHY 后将 DWC3 切换为主机，
   并在 USB DMA 就绪后发布 `PNP0D10` SSDT。
 - 实机已验证放大后的原生 Boot Manager、音量加减、电源确认、诊断返回、重启和进入
@@ -33,9 +33,10 @@
   进入桌面，鼠标能移动。
   eUSB2 PHY 初始化成功，PTN3222 复位检查报告 `Not Ready`。
   [USB 复测记录与来源](docs/K60-WINPE.md#u-盘启动)
-- 最近一次按授权直刷 `boot_b` 后，B 槽报告 `slot-retry-count: 7`。后续进入 fastboot 时应
-  重新核对槽位，重试计数耗尽时 ABL 可能切槽。该设备的 fastboot 不支持 `fetch`，
-  原 `boot_b` 未能备份。
+- 本次八核临时启动首次出现 `Not Found`，当时 B 槽重试计数为 0，启动成功标志为
+  `no`。经授权执行 `fastboot set_active b` 后计数恢复为 7，同一镜像临时启动返回
+  `Booting OKAY`。未刷写任何镜像。后续进入 fastboot 时需重新核对槽位与剩余次数。
+  该设备的 fastboot 不支持 `fetch`，原 `boot_b` 未能备份。
   [Android A/B 启动机制](https://source.android.com/docs/core/architecture/bootloader/updating)
 
 ## 下一轮验证
@@ -44,6 +45,10 @@
 
 ## 构建与本地镜像
 
+- 八核临时启动使用 `out/winpe-performance/k60-winpe-8cpu.img`，配置为
+  `MONDRIAN_WINPE_CPUS=8`，保留完整 BYDJ PE。校验和文件与镜像同目录，
+  启动日志和 ACPI 回读结果见 `out/winpe-performance/8cpu/`。
+  [八核测试记录](docs/K60-WINPE.md#完整-bydj-pe-v403-的八核测试)
 - V4.0.3 固件使用 `MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1 MONDRIAN_WINPE_USB=1`。
   [构建命令、UFS 只读验证与 OTG 配置](docs/K60-WINPE.md)
 - UFS 驱动负责固件侧只读访问，OTG DXE 驱动负责 USB 主机交接，板级参数来自 `linux-mondrian`。
