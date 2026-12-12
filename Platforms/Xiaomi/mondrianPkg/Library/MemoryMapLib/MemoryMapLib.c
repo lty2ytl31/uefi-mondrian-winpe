@@ -2,6 +2,7 @@
 #include <Library/PcdLib.h>
 
 #define WINPE_UFS_REGION_COUNT  2
+#define WINPE_USB_REGION_COUNT  2
 
 STATIC
 EFI_MEMORY_REGION_DESCRIPTOR
@@ -119,6 +120,7 @@ gMemoryDescriptor[] = {
   {"UFS GCC",            0x00187000, 0x00001000, AddDev, MMAP_IO  , UNCACHEABLE, MmIO   , NS_DEVICE},
   {"UFS HCI",            0x01D84000, 0x00015000, AddDev, MMAP_IO  , UNCACHEABLE, MmIO   , NS_DEVICE},
   {"USB GCC",            0x00149000, 0x00001000, AddDev, MMAP_IO  , UNCACHEABLE, MmIO   , NS_DEVICE},
+  {"ADSP SMEM Mutex",    0x01F43000, 0x00001000, AddDev, MMAP_IO  , UNCACHEABLE, MmIO   , NS_DEVICE},
 };
 
 VOID
@@ -130,7 +132,7 @@ GetMemoryMap (
   *MemoryDescriptor      = gMemoryDescriptor;
   *MemoryDescriptorCount = ARRAY_SIZE (gMemoryDescriptor);
   if (!FeaturePcdGet (PcdWinPeUsb)) {
-    (*MemoryDescriptorCount)--;
+    *MemoryDescriptorCount -= WINPE_USB_REGION_COUNT;
   }
   if (!FeaturePcdGet (PcdMondrianWinPeUfs) && !FeaturePcdGet (PcdMondrianUefiUfs)) {
     *MemoryDescriptorCount -= WINPE_UFS_REGION_COUNT;

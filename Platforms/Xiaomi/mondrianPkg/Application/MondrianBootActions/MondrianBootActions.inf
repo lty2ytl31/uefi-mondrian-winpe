@@ -18,9 +18,9 @@
   MdeModulePkg/MdeModulePkg.dec
   QcomPkg/QcomPkg.dec
   SiliciumPkg/SiliciumPkg.dec
+  mondrianPkg/mondrian.dec
 
 [LibraryClasses]
-  ArmLib
   BaseLib
   BaseMemoryLib
   ConsoleScaleLib
@@ -29,7 +29,7 @@
   K60SpmiLib
   KeypadDeviceLib
   MemoryAllocationLib
-  MemoryMapHelperLib
+  MondrianAdspSmemLib
   UefiApplicationEntryPoint
   UefiBootManagerLib
   UefiBootServicesTableLib

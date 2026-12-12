@@ -113,6 +113,7 @@
   # Memory Libraries
   #
   MemoryMapLib|mondrianPkg/Library/MemoryMapLib/MemoryMapLib.inf
+  MondrianAdspSmemLib|mondrianPkg/Library/MondrianAdspSmemLib/MondrianAdspSmemLib.inf
 
   #
   # Modem firmware carrier (P-197 workaround: the payload cannot hold the

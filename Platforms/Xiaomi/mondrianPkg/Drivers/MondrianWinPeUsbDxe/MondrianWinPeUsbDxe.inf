@@ -9,6 +9,10 @@
   ENTRY_POINT                    = MondrianWinPeUsbEntry
 
 [Sources]
+  AdspBoot.c
+  AdspBoot.h
+  AdspFirmware.c
+  AdspPower.c
   MondrianWinPeUsbDxe.c
 
 [Packages]
@@ -19,12 +23,18 @@
   mondrianPkg/mondrian.dec
 
 [LibraryClasses]
+  ArmSmcLib
   ArmSmmuDetachLib
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
   DevicePathLib
   DxeServicesLib
   FileHandleLib
   IoLib
   MemoryAllocationLib
+  MemoryMapHelperLib
+  MondrianAdspSmemLib
   NonDiscoverableDeviceRegistrationLib
   PrintLib
   TimerLib
@@ -36,10 +46,12 @@
 [Guids]
   gEfiEventReadyToBootGuid
   gMondrianWinPeUsbAcpiFileGuid
+  gSiliciumMondrianUfsControllerGuid
 
 [Protocols]
   gEdkiiPlatformBootManagerProtocolGuid
   gEfiAcpiTableProtocolGuid
+  gEfiPartitionInfoProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
   gEfiUsb2HcProtocolGuid
   gMondrianUsbHostProtocolGuid
