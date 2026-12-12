@@ -22,11 +22,22 @@
   DEFINE MONDRIAN_WINPE_UFS      = 0
   DEFINE MONDRIAN_UEFI_UFS       = 0
   DEFINE MONDRIAN_WINPE_USB      = 0
+  DEFINE MONDRIAN_WINPE_CPUS     = 1
+!if $(MONDRIAN_WINPE_CPUS) != 1 && $(MONDRIAN_WINPE_CPUS) != 2 && $(MONDRIAN_WINPE_CPUS) != 4
+  !error MONDRIAN_WINPE_CPUS must be 1, 2 or 4
+!endif
+!if $(MONDRIAN_WINPE_CPUS) != 1 && $(MONDRIAN_WINPE) != 1
+  !error MONDRIAN_WINPE_CPUS requires MONDRIAN_WINPE=1
+!endif
 !if $(MONDRIAN_WINPE_USB) == 1
 !if $(MONDRIAN_WINPE) != 1 || $(MONDRIAN_UEFI_UFS) != 1
   !error MONDRIAN_WINPE_USB requires the BYDJ PE profile (MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1)
 !endif
+!if $(MONDRIAN_WINPE_CPUS) == 1
   OUTPUT_DIRECTORY               = Build/mondrianWinPeUsbPkg
+!else
+  OUTPUT_DIRECTORY               = Build/mondrianWinPeUsb$(MONDRIAN_WINPE_CPUS)CpuPkg
+!endif
 !elseif $(MONDRIAN_UEFI_UFS) == 1 && $(MONDRIAN_WINPE) == 1
   OUTPUT_DIRECTORY               = Build/mondrianUefiUfsWinPePkg
 !elseif $(MONDRIAN_UEFI_UFS) == 1
@@ -238,6 +249,7 @@
 [PcdsFixedAtBuild]
   gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x03
 !if $(MONDRIAN_WINPE) == 1
+  gMondrianPkgTokenSpaceGuid.PcdWinPeCpuCount|$(MONDRIAN_WINPE_CPUS)
   # The native Boot Manager owns the WinPE countdown.
   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|0
 !endif

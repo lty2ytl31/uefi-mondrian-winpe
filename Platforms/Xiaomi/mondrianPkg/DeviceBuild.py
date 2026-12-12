@@ -176,6 +176,7 @@ class PlatformBuilder (UefiBuilder, BuildSettingsManager):
         self.env.SetValue ("BLD_*_MONDRIAN_WINPE_UFS", self.env.GetValue("MONDRIAN_WINPE_UFS", "0"), "UFS test profile")
         self.env.SetValue ("BLD_*_MONDRIAN_UEFI_UFS", self.env.GetValue("MONDRIAN_UEFI_UFS", "0"), "UEFI UFS probe profile")
         self.env.SetValue ("BLD_*_MONDRIAN_WINPE_USB", self.env.GetValue("MONDRIAN_WINPE_USB", "0"), "BYDJ PE USB host test profile")
+        self.env.SetValue ("BLD_*_MONDRIAN_WINPE_CPUS", self.env.GetValue("MONDRIAN_WINPE_CPUS", "1"), "WinPE ACPI CPU count")
 
         return 0
 
