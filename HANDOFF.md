@@ -14,11 +14,10 @@
 - UEFI 已实测只读枚举 UFS LUN 0–5，并通过六个 LUN 的主备 GPT CRC 校验。
   PE 启动时从 LUN 0 的 `userdata` 加载 `\EFI\BOOT\BOOTAA64.EFI`，再由 Windows Boot Manager
   将 WIM 加载到内存。WinPE 的 ACPI 配置当前只枚举 CPU0。
-- OTG 固件与对照版均已构建。固件复用 ABL 初始化的 eUSB2 PHY 和 PTN3222 中继器，
-  在 DWC3 切换为主机、xHCI 停止且 USB DMA 就绪后发布 `PNP0D10` SSDT。
-  VBUS 供电、PE 中的驱动绑定、键盘、鼠标和 U 盘均待实测。
+- OTG 固件沿用 ABL 的电源和时钟配置，重新初始化 eUSB2 PHY 后将 DWC3 切换为主机，
+  并在 USB DMA 就绪后发布 `PNP0D10` SSDT。
 - 实机已验证放大后的原生 Boot Manager、音量加减、电源确认、诊断返回、重启和进入
-  bootloader fastboot。`boot_b` 已写入 `40962b4` 的 DWC3 事件环修正版。
+  bootloader fastboot。`boot_b` 已写入 `c8ee957` 的 eUSB2 PHY 测试版。
 - `35266b5` 已实测经 PAS 1 从 `modem_b` 启动原厂 ADSP。SMP2P RX/TX 为 `340/340`
   字节，`slave-kernel=00000006`，GLINK 描述符/TX/RX 为 `32/16384/16384` 字节。
   PMIC GLINK 已通过 UCSI 1.0 读取 Type-C 连接器状态。
@@ -27,6 +26,12 @@
   （`PORTSC=00000E03`），磁盘数为 0。拔插转接头后曾报告 `sink, partner 0`。
 - `40962b4` 的日志确认读卡器和另一只 SanDisk U 盘均在 xHCI `SET_ADDRESS` 阶段失败，
   命令完成码为 4（USB Transaction Error）。两次均使用同一个 OTG 转接头。
+- `3d7ba31` 实机保持读卡器连接重启后，端口 1 依旧报告 `PORTSC=00000E03`，USB 接口数
+  为 0，驱动日志仍是完成码 4。内置 BYDJ PE 已复测进入桌面，鼠标灯未亮且指针未移动。
+- `c8ee957` 保持读卡器连接重启后已识别 `05E3:0764`，两个 LUN 中有一个带介质。
+  用户从 `USB boot` 进入 ARM64 Ventoy 菜单。换接鼠标后，用户确认内置 BYDJ PE V4.0.3
+  进入桌面，鼠标能移动。
+  eUSB2 PHY 初始化成功，PTN3222 复位检查报告 `Not Ready`。
   [USB 复测记录与来源](docs/K60-WINPE.md#u-盘启动)
 - 最近一次按授权直刷 `boot_b` 后，B 槽报告 `slot-retry-count: 7`。后续进入 fastboot 时应
   重新核对槽位，重试计数耗尽时 ABL 可能切槽。该设备的 fastboot 不支持 `fetch`，
@@ -35,11 +40,7 @@
 
 ## 下一轮验证
 
-1. 保持 Ventoy 读卡器连接重启，在原生菜单选择 `Rescan USB storage`。检查接口、VID/PID、
-   磁盘和启动项。若扫不到磁盘，按音量加查看 `USB driver log`。
-2. 验证从 `USB boot` 进入 Ventoy，再复测 Type-C 热插拔及内置 V4.0.3 桌面。
-3. WinPE 中分别验证键盘输入、鼠标移动与点击、打开 U 盘中的现有文件，再继续补齐
-   Windows 11 安装所需的驱动。
+- WinPE 中的键盘输入、鼠标点击和 U 盘文件读取待验证。Windows 11 安装仍需核对设备驱动。
 
 ## 构建与本地镜像
 
@@ -49,8 +50,9 @@
   [UFS 驱动](Platforms/Xiaomi/mondrianPkg/Drivers/MondrianUfsDxe) ·
   [OTG DXE 驱动](Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWinPeUsbDxe) ·
   [K60 USB 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L114)
-- 当前测试镜像为 `out/native-boot-manager/k60-winpe-native-boot-manager-usb-erst.img`。
-  同目录有 SHA-256 校验文件、构建日志和 `fastboot-flash-usb-erst-boot_b.log`，
+- 当前测试镜像为 `out/native-boot-manager/k60-winpe-native-boot-manager-eusb2.img`。
+  同目录有 SHA-256 校验文件、构建日志和 `fastboot-flash-eusb2-boot_b.log`，还有
+  `k60-usb-eusb2-scan-success.jpg` 的实机扫描照片。
   源码见 [K60 原生启动菜单功能分支](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/feat/k60-native-boot-manager)。
   V4.0.3 的 FAT32 镜像和写入日志在 `out/bydj-pe-v4.0.3/`，旧版 PE 镜像在 `out/bydj-pe/`。
   PE 安装包可从项目官方渠道获取。[BYDJ PE 官方发布页](https://github.com/bydjpe-support/BYDJPE/releases/tag/20261112)
