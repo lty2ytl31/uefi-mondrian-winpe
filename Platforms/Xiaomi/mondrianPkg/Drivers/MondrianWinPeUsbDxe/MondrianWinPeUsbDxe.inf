@@ -27,8 +27,8 @@
   ArmSmmuDetachLib
   BaseLib
   BaseMemoryLib
-  CacheMaintenanceLib
   DevicePathLib
+  DmaLib
   DxeServicesLib
   FileHandleLib
   IoLib

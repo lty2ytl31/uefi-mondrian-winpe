@@ -7,7 +7,7 @@
 #include <Uefi.h>
 #include <Library/ArmSmcLib.h>
 #include <Library/BaseMemoryLib.h>
-#include <Library/CacheMaintenanceLib.h>
+#include <Library/DmaLib.h>
 #include <Library/MondrianAdspSmemLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiLib.h>
@@ -128,6 +128,8 @@ StartAdspFromUfs (
   ADSP_SMEM_ITEM       Items[AdspSmemItemCount];
   ADSP_FIRMWARE        Firmware;
   EFI_STATUS           Status;
+  VOID                 *Metadata;
+  UINTN                MetadataPages;
   UINT32               State;
   BOOLEAN              LoadStateOn;
   BOOLEAN              PasInitialized;
@@ -166,6 +168,17 @@ StartAdspFromUfs (
 
   LoadStateOn    = FALSE;
   PasInitialized = FALSE;
+  Metadata       = NULL;
+  MetadataPages  = EFI_SIZE_TO_PAGES (Firmware.MetadataSize);
+  mStage         = L"PAS metadata buffer";
+  // qcom_scm_pas_init_image2 uses uncached, contiguous and 4 KiB-aligned
+  // memory because TrustZone temporarily changes access to these pages.
+  Status = DmaAllocateBuffer (EfiBootServicesData, MetadataPages, &Metadata);
+  if (EFI_ERROR (Status)) {
+    goto Release;
+  }
+
+  CopyMem (Metadata, Firmware.Metadata, Firmware.MetadataSize);
   mStage         = L"SMP2P setup";
   Status         = MondrianPrepareAdspSmp2p (&Partition);
   if (EFI_ERROR (Status)) {
@@ -186,8 +199,8 @@ StartAdspFromUfs (
   }
 
   mStage = L"PAS metadata";
-  WriteBackDataCacheRange (Firmware.Metadata, Firmware.MetadataSize);
-  Status = AdspPasCall (SCM_PAS_INIT_IMAGE, SCM_TWO_ARGS_RW_SECOND, (UINTN)Firmware.Metadata, 0);
+  __asm__ volatile ("dsb sy" ::: "memory");
+  Status = AdspPasCall (SCM_PAS_INIT_IMAGE, SCM_TWO_ARGS_RW_SECOND, (UINTN)Metadata, 0);
   if (EFI_ERROR (Status)) {
     goto Release;
   }
@@ -218,6 +231,10 @@ Release:
     if (!PasInitialized || !EFI_ERROR (AdspPasCall (SCM_PAS_SHUTDOWN, 1, 0, 0))) {
       MondrianAdspLoadState (FALSE);
     }
+  }
+
+  if (Metadata != NULL) {
+    DmaFreeBuffer (MetadataPages, Metadata);
   }
 
   MondrianReleaseAdspFirmware (&Firmware);
