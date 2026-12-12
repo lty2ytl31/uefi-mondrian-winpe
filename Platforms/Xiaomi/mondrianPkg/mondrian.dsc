@@ -23,6 +23,21 @@
   DEFINE MONDRIAN_UEFI_UFS       = 0
   DEFINE MONDRIAN_WINPE_USB      = 0
   DEFINE MONDRIAN_WINPE_CPUS     = 1
+  DEFINE MONDRIAN_WINPE_HW       = 0
+  DEFINE MONDRIAN_WINPE_HIGH_GIB = 5
+!if $(MONDRIAN_WINPE_HW) != 0 && $(MONDRIAN_WINPE_HW) != 1
+  !error MONDRIAN_WINPE_HW must be 0 or 1
+!endif
+!if $(MONDRIAN_WINPE_HW) == 1
+!if $(MONDRIAN_WINPE_USB) != 1 || $(MONDRIAN_WINPE_CPUS) != 8
+  !error MONDRIAN_WINPE_HW requires the eight-core BYDJ PE USB profile
+!endif
+!if $(MONDRIAN_WINPE_HIGH_GIB) != 5 && $(MONDRIAN_WINPE_HIGH_GIB) != 8
+  !error MONDRIAN_WINPE_HIGH_GIB must be 5 or 8
+!endif
+!elseif $(MONDRIAN_WINPE_HIGH_GIB) != 5
+  !error A larger DDR window requires MONDRIAN_WINPE_HW=1
+!endif
 !if $(MONDRIAN_WINPE_CPUS) != 1 && $(MONDRIAN_WINPE_CPUS) != 2 && $(MONDRIAN_WINPE_CPUS) != 4 && $(MONDRIAN_WINPE_CPUS) != 8
   !error MONDRIAN_WINPE_CPUS must be 1, 2, 4 or 8
 !endif
@@ -33,7 +48,9 @@
 !if $(MONDRIAN_WINPE) != 1 || $(MONDRIAN_UEFI_UFS) != 1
   !error MONDRIAN_WINPE_USB requires the BYDJ PE profile (MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1)
 !endif
-!if $(MONDRIAN_WINPE_CPUS) == 1
+!if $(MONDRIAN_WINPE_HW) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianWinPeHw$(MONDRIAN_WINPE_HIGH_GIB)GiBPkg
+!elseif $(MONDRIAN_WINPE_CPUS) == 1
   OUTPUT_DIRECTORY               = Build/mondrianWinPeUsbPkg
 !else
   OUTPUT_DIRECTORY               = Build/mondrianWinPeUsb$(MONDRIAN_WINPE_CPUS)CpuPkg
@@ -231,6 +248,9 @@
 
 !if $(MONDRIAN_WINPE) == 1 || $(MONDRIAN_UEFI_UFS) == 1
 [PcdsFeatureFlag]
+!if $(MONDRIAN_WINPE_HW) == 1
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi|TRUE
+!endif
 !if $(MONDRIAN_WINPE_USB) == 1
   gMondrianPkgTokenSpaceGuid.PcdWinPeUsb|TRUE
 !endif
@@ -250,6 +270,7 @@
   gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x03
 !if $(MONDRIAN_WINPE) == 1
   gMondrianPkgTokenSpaceGuid.PcdWinPeCpuCount|$(MONDRIAN_WINPE_CPUS)
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHighGiB|$(MONDRIAN_WINPE_HIGH_GIB)
   # The native Boot Manager owns the WinPE countdown.
   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|0
 !endif

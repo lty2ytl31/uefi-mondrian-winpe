@@ -10,6 +10,9 @@
 [Sources]
   WinPeDsdt.asl
   WinPeMadt.aslc
+  WinPeSrat.aslc| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi
+  WinPePptt.aslc| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi
+  WinPeGpu.asl| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi
   WinPeUfs.asl| | | |gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
 
 [Packages]
@@ -20,10 +23,12 @@
   mondrianPkg/mondrian.dec
 
 [FeaturePcd]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi
   gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
 
 [FixedPcd]
   gMondrianPkgTokenSpaceGuid.PcdWinPeCpuCount
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHighGiB
   gArmTokenSpaceGuid.PcdGicDistributorBase
   gArmTokenSpaceGuid.PcdGicRedistributorsBase
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId

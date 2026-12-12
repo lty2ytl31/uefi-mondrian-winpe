@@ -24,6 +24,8 @@
 
 [PcdsFeatureFlag]
   gMondrianPkgTokenSpaceGuid.PcdWinPeUsb|FALSE|BOOLEAN|0x00000001
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi|FALSE|BOOLEAN|0x00000003
 
 [PcdsFixedAtBuild]
   gMondrianPkgTokenSpaceGuid.PcdWinPeCpuCount|1|UINT32|0x00000002
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHighGiB|5|UINT32|0x00000004

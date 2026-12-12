@@ -1,0 +1,56 @@
+/** @file
+  One SM8475 package, eight cores, no SMT. See linux-mondrian
+  sm8450.dtsi:212-246 and ACPI 6.5 table 5.157.
+
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+
+#include <IndustryStandard/Acpi.h>
+#include <Library/PcdLib.h>
+
+#if FixedPcdGet32 (PcdWinPeCpuCount) != 8
+#error PPTT requires the eight-core WinPE MADT
+#endif
+
+typedef EFI_ACPI_6_5_PPTT_STRUCTURE_PROCESSOR PROCESSOR_NODE;
+
+// Omit optional cache nodes. Their full per-core properties have not
+// been measured, and the cores do not all have the same implementation.
+typedef struct {
+  EFI_ACPI_DESCRIPTION_HEADER Header;
+  PROCESSOR_NODE              Package;
+  PROCESSOR_NODE              Core[8];
+} MONDRIAN_PPTT;
+
+#define CORE_NODE(Uid)                                                  \
+  {                                                                     \
+    .Type            = EFI_ACPI_6_5_PPTT_TYPE_PROCESSOR,                 \
+    .Length          = sizeof (PROCESSOR_NODE),                         \
+    .Flags           = { .AcpiProcessorIdValid = 1, .NodeIsALeaf = 1 }, \
+    .Parent          = OFFSET_OF (MONDRIAN_PPTT, Package),              \
+    .AcpiProcessorId = (Uid),                                           \
+  }
+
+MONDRIAN_PPTT Pptt = {
+  .Header = {
+    .Signature       = EFI_ACPI_6_5_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_STRUCTURE_SIGNATURE,
+    .Length          = sizeof (MONDRIAN_PPTT),
+    .Revision        = EFI_ACPI_6_5_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_REVISION,
+    .OemId           = { 'Q', 'C', 'O', 'M', ' ', ' ' },
+    .OemTableId      = SIGNATURE_64 ('K','6','0','P','P','T','T',' '),
+    .OemRevision     = FixedPcdGet32 (PcdAcpiDefaultOemRevision),
+    .CreatorId       = FixedPcdGet32 (PcdAcpiDefaultCreatorId),
+    .CreatorRevision = FixedPcdGet32 (PcdAcpiDefaultCreatorRevision),
+  },
+  .Package = {
+    .Type   = EFI_ACPI_6_5_PPTT_TYPE_PROCESSOR,
+    .Length = sizeof (PROCESSOR_NODE),
+    .Flags  = { .PhysicalPackage = 1 },
+  },
+  .Core = {
+    CORE_NODE (0), CORE_NODE (1), CORE_NODE (2), CORE_NODE (3),
+    CORE_NODE (4), CORE_NODE (5), CORE_NODE (6), CORE_NODE (7),
+  },
+};
+
+VOID *ReferenceAcpiTable = &Pptt;
