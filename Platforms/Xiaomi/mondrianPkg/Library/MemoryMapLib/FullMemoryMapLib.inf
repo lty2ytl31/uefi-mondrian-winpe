@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = MondrianFullMemoryMapLib
+  FILE_GUID      = AD1A6A03-1897-4D76-B930-8C9636918116
+  MODULE_TYPE    = BASE
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS  = MemoryMapLib|SEC
+  CONSTRUCTOR    = PublishDdrMap
+
+[Sources]
+  MemoryMapLib.c
+  FullMemoryMap.c
+  Banks.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdePkg/MdePkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+  mondrianPkg/mondrian.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  FdtLib
+  HobLib
+  PcdLib
+
+[Guids]
+  gMondrianDdrMapHobGuid
+
+[FixedPcd]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHighGiB
+
+[FeaturePcd]
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUefiUfs
+  gMondrianPkgTokenSpaceGuid.PcdWinPeUsb

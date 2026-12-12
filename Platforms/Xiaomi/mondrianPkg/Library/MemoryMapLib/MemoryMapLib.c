@@ -1,6 +1,7 @@
 #include <Library/MemoryMapLib.h>
 #include <Library/PcdLib.h>
 #include <MondrianDdr.h>
+#include "FixedMap.h"
 
 #define WINPE_UFS_REGION_COUNT  2
 #define WINPE_USB_REGION_COUNT  5
@@ -126,7 +127,7 @@ gMemoryDescriptor[] = {
 };
 
 VOID
-GetMemoryMap (
+GetFixedMemoryMap (
   OUT EFI_MEMORY_REGION_DESCRIPTOR **MemoryDescriptor,
   OUT UINT8                         *MemoryDescriptorCount)
 {

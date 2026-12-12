@@ -28,6 +28,7 @@
   ConsoleScaleLib
   DebugLib
   DevicePathLib
+  HobLib
   IoLib
   K60SpmiLib
   KeypadDeviceLib
@@ -40,6 +41,7 @@
   UefiRuntimeServicesTableLib
 
 [Guids]
+  gMondrianDdrMapHobGuid
   gSiliciumMondrianUfsProbeGuid
 
 [Protocols]
