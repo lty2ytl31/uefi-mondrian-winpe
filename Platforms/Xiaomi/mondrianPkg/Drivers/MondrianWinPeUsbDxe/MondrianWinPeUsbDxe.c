@@ -891,7 +891,31 @@ PollUsbMenu (
   return Changed;
 }
 
-STATIC MONDRIAN_USB_HOST_PROTOCOL  mUsbHost = { GetUsbController, PollUsbMenu };
+STATIC
+EFI_STATUS
+EFIAPI
+SetMenuNotifications (
+  IN MONDRIAN_USB_HOST_PROTOCOL  *This,
+  IN BOOLEAN                     Enable
+  )
+{
+  EFI_STATUS  Status;
+
+  Status = MondrianSetTypeCNotifications (Enable);
+  if (Enable && EFI_ERROR (Status)) {
+    // Restore the normal menu probe if a timed-out handoff invalidated
+    // the PPM session. A controller with live devices stays connected.
+    mAttachPending = TRUE;
+  }
+
+  return Status;
+}
+
+STATIC MONDRIAN_USB_HOST_PROTOCOL  mUsbHost = {
+  GetUsbController,
+  PollUsbMenu,
+  SetMenuNotifications
+};
 
 STATIC
 BOOLEAN

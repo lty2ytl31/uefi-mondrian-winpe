@@ -559,6 +559,46 @@ MondrianPrepareUsbTypeC (
   return EFI_SUCCESS;
 }
 
+EFI_STATUS
+MondrianSetTypeCNotifications (
+  IN BOOLEAN  Enable
+  )
+{
+  EFI_STATUS  Status;
+  UINT32      Connector;
+
+  // On return, ExchangePmicUcsi can drain a late reply before restoring
+  // the menu mask. At boot, skip the experiment if a request is in flight.
+  if (!mPpmReady || (mPmicChannel == NULL) || !mPmicChannel->up || (!Enable && (mPendingOpcode != 0))) {
+    return EFI_NOT_READY;
+  }
+
+  // Only the firmware menu consumes PMIC GLINK connector indications.
+  // Keep command completion and error notifications for our last query.
+  // Never request a role swap, reset the PPM or force VBUS at handoff.
+  Status = RunUcsiCommand (UCSI_SET_NOTIFY | (Enable ? UCSI_NOTIFY : UCSI_NOTIFY_BASIC), NULL, 0, FALSE);
+  if (EFI_ERROR (Status)) {
+    if (Enable) {
+      mPpmReady = FALSE;
+    }
+
+    return Status;
+  }
+
+  if (Enable) {
+    // A failed loader can return after the cable changed. Let the next
+    // notification or idle poll detect the partner again.
+    mHostPartner    = FALSE;
+    mCheckConnector = TRUE;
+    return EFI_SUCCESS;
+  }
+
+  // An indication may have raced SET_NOTIFICATION_ENABLE. Read its
+  // status before acknowledging connector 1 and leaving the menu. Keep
+  // the menu's partner cache intact if the loader returns after an error.
+  return RunUcsiCommand (UCSI_GET_STATUS | UCSI_CONNECTOR_1, &Connector, sizeof (Connector), TRUE);
+}
+
 BOOLEAN
 MondrianPollUsbTypeC (
   IN BOOLEAN  CheckIdle

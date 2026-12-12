@@ -24,9 +24,19 @@ BOOLEAN
   IN MONDRIAN_USB_HOST_PROTOCOL  *This
   );
 
+// Pair calls around the internal WinPE loader at TPL_APPLICATION. An OS
+// booted from USB may still depend on the firmware's active USB stack.
+typedef
+EFI_STATUS
+(EFIAPI *MONDRIAN_USB_MENU_NOTIFICATIONS)(
+  IN MONDRIAN_USB_HOST_PROTOCOL  *This,
+  IN BOOLEAN                     Enable
+  );
+
 struct _MONDRIAN_USB_HOST_PROTOCOL {
   MONDRIAN_USB_HOST_GET_CONTROLLER  GetController;
   MONDRIAN_USB_HOST_POLL            Poll;
+  MONDRIAN_USB_MENU_NOTIFICATIONS   SetMenuNotifications;
 };
 
 extern EFI_GUID  gMondrianUsbHostProtocolGuid;
