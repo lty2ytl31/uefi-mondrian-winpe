@@ -308,7 +308,7 @@ VoteProxyRail (
 
   if (!Complete) {
     // Do not clear the command or trigger if AOP still owns the transfer.
-    Print (L"RPMh %a TCS %u: %08x/%08x\r\n", Resource,
+    USB_REPORT (L"RPMh %a TCS %u: %08x/%08x\r\n", Resource,
            (Tcs - RSC_TCS_BASE) / RSC_TCS_STRIDE, Control, Reply);
     MmioWrite32 (RSC_IRQ_ENABLE, Interrupts);
     return EFI_TIMEOUT;

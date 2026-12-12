@@ -19,6 +19,7 @@
 #define PMIC_TYPE_REQUEST    1
 #define PMIC_UCSI_READ       0x11
 #define PMIC_UCSI_WRITE      0x12
+#define PMIC_UCSI_NOTIFY     0x13
 #define PMIC_INTENT_SIZE     1024
 #define PMIC_INTENT_COUNT    4
 
@@ -77,6 +78,7 @@ STATIC UINT8            mUcsiBuffer[UCSI_V2_SIZE];
 STATIC UINT32           mUcsiBytes;
 STATIC UINT16           mUcsiVersion;
 STATIC BOOLEAN          mPpmReady;
+STATIC BOOLEAN          mCheckConnector;
 STATIC CONST CHAR16      *mUcsiStage;
 
 STATIC
@@ -107,6 +109,7 @@ PmicLinkState (
   )
 {
   if (Up == 0) {
+    mCheckConnector = FALSE;
     mPpmReady      = FALSE;
     mUcsiVersion   = 0;
     mPendingOpcode = 0;
@@ -127,13 +130,24 @@ ReceivePmicReply (
   UINT32        Payload;
   UINT32        ReturnCode;
 
-  if ((mPendingOpcode == 0) || (Bytes < sizeof (Header) + sizeof (ReturnCode))) {
+  if (Bytes < sizeof (Header)) {
     return;
   }
 
   CopyMem (&Header, Message, sizeof (Header));
-  if ((Header.Owner != PMIC_OWNER_USBC) || (Header.Type != PMIC_TYPE_REQUEST) ||
-      (Header.Opcode != mPendingOpcode)) {
+  if (Header.Owner != PMIC_OWNER_USBC) {
+    return;
+  }
+
+  // linux-mondrian ucsi_glink.c:295-345. Defer CCI reads until outside
+  // qcom_glink_poll(), including notifications concurrent with a reply.
+  if (Header.Opcode == PMIC_UCSI_NOTIFY) {
+    mCheckConnector = TRUE;
+    return;
+  }
+
+  if ((mPendingOpcode == 0) || (Bytes < sizeof (Header) + sizeof (ReturnCode)) ||
+      (Header.Type != PMIC_TYPE_REQUEST) || (Header.Opcode != mPendingOpcode)) {
     return;
   }
 
@@ -459,7 +473,7 @@ InitializeUcsi (
 
 EFI_STATUS
 MondrianPrepareUsbTypeC (
-  VOID
+  IN BOOLEAN  WaitForAttach
   )
 {
   EFI_STATUS    Status;
@@ -469,9 +483,9 @@ MondrianPrepareUsbTypeC (
 
   Status = OpenPmicGlink ();
   if (EFI_ERROR (Status)) {
-    Print (L"PMIC GLINK: %r\r\n", Status);
+    USB_REPORT (L"PMIC GLINK: %r\r\n", Status);
     if (mPmicChannel != NULL) {
-      Print (L"GLINK RX/TX: %u/%u, version %u\r\n",
+      USB_REPORT (L"GLINK RX/TX: %u/%u, version %u\r\n",
              mGlink.rx_messages, mGlink.tx_messages, mGlink.version_agreed);
     }
 
@@ -481,7 +495,7 @@ MondrianPrepareUsbTypeC (
   if (!mPpmReady) {
     Status = InitializeUcsi ();
     if (EFI_ERROR (Status)) {
-      Print (L"UCSI %s: %r\r\n", mUcsiStage, Status);
+      USB_REPORT (L"UCSI %s: %r\r\n", mUcsiStage, Status);
       return Status;
     }
   }
@@ -491,11 +505,11 @@ MondrianPrepareUsbTypeC (
     Status = RunUcsiCommand (UCSI_GET_STATUS | UCSI_CONNECTOR_1, &Connector, sizeof (Connector), TRUE);
     if (EFI_ERROR (Status)) {
       mPpmReady = FALSE;
-      Print (L"UCSI connector: %r\r\n", Status);
+      USB_REPORT (L"UCSI connector: %r\r\n", Status);
       return Status;
     }
 
-    if ((Connector & UCSI_ATTACHED) != 0) {
+    if (!WaitForAttach || ((Connector & UCSI_ATTACHED) != 0)) {
       break;
     }
 
@@ -507,6 +521,44 @@ MondrianPrepareUsbTypeC (
     Role = ((Connector & UCSI_SOURCE) != 0) ? L"source" : L"sink";
   }
 
-  Print (L"UCSI %04x: %s, partner %u\r\n", mUcsiVersion, Role, Connector >> UCSI_PARTNER_SHIFT);
+  USB_REPORT (L"UCSI %04x: %s, partner %u\r\n", mUcsiVersion, Role, Connector >> UCSI_PARTNER_SHIFT);
   return EFI_SUCCESS;
+}
+
+VOID
+MondrianPollUsbTypeC (
+  VOID
+  )
+{
+  UINT32  Cci;
+  UINT32  Connector;
+
+  if (!mPpmReady || (mPmicChannel == NULL)) {
+    return;
+  }
+
+  if (qcom_glink_poll (&mGlink) < 0) {
+    mPpmReady = FALSE;
+    return;
+  }
+
+  if (!mPpmReady || !mCheckConnector || (mPendingOpcode != 0)) {
+    return;
+  }
+
+  mCheckConnector = FALSE;
+  if (EFI_ERROR (ReadUcsi ())) {
+    // Leave recovery to an explicit scan instead of stalling each keypress.
+    mPpmReady = FALSE;
+    return;
+  }
+
+  Cci = ReadUnaligned32 ((CONST UINT32 *)(mUcsiBuffer + UCSI_CCI_OFFSET));
+  if ((Cci & UCSI_CCI_BUSY) != 0) {
+    mCheckConnector = TRUE;
+  } else if ((Cci & UCSI_CCI_CONNECTOR) == (1U << 1)) {
+    if (EFI_ERROR (RunUcsiCommand (UCSI_GET_STATUS | UCSI_CONNECTOR_1, &Connector, sizeof (Connector), TRUE))) {
+      mPpmReady = FALSE;
+    }
+  }
 }
