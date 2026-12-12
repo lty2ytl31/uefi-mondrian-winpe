@@ -48,15 +48,19 @@
 #define UCSI_NOTIFY          (UCSI_NOTIFY_BASIC | BIT27 | BIT28 | BIT30)
 #define UCSI_CONNECTOR_1     BIT16
 
+#define UCSI_CONNECT_CHANGE  BIT14
 #define UCSI_ATTACHED        BIT19
 #define UCSI_SOURCE          BIT20
 #define UCSI_PARTNER_SHIFT   29
+#define UCSI_PARTNER_UFP     2
+#define UCSI_CABLE_AND_UFP   4
 
 #define GLINK_SMEM_FIFO_SIZE  0x4000
 #define GLINK_OPEN_TIMEOUT_US 4000000
 #define PMIC_REPLY_TIMEOUT_US 1500000
 #define UCSI_CMD_TIMEOUT_US   2500000
 #define UCSI_ATTACH_WAIT_US   1500000
+#define UCSI_IDLE_CHECK_US    1000000
 
 typedef struct {
   UINT32  Owner;
@@ -79,6 +83,8 @@ STATIC UINT32           mUcsiBytes;
 STATIC UINT16           mUcsiVersion;
 STATIC BOOLEAN          mPpmReady;
 STATIC BOOLEAN          mCheckConnector;
+STATIC BOOLEAN          mHostPartner;
+STATIC UINT64           mLastConnectorRead;
 STATIC CONST CHAR16      *mUcsiStage;
 
 STATIC
@@ -110,6 +116,7 @@ PmicLinkState (
 {
   if (Up == 0) {
     mCheckConnector = FALSE;
+    mHostPartner   = FALSE;
     mPpmReady      = FALSE;
     mUcsiVersion   = 0;
     mPendingOpcode = 0;
@@ -471,9 +478,35 @@ InitializeUcsi (
   return EFI_SUCCESS;
 }
 
+STATIC
+EFI_STATUS
+ReadConnector (
+  OUT UINT32  *Connector
+  )
+{
+  EFI_STATUS  Status;
+  UINT32      Partner;
+
+  Status = RunUcsiCommand (UCSI_GET_STATUS | UCSI_CONNECTOR_1, Connector, sizeof (*Connector), TRUE);
+  if (EFI_ERROR (Status)) {
+    mPpmReady    = FALSE;
+    mHostPartner = FALSE;
+    return Status;
+  }
+
+  // linux-mondrian ucsi.c:1329-1348. Host data role follows the partner
+  // type, including a powered hub, independently of VBUS direction.
+  Partner            = *Connector >> UCSI_PARTNER_SHIFT;
+  mHostPartner       = ((*Connector & UCSI_ATTACHED) != 0) &&
+                       ((Partner == UCSI_PARTNER_UFP) || (Partner == UCSI_CABLE_AND_UFP));
+  mLastConnectorRead = GetPerformanceCounter ();
+  return EFI_SUCCESS;
+}
+
 EFI_STATUS
 MondrianPrepareUsbTypeC (
-  IN BOOLEAN  WaitForAttach
+  IN  BOOLEAN  WaitForAttach,
+  OUT BOOLEAN  *HostPartner
   )
 {
   EFI_STATUS    Status;
@@ -481,6 +514,7 @@ MondrianPrepareUsbTypeC (
   UINT32        Connector;
   CONST CHAR16  *Role;
 
+  *HostPartner = FALSE;
   Status = OpenPmicGlink ();
   if (EFI_ERROR (Status)) {
     USB_REPORT (L"PMIC GLINK: %r\r\n", Status);
@@ -502,14 +536,13 @@ MondrianPrepareUsbTypeC (
 
   Start = GetPerformanceCounter ();
   do {
-    Status = RunUcsiCommand (UCSI_GET_STATUS | UCSI_CONNECTOR_1, &Connector, sizeof (Connector), TRUE);
+    Status = ReadConnector (&Connector);
     if (EFI_ERROR (Status)) {
-      mPpmReady = FALSE;
       USB_REPORT (L"UCSI connector: %r\r\n", Status);
       return Status;
     }
 
-    if (!WaitForAttach || ((Connector & UCSI_ATTACHED) != 0)) {
+    if (!WaitForAttach || mHostPartner) {
       break;
     }
 
@@ -522,43 +555,60 @@ MondrianPrepareUsbTypeC (
   }
 
   USB_REPORT (L"UCSI %04x: %s, partner %u\r\n", mUcsiVersion, Role, Connector >> UCSI_PARTNER_SHIFT);
+  *HostPartner = mHostPartner;
   return EFI_SUCCESS;
 }
 
-VOID
+BOOLEAN
 MondrianPollUsbTypeC (
-  VOID
+  IN BOOLEAN  CheckIdle
   )
 {
-  UINT32  Cci;
-  UINT32  Connector;
+  UINT32   Cci;
+  UINT32   Connector;
+  BOOLEAN  WasPartner;
+  BOOLEAN  Notified;
 
   if (!mPpmReady || (mPmicChannel == NULL)) {
-    return;
+    return FALSE;
   }
 
   if (qcom_glink_poll (&mGlink) < 0) {
     mPpmReady = FALSE;
-    return;
+    return FALSE;
   }
 
-  if (!mPpmReady || !mCheckConnector || (mPendingOpcode != 0)) {
-    return;
+  if (!mPpmReady || (mPendingOpcode != 0)) {
+    return FALSE;
   }
 
-  mCheckConnector = FALSE;
-  if (EFI_ERROR (ReadUcsi ())) {
-    // Leave recovery to an explicit scan instead of stalling each keypress.
-    mPpmReady = FALSE;
-    return;
-  }
-
-  Cci = ReadUnaligned32 ((CONST UINT32 *)(mUcsiBuffer + UCSI_CCI_OFFSET));
-  if ((Cci & UCSI_CCI_BUSY) != 0) {
-    mCheckConnector = TRUE;
-  } else if ((Cci & UCSI_CCI_CONNECTOR) == (1U << 1)) {
-    if (EFI_ERROR (RunUcsiCommand (UCSI_GET_STATUS | UCSI_CONNECTOR_1, &Connector, sizeof (Connector), TRUE))) {
+  Notified = FALSE;
+  if (mCheckConnector) {
+    mCheckConnector = FALSE;
+    if (EFI_ERROR (ReadUcsi ())) {
       mPpmReady = FALSE;
+      return FALSE;
     }
+
+    Cci = ReadUnaligned32 ((CONST UINT32 *)(mUcsiBuffer + UCSI_CCI_OFFSET));
+    if ((Cci & UCSI_CCI_BUSY) != 0) {
+      mCheckConnector = TRUE;
+      return FALSE;
+    }
+
+    Notified = (Cci & UCSI_CCI_CONNECTOR) == (1U << 1);
   }
+
+  // Recover a missed indication only while waiting for an empty bus.
+  if (!Notified && (!CheckIdle || !TimedOut (mLastConnectorRead, UCSI_IDLE_CHECK_US))) {
+    return FALSE;
+  }
+
+  WasPartner = mHostPartner;
+  if (EFI_ERROR (ReadConnector (&Connector))) {
+    return FALSE;
+  }
+
+  // Unplug and replug may have coalesced between two menu timer ticks.
+  return mHostPartner && (!WasPartner || (Notified && ((Connector & UCSI_CONNECT_CHANGE) != 0)));
 }

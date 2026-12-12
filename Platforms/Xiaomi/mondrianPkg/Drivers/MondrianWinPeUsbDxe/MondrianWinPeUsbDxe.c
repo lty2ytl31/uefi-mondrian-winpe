@@ -156,7 +156,10 @@
 #define XHCI_PORTSC_ENABLED         BIT1
 #define XHCI_PORTSC_OVERCURRENT     BIT3
 #define XHCI_PORTSC_RESET           BIT4
+#define XHCI_PORTSC_LINK_STATE      (BIT5 | BIT6 | BIT7 | BIT8)
+#define XHCI_PORTSC_RX_DETECT       (5U << 5)
 #define XHCI_PORTSC_POWER           BIT9
+#define XHCI_PORTSC_CHANGES         (BIT17 | BIT18 | BIT19 | BIT20 | BIT21 | BIT22 | BIT23)
 #define XHCI_PORTSC_RW_STICKY       (BIT5 | BIT6 | BIT7 | BIT8 | BIT9 | BIT14 | BIT15 | BIT25 | BIT26 | BIT27)
 #define USB_DMA_STREAM_ID           0
 
@@ -164,6 +167,9 @@
 #define USB_POLL_TIMEOUT_US         100000
 
 STATIC BOOLEAN     mHostReady;
+STATIC BOOLEAN     mDmaReady;
+STATIC BOOLEAN     mAttachPending;
+STATIC UINTN       mHostRestarts;
 STATIC EFI_HANDLE  mController;
 STATIC EFI_STATUS  mRepeaterStatus;
 STATIC EFI_STATUS  mPhyStatus;
@@ -538,9 +544,14 @@ PrepareUsbHost (
     return Status;
   }
 
-  Status = ArmSmmuSetIdentityStream (USB_DMA_STREAM_ID);
-  USB_REPORT (L"K60 USB DMA: %r\r\n", Status);
-  mHostReady = !EFI_ERROR (Status);
+  // Reinitializing the PHY does not invalidate the existing SMMU mapping.
+  if (!mDmaReady) {
+    Status = ArmSmmuSetIdentityStream (USB_DMA_STREAM_ID);
+    USB_REPORT (L"K60 USB DMA: %r\r\n", Status);
+    mDmaReady = !EFI_ERROR (Status);
+  }
+
+  mHostReady = mDmaReady;
   return Status;
 }
 
@@ -613,6 +624,66 @@ ConnectXhciRootPorts (
 }
 
 STATIC
+BOOLEAN
+UsbRootPortsIdle (
+  VOID
+  )
+{
+  UINT32  Ports;
+  UINT32  FirstPort;
+  UINT32  State;
+
+  if (!mHostReady || (mController == NULL)) {
+    return FALSE;
+  }
+
+  Ports     = MmioRead32 (DWC3_BASE + XHCI_HCSPARAMS1) >> 24;
+  FirstPort = (MmioRead32 (DWC3_BASE) & 0xFF) + XHCI_PORTSC_BASE;
+  if ((Ports == 0) || (Ports > (XHCI_REG_SIZE - FirstPort) / XHCI_PORTSC_STRIDE)) {
+    return FALSE;
+  }
+
+  // Only recover the observed powered RxDetect state (0x2a0). Never
+  // consume a change bit or interrupt a connect, reset or active link.
+  for (UINT32 Index = 0; Index < Ports; Index++) {
+    State = MmioRead32 (DWC3_BASE + FirstPort + Index * XHCI_PORTSC_STRIDE);
+    if ((State & (XHCI_PORTSC_CONNECTED | XHCI_PORTSC_ENABLED | XHCI_PORTSC_OVERCURRENT |
+                  XHCI_PORTSC_RESET | XHCI_PORTSC_LINK_STATE | XHCI_PORTSC_POWER |
+                  XHCI_PORTSC_CHANGES)) != (XHCI_PORTSC_POWER | XHCI_PORTSC_RX_DETECT)) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
+STATIC
+EFI_STATUS
+ReleaseIdleUsbHost (
+  VOID
+  )
+{
+  EFI_STATUS            Status;
+  EFI_USB2_HC_PROTOCOL  *Usb2Host;
+
+  // XhciDxe must stop DMA and release its rings before a new PHY reset.
+  // Reuse the non-discoverable handle so paths stay stable across replug.
+  Status = gBS->DisconnectController (mController, NULL, NULL);
+  if (!EFI_ERROR (Status)) {
+    Status = gBS->HandleProtocol (mController, &gEfiUsb2HcProtocolGuid, (VOID **)&Usb2Host);
+    if (Status == EFI_UNSUPPORTED) {
+      mHostReady = FALSE;
+      mHostRestarts++;
+      return EFI_SUCCESS;
+    }
+  }
+
+  // A driver may have refused to disconnect. Restore any stopped children.
+  gBS->ConnectController (mController, NULL, NULL, TRUE);
+  return EFI_ERROR (Status) ? Status : EFI_ACCESS_DENIED;
+}
+
+STATIC
 EFI_STATUS
 ConnectUsbController (
   VOID
@@ -620,13 +691,30 @@ ConnectUsbController (
 {
   EFI_USB2_HC_PROTOCOL  *Usb2Host;
   EFI_STATUS            Status;
+  BOOLEAN               HostPartner;
 
-  // The K60 charger firmware owns Type-C VBUS. USB enumeration can also
-  // succeed with an externally powered connection, so keep probing on error.
-  if (!EFI_ERROR (MondrianStartAdsp ())) {
-    MondrianPrepareUsbTypeC (gMondrianUsbDiagnostics);
+  mAttachPending = FALSE;
+  HostPartner    = FALSE;
+  Status         = MondrianStartAdsp ();
+  if (!EFI_ERROR (Status)) {
+    Status = MondrianPrepareUsbTypeC (gMondrianUsbDiagnostics, &HostPartner);
   }
 
+  // Wait for a real downstream partner before the first automatic bind.
+  // A manual scan or unavailable UCSI still permits powered peripherals.
+  if (!EFI_ERROR (Status) && !HostPartner && !gMondrianUsbDiagnostics) {
+    return EFI_NOT_READY;
+  }
+
+  if (HostPartner && UsbRootPortsIdle ()) {
+    Status = ReleaseIdleUsbHost ();
+    USB_REPORT (L"OTG host release: %r\r\n", Status);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+  }
+
+  USB_REPORT (L"OTG host restarts: %u\r\n", mHostRestarts);
   Status = PrepareUsbHost ();
   if (EFI_ERROR (Status)) {
     return Status;
@@ -701,16 +789,14 @@ PollUsbMenu (
   EFI_STATUS       Status;
   BOOLEAN          Changed;
 
-  // Never retry a failed hardware bring-up on every timer tick. The
-  // explicit rescan action can still recover and populate mController.
-  if (!Attempted) {
+  // Give UsbBusDxe a full menu tick to enumerate after a Type-C change.
+  // A normal USB-A replacement never schedules a host restart.
+  if (!Attempted || (mAttachPending && ((mController == NULL) || !mHostReady || UsbRootPortsIdle ()))) {
     Attempted = TRUE;
-    if (EFI_ERROR (ConnectUsbController ())) {
-      return FALSE;
-    }
+    ConnectUsbController ();
   }
 
-  MondrianPollUsbTypeC ();
+  mAttachPending = MondrianPollUsbTypeC ((mController == NULL) || !mHostReady || UsbRootPortsIdle ());
   if (mController == NULL) {
     return FALSE;
   }
