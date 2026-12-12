@@ -5,6 +5,7 @@
 **/
 
 #include <Uefi.h>
+#include <PiDxe.h>
 #include <Guid/MondrianBootActions.h>
 #include <Protocol/AdvancedLogger.h>
 #include <Library/AdvancedLoggerAccessLib.h>
