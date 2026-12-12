@@ -21,7 +21,6 @@
 #define SCM_PAS_MEM_SETUP      0x02
 #define SCM_PAS_AUTH_AND_RESET  0x05
 #define SCM_PAS_SHUTDOWN        0x06
-#define SCM_PAS_IS_SUPPORTED   0x07
 #define SCM_INTERRUPTED        1
 #define SCM_BUSY               (-12)
 #define SCM_NO_SERVICE         (-1)
@@ -77,8 +76,7 @@ AdspPasCall (
     return EFI_UNSUPPORTED;
   }
 
-  if ((Args.Arg0 == 0) &&
-      ((Command == SCM_PAS_IS_SUPPORTED) ? (Args.Arg1 == 1) : (Args.Arg1 == 0))) {
+  if ((Args.Arg0 == 0) && (Args.Arg1 == 0)) {
     return EFI_SUCCESS;
   }
 
@@ -158,12 +156,8 @@ StartAdspFromUfs (
     return EFI_NOT_READY;
   }
 
-  mStage = L"PAS support";
-  Status = AdspPasCall (SCM_PAS_IS_SUPPORTED, 1, 0, 0);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
+  // Like linux-mondrian's qcom_pas_start(), use the board's configured PAS
+  // ID and the signed image operation. K60 reports 0 for PAS_IS_SUPPORTED.
   mStage = L"firmware read";
   Status = MondrianReadAdspFirmware (&Firmware);
   if (EFI_ERROR (Status)) {
