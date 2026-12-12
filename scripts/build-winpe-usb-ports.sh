@@ -9,14 +9,14 @@ default=out/winpe-performance/usb-ports
 flags=() kernel=() graphics=() config=()
 if [[ ${1:-} == --recheck ]]; then
     shift
-    name=K60-RECHECK
-    work=K60RECHECK
-    default=out/winpe-performance/usb-recheck
+    name=K60-CHECK2
+    work=K60CHECK2
+    default=out/winpe-performance/usb-check2
     flags=(-DK60_RECHECK)
     kernel=(CreateMutexW CreateProcessW GetExitCodeProcess GetFileAttributesW
             GetModuleFileNameW GetSystemDirectoryW WaitForSingleObject)
     graphics=(CreateSolidBrush)
-    config=(CM_Get_Parent CM_Get_DevNode_Registry_PropertyW)
+    config=(CM_Get_Parent CM_Get_DevNode_Registry_PropertyW CM_Get_Device_Interface_ListW)
 fi
 dest="${1:-$default}"
 mkdir -p "$dest"

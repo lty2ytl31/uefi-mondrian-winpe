@@ -41,7 +41,6 @@ static void identify(DEVINST node, const WCHAR *id, ULONG flags)
 {
     if (!(flags & DN_STARTED) || (flags & DN_HAS_PROBLEM) ||
         lstrlenW(id) >= MAX_DEVICE_ID_LEN || !validSuffix(id + 13)) return;
-    scan.node = node;
     lstrcpyW(scan.id, id);
     CM_POWER_DATA p = {0};
     ULONG len = sizeof(p);
@@ -168,8 +167,12 @@ static void actions(HDC dc, RECT rc, int h)
             a = L"【点击此行】确认一次重插测试";
             b = L"点击后仍需确认    此时请勿拔掉转接头";
         } else if (classify(&shown.bus) != STORAGE) {
-            a = L"仅监测    等待端口稳定，只保留集线器和鼠标";
-            if (shown.bus.error) b = L"端口查询或根集线器归属检查未通过";
+            a = L"仅监测    请保持 Type-C 连接，等绿色行出现";
+            if (shown.reason[0]) b = shown.reason;
+            else {
+                wsprintfW(time, L"仅留原集线器和鼠标   稳定采样 %u/3", trial.samples);
+                b = time;
+            }
         }
         break;
     case ARMED:

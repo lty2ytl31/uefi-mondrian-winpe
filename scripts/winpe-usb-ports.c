@@ -25,10 +25,9 @@ typedef struct {
     WCHAR lines[MAX_LINES][WIDTH];
 #ifdef K60_RECHECK
     Bus bus;
-    DEVINST node;
     DWORD started;
-    WCHAR id[MAX_DEVICE_ID_LEN], result[WIDTH];
-    unsigned power;
+    WCHAR id[MAX_DEVICE_ID_LEN], result[WIDTH], reason[WIDTH];
+    unsigned power, ownerDepth, repeated;
 #endif
 } SNAPSHOT;
 
@@ -50,10 +49,15 @@ static void line(const WCHAR *text)
         lstrcpynW(scan.lines[scan.count++], text, WIDTH);
 }
 
+#ifdef K60_RECHECK
+#include "winpe-usb-checks.inc"
+#endif
+
 static void issue(const WCHAR *text)
 {
 #ifdef K60_RECHECK
     scan.bus.error = 1;
+    if (!scan.reason[0]) lstrcpynW(scan.reason, text, WIDTH);
 #endif
     line(text);
 }
@@ -138,7 +142,10 @@ static void ports(HANDLE hub, const WCHAR *name, BOOL root)
 #ifdef K60_RECHECK
     if (root) {
         ++scan.bus.roots;
-        if (n != 2) scan.bus.error = 1;
+        if (n != 2) {
+            scan.bus.error = 1;
+            wsprintfW(scan.reason, L"根端口应为 2 个，实际 %u 个", n);
+        }
     } else ++scan.bus.hubs;
     scan.bus.expected += n;
 #endif
@@ -148,6 +155,9 @@ static void ports(HANDLE hub, const WCHAR *name, BOOL root)
             BYTE data[sizeof(USB_NODE_CONNECTION_INFORMATION_EX) + 30 * sizeof(USB_PIPE_INFO)];
         } q = {0};
         q.conn.ConnectionIndex = i;
+#ifdef K60_RECHECK
+        q.conn.ConnectionStatus = (USB_CONNECTION_STATUS)-1;
+#endif
         if (!DeviceIoControl(hub, IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX,
                              &q, sizeof(q), &q, sizeof(q), &bytes, NULL)) {
             wsprintfW(text, L"%s P%u  查询失败   错误 %lu", name, i, GetLastError());
@@ -156,7 +166,7 @@ static void ports(HANDLE hub, const WCHAR *name, BOOL root)
         } else {
             unsigned s = q.conn.ConnectionStatus;
 #ifdef K60_RECHECK
-            if (q.conn.ConnectionIndex != i) scan.bus.error = 1;
+            if (!checkedReply(hub, name, i, &q.conn)) scan.bus.error = 1;
             observePort(&scan.bus, root, i, s, q.conn.DeviceIsHub,
                         q.conn.DeviceDescriptor.idVendor, q.conn.DeviceDescriptor.idProduct,
                         q.conn.CurrentConfigurationValue);
@@ -214,6 +224,7 @@ static void hubs(void)
                 }
 #ifdef K60_RECHECK
                 scan.bus.error = 1;
+                if (!scan.reason[0]) lstrcpyW(scan.reason, L"第二轮集线器路径读取失败");
 #endif
                 continue;
             }
@@ -222,6 +233,7 @@ static void hubs(void)
                 if (root) issue(L"集线器标识读取失败");
 #ifdef K60_RECHECK
                 scan.bus.error = 1;
+                if (!scan.reason[0]) lstrcpyW(scan.reason, L"第二轮集线器标识读取失败");
 #endif
                 continue;
             }
@@ -230,11 +242,8 @@ static void hubs(void)
             if (isRoot != root)
                 continue;
 #ifdef K60_RECHECK
-            if (root) {
-                DEVINST parent;
-                if (CM_Get_Parent(&parent, dev.DevInst, 0) != CR_SUCCESS || parent != scan.node)
-                    scan.bus.error = 1;
-            }
+            if (root && !ownsRoot(dev.DevInst, path.detail.DevicePath))
+                scan.bus.error = 1;
 #endif
             WCHAR name[24];
             wsprintfW(name, root ? L"根%u" : L"外接%u", ++number);
@@ -255,7 +264,10 @@ static void hubs(void)
             line(L"根集线器未出现");
     }
 #ifdef K60_RECHECK
-    if (scan.count >= MAX_LINES) scan.bus.error = 1;
+    if (scan.count >= MAX_LINES) {
+        scan.bus.error = 1;
+        lstrcpyW(scan.reason, L"设备列表超出显示上限，未完整扫描");
+    }
 #endif
     SetupDiDestroyDeviceInfoList(list);
 }
@@ -274,6 +286,7 @@ static DWORD WINAPI poller(void *unused)
         controller();
         hubs();
 #ifdef K60_RECHECK
+        explainScan();
         LRESULT action = SendMessageW(window, SAMPLE_READY, 0, 0);
         if (action == RECHECK_NOW) continue;
         if (action == RESTART_ONCE) restart();
@@ -334,7 +347,11 @@ static void paint(HWND hwnd)
     FillRect(dc, &rc, GetStockObject(BLACK_BRUSH));
     SetBkMode(dc, TRANSPARENT);
     WCHAR title[WIDTH];
+#ifdef K60_RECHECK
+    wsprintfW(title, L"K60 CHECK2   USB 复查    %lu 秒    采样 %u",
+#else
     wsprintfW(title, L"K60   USB 端口监测     %lu 秒     采样 %u",
+#endif
               (GetTickCount() - start) / 1000, ticks);
     row(dc, rc, h, 0, accent, title);
 #ifdef K60_RECHECK
