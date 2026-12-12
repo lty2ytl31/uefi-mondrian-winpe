@@ -48,9 +48,11 @@
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   UefiLib
+  UefiRuntimeServicesTableLib
 
 [Guids]
   gEfiEventReadyToBootGuid
+  gEfiGlobalVariableGuid
   gMondrianWinPeUsbAcpiFileGuid
   gSiliciumMondrianUfsControllerGuid
 

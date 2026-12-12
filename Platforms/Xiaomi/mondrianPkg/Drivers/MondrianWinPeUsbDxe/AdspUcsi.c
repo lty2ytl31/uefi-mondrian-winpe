@@ -77,6 +77,7 @@ STATIC UINT8            mUcsiBuffer[UCSI_V2_SIZE];
 STATIC UINT32           mUcsiBytes;
 STATIC UINT16           mUcsiVersion;
 STATIC BOOLEAN          mPpmReady;
+STATIC BOOLEAN          mConnectorNotifications;
 STATIC CONST CHAR16      *mUcsiStage;
 
 STATIC
@@ -397,6 +398,22 @@ RunUcsiCommand (
 
 STATIC
 EFI_STATUS
+SetConnectorNotifications (
+  IN BOOLEAN  Enable
+  )
+{
+  EFI_STATUS  Status;
+
+  Status = RunUcsiCommand (UCSI_SET_NOTIFY | (Enable ? UCSI_NOTIFY : UCSI_NOTIFY_BASIC), NULL, 0, FALSE);
+  if (!EFI_ERROR (Status)) {
+    mConnectorNotifications = Enable;
+  }
+
+  return Status;
+}
+
+STATIC
+EFI_STATUS
 InitializeUcsi (
   VOID
   )
@@ -448,7 +465,7 @@ InitializeUcsi (
   }
 
   mUcsiStage = L"connector notifications";
-  Status = RunUcsiCommand (UCSI_SET_NOTIFY | UCSI_NOTIFY, NULL, 0, FALSE);
+  Status = SetConnectorNotifications (TRUE);
   if (EFI_ERROR (Status)) {
     return Status;
   }
@@ -459,7 +476,7 @@ InitializeUcsi (
 
 EFI_STATUS
 MondrianPrepareUsbTypeC (
-  VOID
+  IN BOOLEAN  HandoffToWinPe
   )
 {
   EFI_STATUS    Status;
@@ -486,6 +503,15 @@ MondrianPrepareUsbTypeC (
     }
   }
 
+  // A failed PE boot can return to the menu and scan again in this session.
+  if (!HandoffToWinPe && !mConnectorNotifications) {
+    Status = SetConnectorNotifications (TRUE);
+    if (EFI_ERROR (Status)) {
+      Print (L"UCSI connector notifications: %r\r\n", Status);
+      return Status;
+    }
+  }
+
   Start = GetPerformanceCounter ();
   do {
     Status = RunUcsiCommand (UCSI_GET_STATUS | UCSI_CONNECTOR_1, &Connector, sizeof (Connector), TRUE);
@@ -508,5 +534,14 @@ MondrianPrepareUsbTypeC (
   }
 
   Print (L"UCSI %04x: %s, partner %u\r\n", mUcsiVersion, Role, Connector >> UCSI_PARTNER_SHIFT);
+
+  if (HandoffToWinPe && mConnectorNotifications) {
+    // WinPE has no PMIC GLINK client to acknowledge connector changes after
+    // ExitBootServices. Leave connector policy with the PPM and mask events.
+    Status = SetConnectorNotifications (FALSE);
+    Print (L"UCSI WinPE handoff: %r\r\n", Status);
+    return Status;
+  }
+
   return EFI_SUCCESS;
 }
