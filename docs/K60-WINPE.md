@@ -270,15 +270,30 @@ K60 竖屏上的选择框等比例放大并居中，以便直接阅读和拍摄�
 
 2026-12-11，`boot_b` 上的固件 `62e9653` 已实测将 USB 扫描文字按内容宽度放大并居中，
 电源键可返回原生菜单。扫描报告 `No Media`，两个端口均显示 `no device`。
-在 `No Media` 页按音量加可打开 ADSP 详情，详情页待实机验证。
+该版进入 ADSP 详情后卡住。2026-12-12，`bf491fa` 已实测放大详情，电源键可返回菜单。
+详情报告 `Shared memory: Success`、`SMP2P RX/TX: 0/0`、`slave-kernel: Not Found`。
+GLINK 描述符、发送队列、接收队列为 `32/16384/0` 字节，两个 modem 分区均有文件系统句柄。
 
 实测的 Ventoy `VTOYEFI` 分区含 ARM64 `BOOTAA64.EFI`。K60 的 xHCI 已启动，两个根端口
 报告 `PORTSC=000002A0`，电源位为 1、连接位为 0，USB 存储枚举为 0。
 同一个 OTG 转接头接鼠标时指示灯不亮，读卡器保持接入重启后仍报告 `No Media`。
 固件 `a53d296` 实测在主 SPMI 仲裁器上找不到 PM8350B 的 `315`、`313` 和 `311` 三个 PPID。
-K60 原厂设备树将 UCSI 接到 ADSP 的 `PMIC_RTR_ADSP_APPS`，`linux-mondrian` 同样使用 PMIC GLINK。
-ADSP 详情页会核对 SMP2P 和 GLINK 共享内存项，并只读探测 `modem_a` / `modem_b`
-里的 `\image\adsp.mdt`。USB 启动仍待实机通过。
-[K60 Type-C 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian.dts#L43) ·
-[同 SoC 的 ADSP 实现](https://github.com/AGXMX666/UniXNU-pong/blob/ffdad781cb16b42a1fb5c984f77998253b821d8c/drivers/PongPower/PongAdsp.cpp)
+板级内核 `linux-mondrian`（`5655859`）由 remoteproc 通过 PAS 1 加载
+`qcom/mondrian/adsp.mdt`。PMIC GLINK 等待 `PMIC_RTR_ADSP_APPS` 和
+`msm/adsp/charger_pd` 就绪，再由 UCSI 依据连接器状态通知 DWC3 切换数据角色。
+[K60 Type-C 连接器](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian.dts#L43) ·
+[PMIC GLINK](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/soc/qcom/pmic_glink.c#L213) ·
+[UCSI 数据角色](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/usb/typec/ucsi/ucsi.c#L1329)
+
+Linux 配置 DWC3 使用 USB 2.0 High-Speed 和 UTMI 时钟。eUSB2 PHY 通过 I²C 5 上的
+PTN3222 中继器连接 USB-C。驱动开启中继器的本地电源，然后释放 PM8350C GPIO7 上的复位。
+[USB PHY 与 PTN3222](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L114) ·
+[PTN3222 驱动](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/phy/phy-nxp-ptn3222.c#L23)
+
+`104f82a` 在手动 USB 重扫时按 GPT 的活动槽选择 modem 分区，只读加载
+`\image\adsp.mdt` 及其分段。按 K60 的预留区、AOSS、RPMh 和 SMP2P 配置调用 PAS 1
+验签启动，再等待 `slave-kernel` 的 ready 位。镜像已通过构建与校验。ADSP 启动、Type-C
+VBUS 和 Ventoy 启动项均待实机验证。
+[同 SoC 的 ADSP 启动顺序](https://github.com/AGXMX666/UniXNU-pong/blob/ffdad781cb16b42a1fb5c984f77998253b821d8c/drivers/PongPower/PongAdsp.cpp#L522) ·
+[K60 ADSP 预留区](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-memory.dtsi#L40) ·
 [Ventoy 支持的 UEFI 架构](https://ventoy.net/en/faq.html)
