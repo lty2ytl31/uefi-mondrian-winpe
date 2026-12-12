@@ -566,3 +566,22 @@ Mu_Basecore `6f805f26a4` 的 `MdeModulePkg/Library/UefiBootManagerLib/BmBoot.c`
 拔下整个 Type-C 转接头并插回，鼠标指针两次均能恢复移动。此前同一份 PE 配合
 `d778215` 只能恢复 USB-A 端拔插。此次验证覆盖这只鼠标和转接头，未采集 VBUS
 电压或 PE 运行时的 GLINK 消息，无法据此确定底层故障原因。
+
+#### 交接版固件写入记录
+
+2026-12-12，临时启动验证后，用户指定仅更新 `boot_b`。写入前确认只有一台
+`mondrian` 处于 bootloader Fastboot，活动槽为 B，设备已解锁且电量检查通过。
+使用上一节实测的同一份 496 KiB 镜像，本地文件在写入前后均通过 SHA-256 校验。
+Fastboot 对发送、写入 `boot_b` 和重启均返回 `OKAY`。未写 A 槽或 `userdata`，
+未执行 `set_active`。设备不支持 `fetch`，未从手机回读分区。
+
+写入前后均为 B 槽，`slot-retry-count:b` 从 5 恢复为 7，`slot-successful:b` 为
+`no`。这是重启前的读数。后续反复启动可能消耗重试次数，进入 Fastboot 后应重新查询。
+[Android A/B 启动流程](https://source.android.com/docs/core/architecture/bootloader/updating)
+与本地日志 `out/winpe-performance/usb-handoff/install-boot-b/` 可用于核对。
+
+从分区重启后，用户确认 UEFI 菜单后插 Ventoy 读卡器和重插整个转接头均自动
+出现 `USB boot`。换上鼠标直接进入 PE，初始能移动，整头重插后失效。
+另一次重启时先不接 OTG，进入菜单才接鼠标，跳过读卡器和手动扫描，
+进 PE 首次整头重插即失效、灯不亮。此次未取得空闲两分钟后的独立测试结果。
+同一镜像临时启动时的两次成功未能在写入后复现，暂不能认定交接改动解决了问题。

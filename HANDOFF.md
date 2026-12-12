@@ -1,15 +1,15 @@
 # Redmi K60 UEFI 接手说明
 
 本仓库维护 Redmi K60（`mondrian`，SM8475）的 EDK II / Mu-Silicium 固件与 BootShim。
-当前工作是完善 ARM64 WinPE 的设备支持，之后再进行 Windows 11 安装。WinPE 源码基于
-已归档的原项目，发布在公开仓库的 `main`。
+当前工作是完善 ARM64 WinPE 的设备支持，之后再进行 Windows 11 安装。已安装的交接版
+源码见 [fix/k60-winpe-ucsi-handoff](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/fix/k60-winpe-ucsi-handoff)。
 [WinPE 仓库](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/main) ·
 [原项目](https://github.com/Emilelu/uefi-mondrian)
 
 ## 实机状态（2026-12-12）
 
-- 当前 `boot_b` 为 `d778215` 八核 Type-C 重插测试版，`userdata` 为完整的
-  **BYDJ PE V4.0.3** 常亮版。Fastboot 确认两处写入和重启成功。该 PE 基于
+- 当前 `boot_b` 为 `f0aac84` 八核 Type-C 通知交接版，`userdata` 保留完整的
+  **BYDJ PE V4.0.3** 常亮版。最后一次只写入 `boot_b`，Fastboot 确认写入和重启成功。该 PE 基于
   Windows 11 26H1 ARM64（28000.1450），启动卷位于 `userdata`，是逻辑扇区为 4096 字节的
   960 MiB FAT32 卷。
 - UEFI 已实测只读枚举 UFS LUN 0–5，并通过六个 LUN 的主备 GPT CRC 校验。
@@ -24,9 +24,11 @@
   跳过手动扫描直接进内置 PE，鼠标初始可移动，只拔插鼠标 USB-A 能恢复。
   拔插整个转接头后鼠标灯不亮、指针失效，桌面时钟继续走。空闲观察时屏幕保持亮着。
   [自动识别与重插记录](docs/K60-WINPE.md#type-c-重插与常亮版实测)
-- `f0aac84` 是单独的八核交接测试版，仅通过 `fastboot boot` 临时加载。
-  启动前 B 槽剩余重试次数为 5。Fastboot 报告 `Booting OKAY`，未改动已安装镜像。
-  进入常亮版 PE 后，用户连续两次拔插整个 Type-C 转接头，鼠标均恢复移动。
+- `f0aac84` 先通过 `fastboot boot` 临时加载。进入常亮版 PE 后，用户连续两次
+  拔插整个 Type-C 转接头，鼠标均恢复移动。随后经用户授权将同一镜像写入 `boot_b`。
+  重启前 B 槽剩余重试次数为 7，`slot-successful:b` 仍为 `no`。
+  写入后实测 UEFI 读卡器后插和整头重插均自动出现启动项。但 PE 桌面鼠标整头重插
+  再次失败。另一次重启后直接接鼠标、跳过读卡器和手动扫描，首次重插仍失败。
   [PE 通知交接实验](docs/K60-WINPE.md#内置-pe-的-type-c-通知交接实验)
 - OTG 固件沿用 ABL 的电源和时钟配置，重新初始化 eUSB2 PHY 后将 DWC3 切换为主机，
   并在 USB DMA 就绪后发布 `PNP0D10` SSDT。
@@ -55,8 +57,8 @@
 
 ## 下一轮验证
 
-- `f0aac84` 已通过 PE 桌面鼠标两次整头重插。仍需验证该版 UEFI 的 Ventoy 读卡器
-  后插和重插。使用 `d778215` 时，在 PE 中应保留转接头，只拔插鼠标。
+- 区分 Fastboot 临时启动与从分区启动的 USB 初始状态。仅调整 UCSI 通知不能稳定
+  恢复 PE 中的整头重插。已验证的临时用法是在 `d778215` 的 PE 中只拔插 USB-A 端。
 - 八核 PE 空闲后曾黑屏，按电源键无法唤醒，OTG 无响应。原版设置 5 分钟熄屏，
   实际发生时间未知。将熄屏时间设为 60 秒后，用户报告桌面加载完成约 1 分钟后黑屏。
   常亮版还需观察更长时间，不能据黑屏推断系统已经休眠。
@@ -66,14 +68,15 @@
 
 ## 构建与本地镜像
 
-- 当前固件位于 `out/winpe-performance/usb-attach/k60-winpe-8cpu.img`，
+- 当前固件位于 `out/winpe-performance/usb-handoff/k60-winpe-8cpu.img`，
   内置 PE 镜像位于 `out/winpe-performance/display-on/k60-bydj-pe-v4.0.3-display-on-userdata.fat`。
-  刷写前后查询和重启日志位于 `out/winpe-performance/usb-attach/install-display-on/`。
-  [本版写入记录](docs/K60-WINPE.md#type-c-重插与常亮版实测) ·
-  [上一版写入记录](docs/K60-WINPE.md#八核自动扫描与-1-分钟熄屏版写入记录)
-- 交接测试镜像为 `out/winpe-performance/usb-handoff/k60-winpe-8cpu.img`，
   离线验证、测试和临时启动日志位于 `out/winpe-performance/usb-handoff/8cpu/`。
-- 八核临时启动使用 `out/winpe-performance/k60-winpe-8cpu.img`，配置为
+  本次刷写前后查询和重启日志位于 `out/winpe-performance/usb-handoff/install-boot-b/`。
+  [交接版写入记录](docs/K60-WINPE.md#交接版固件写入记录) ·
+  [上一版固件与常亮版 PE](docs/K60-WINPE.md#type-c-重插与常亮版实测)
+- 上一版固件保存在 `out/winpe-performance/usb-attach/k60-winpe-8cpu.img`。
+  当时的常亮版 PE 和固件写入日志位于 `out/winpe-performance/usb-attach/install-display-on/`。
+- 首次八核临时启动使用 `out/winpe-performance/k60-winpe-8cpu.img`，配置为
   `MONDRIAN_WINPE_CPUS=8`，保留完整 BYDJ PE。校验和文件与镜像同目录，
   启动日志和 ACPI 回读结果见 `out/winpe-performance/8cpu/`。
   [八核测试记录](docs/K60-WINPE.md#完整-bydj-pe-v403-的八核测试)
