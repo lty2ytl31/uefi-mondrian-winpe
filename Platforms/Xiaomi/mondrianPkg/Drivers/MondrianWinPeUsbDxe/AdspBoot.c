@@ -80,7 +80,7 @@ AdspPasCall (
     return EFI_SUCCESS;
   }
 
-  Print (L"ADSP PAS %02x: %d/%d\r\n", Command, (INT32)Args.Arg0, (INT32)Args.Arg1);
+  USB_REPORT (L"ADSP PAS %02x: %d/%d\r\n", Command, (INT32)Args.Arg0, (INT32)Args.Arg1);
   return EFI_DEVICE_ERROR;
 }
 
@@ -251,6 +251,6 @@ MondrianStartAdsp (
     mStartStatus = StartAdspFromUfs ();
   }
 
-  Print (L"ADSP %s: %r\r\n", mStage, mStartStatus);
+  USB_REPORT (L"ADSP %s: %r\r\n", mStage, mStartStatus);
   return mStartStatus;
 }

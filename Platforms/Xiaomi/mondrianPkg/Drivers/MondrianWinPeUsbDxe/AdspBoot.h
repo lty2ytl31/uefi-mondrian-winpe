@@ -9,6 +9,10 @@
 
 #include <Uefi.h>
 
+// Only the explicit diagnostic action owns the console.
+extern BOOLEAN  gMondrianUsbDiagnostics;
+#define USB_REPORT(...)  do { if (gMondrianUsbDiagnostics) { Print (__VA_ARGS__); } } while (FALSE)
+
 typedef struct {
   EFI_PHYSICAL_ADDRESS  Address;
   UINTN                 Size;
@@ -44,6 +48,11 @@ MondrianStartAdsp (
 
 EFI_STATUS
 MondrianPrepareUsbTypeC (
+  IN BOOLEAN  WaitForAttach
+  );
+
+VOID
+MondrianPollUsbTypeC (
   VOID
   );
 

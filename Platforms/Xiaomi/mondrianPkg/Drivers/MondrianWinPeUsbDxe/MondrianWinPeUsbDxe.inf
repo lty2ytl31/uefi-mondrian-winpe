@@ -32,6 +32,7 @@
   ArmSmmuDetachLib
   BaseLib
   BaseMemoryLib
+  DebugLib
   DevicePathLib
   DmaLib
   DxeServicesLib
@@ -57,6 +58,7 @@
 [Protocols]
   gEdkiiPlatformBootManagerProtocolGuid
   gEfiAcpiTableProtocolGuid
+  gEfiBlockIoProtocolGuid
   gEfiPartitionInfoProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
   gEfiUsb2HcProtocolGuid

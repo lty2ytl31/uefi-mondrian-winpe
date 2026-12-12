@@ -7,6 +7,8 @@
 #include <PiDxe.h>
 
 #include <Library/ArmSmmuDetachLib.h>
+#include <Library/BaseMemoryLib.h>
+#include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/DxeServicesLib.h>
 #include <Library/FileHandleLib.h>
@@ -20,6 +22,7 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Protocol/AcpiTable.h>
+#include <Protocol/BlockIo.h>
 #include <Protocol/MondrianUsbHost.h>
 #include <Protocol/PlatformBootManager.h>
 #include <Protocol/SimpleFileSystem.h>
@@ -164,6 +167,7 @@ STATIC BOOLEAN     mHostReady;
 STATIC EFI_HANDLE  mController;
 STATIC EFI_STATUS  mRepeaterStatus;
 STATIC EFI_STATUS  mPhyStatus;
+BOOLEAN            gMondrianUsbDiagnostics;
 
 STATIC
 EFI_STATUS
@@ -205,7 +209,7 @@ PrepareUsbClocks (
   Power = MmioRead32 (GCC_USB30_PRIM_GDSCR);
   Reset = MmioRead32 (GCC_USB30_PRIM_BCR);
   if (((Power & GCC_GDSC_POWER_ON) == 0) || ((Reset & GCC_BLOCK_RESET) != 0)) {
-    Print (L"K60 USB power: GDSCR %08x, BCR %08x\r\n", Power, Reset);
+    USB_REPORT (L"K60 USB power: GDSCR %08x, BCR %08x\r\n", Power, Reset);
     return EFI_NOT_READY;
   }
 
@@ -215,7 +219,7 @@ PrepareUsbClocks (
     }
 
     if (EFI_ERROR (WaitForRegister (Branches[Index], GCC_BRANCH_OFF, 0))) {
-      Print (L"K60 USB clock %08x did not start.\r\n", (UINT32)Branches[Index]);
+      USB_REPORT (L"K60 USB clock %08x did not start.\r\n", (UINT32)Branches[Index]);
       return EFI_TIMEOUT;
     }
   }
@@ -420,14 +424,14 @@ StartUsbHost (
   UINT32      Mode;
 
   Status = PrepareUsbClocks ();
-  Print (L"K60 USB clocks: %r\r\n", Status);
+  USB_REPORT (L"K60 USB clocks: %r\r\n", Status);
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
   Id   = MmioRead32 (DWC3_GSNPSID) >> 16;
   Mode = MmioRead32 (DWC3_GSTS) & DWC3_CURRENT_MODE_MASK;
-  Print (L"K60 DWC3: ID %04x, mode %u\r\n", Id, Mode);
+  USB_REPORT (L"K60 DWC3: ID %04x, mode %u\r\n", Id, Mode);
   if ((Id != DWC3_ID_USB3) && (Id != DWC3_ID_USB31) && (Id != DWC3_ID_USB32)) {
     return EFI_UNSUPPORTED;
   }
@@ -435,7 +439,7 @@ StartUsbHost (
   if (Mode == DWC3_CURRENT_MODE_DEVICE) {
     Status = HaltDwc3Device ();
     if (EFI_ERROR (Status)) {
-      Print (L"K60 USB device stop: %r\r\n", Status);
+      USB_REPORT (L"K60 USB device stop: %r\r\n", Status);
       return Status;
     }
   } else if (Mode == DWC3_CURRENT_MODE_HOST) {
@@ -473,7 +477,7 @@ StartUsbHost (
   mRepeaterStatus = ResetUsb2Repeater ();
   mPhyStatus      = InitializeUsb2Phy ();
   if (EFI_ERROR (mPhyStatus)) {
-    Print (L"eUSB2 PHY: %r, PTN3222 reset: %r\r\n", mPhyStatus, mRepeaterStatus);
+    USB_REPORT (L"eUSB2 PHY: %r, PTN3222 reset: %r\r\n", mPhyStatus, mRepeaterStatus);
     return mPhyStatus;
   }
 
@@ -529,13 +533,13 @@ PrepareUsbHost (
 
   Capability = 0;
   Status = StartUsbHost (&Capability);
-  Print (L"K60 xHCI handoff: %r (cap %08x)\r\n", Status, Capability);
+  USB_REPORT (L"K60 xHCI handoff: %r (cap %08x)\r\n", Status, Capability);
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
   Status = ArmSmmuSetIdentityStream (USB_DMA_STREAM_ID);
-  Print (L"K60 USB DMA: %r\r\n", Status);
+  USB_REPORT (L"K60 USB DMA: %r\r\n", Status);
   mHostReady = !EFI_ERROR (Status);
   return Status;
 }
@@ -590,42 +594,44 @@ ConnectXhciRootPorts (
 
     gBS->RestoreTPL (OldTpl);
     if (Reset) {
-      Print (L"USB %u reset: %08x -> %08x (%r)\r\n", Index + 1, Before, State, Status);
+      USB_REPORT (L"USB %u reset: %08x -> %08x (%r)\r\n", Index + 1, Before, State, Status);
     }
   }
 
-  // Keep the root hub change flags available for the enumeration timer.
+  // UsbBusDxe continues enumerating on its own 100 ms timer. Only
+  // the manual results page needs to wait for a settled snapshot.
+  if (!gMondrianUsbDiagnostics) {
+    return;
+  }
+
   gBS->Stall (1500000);
-  Print (L"xHCI USBSTS: %08x\r\n", MmioRead32 (Operational + XHCI_USBSTS));
+  USB_REPORT (L"xHCI USBSTS: %08x\r\n", MmioRead32 (Operational + XHCI_USBSTS));
   for (UINT32 Index = 0; Index < Ports; Index++) {
-    Print (L"xHCI port %u PORTSC: %08x\r\n", Index + 1,
+    USB_REPORT (L"xHCI port %u PORTSC: %08x\r\n", Index + 1,
            MmioRead32 (DWC3_BASE + FirstPort + Index * XHCI_PORTSC_STRIDE));
   }
 }
 
 STATIC
 EFI_STATUS
-EFIAPI
-GetUsbController (
-  IN  MONDRIAN_USB_HOST_PROTOCOL  *This,
-  OUT EFI_HANDLE                  *Controller
+ConnectUsbController (
+  VOID
   )
 {
   EFI_USB2_HC_PROTOCOL  *Usb2Host;
   EFI_STATUS            Status;
 
-  *Controller = NULL;
   // The K60 charger firmware owns Type-C VBUS. USB enumeration can also
   // succeed with an externally powered connection, so keep probing on error.
   if (!EFI_ERROR (MondrianStartAdsp ())) {
-    MondrianPrepareUsbTypeC ();
+    MondrianPrepareUsbTypeC (gMondrianUsbDiagnostics);
   }
 
   Status = PrepareUsbHost ();
   if (EFI_ERROR (Status)) {
     return Status;
   }
-  Print (L"eUSB2 PHY: %r, PTN3222 reset: %r\r\n", mPhyStatus, mRepeaterStatus);
+  USB_REPORT (L"eUSB2 PHY: %r, PTN3222 reset: %r\r\n", mPhyStatus, mRepeaterStatus);
 
   if (mController == NULL) {
     Status = RegisterNonDiscoverableMmioDevice (
@@ -650,11 +656,156 @@ GetUsbController (
   }
 
   ConnectXhciRootPorts (Usb2Host);
-  *Controller = mController;
   return EFI_SUCCESS;
 }
 
-STATIC MONDRIAN_USB_HOST_PROTOCOL  mUsbHost = { GetUsbController };
+STATIC
+EFI_STATUS
+EFIAPI
+GetUsbController (
+  IN  MONDRIAN_USB_HOST_PROTOCOL  *This,
+  OUT EFI_HANDLE                  *Controller
+  )
+{
+  EFI_STATUS  Status;
+
+  gMondrianUsbDiagnostics = TRUE;
+  Status = ConnectUsbController ();
+  gMondrianUsbDiagnostics = FALSE;
+  *Controller = EFI_ERROR (Status) ? NULL : mController;
+  return Status;
+}
+
+typedef struct {
+  EFI_HANDLE  Handle;
+  UINT32      MediaId;
+  BOOLEAN     Present;
+  BOOLEAN     FileSystem;
+} USB_MEDIA_STATE;
+
+STATIC USB_MEDIA_STATE  *mUsbMedia;
+STATIC UINTN            mUsbMediaCount;
+
+STATIC
+BOOLEAN
+EFIAPI
+PollUsbMenu (
+  IN MONDRIAN_USB_HOST_PROTOCOL  *This
+  )
+{
+  STATIC BOOLEAN   Attempted;
+  EFI_HANDLE       *Handles;
+  UINTN            Count;
+  UINTN            Used;
+  USB_MEDIA_STATE  *Media;
+  EFI_STATUS       Status;
+  BOOLEAN          Changed;
+
+  // Never retry a failed hardware bring-up on every timer tick. The
+  // explicit rescan action can still recover and populate mController.
+  if (!Attempted) {
+    Attempted = TRUE;
+    if (EFI_ERROR (ConnectUsbController ())) {
+      return FALSE;
+    }
+  }
+
+  MondrianPollUsbTypeC ();
+  if (mController == NULL) {
+    return FALSE;
+  }
+
+  Handles = NULL;
+  Count   = 0;
+  Status  = gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Handles);
+  if (Status == EFI_NOT_FOUND) {
+    Count = 0;
+  } else if (EFI_ERROR (Status)) {
+    return FALSE;
+  }
+
+  Changed = FALSE;
+  Used    = 0;
+  Media   = NULL;
+  for (UINTN Index = 0; Index < Count; Index++) {
+    EFI_DEVICE_PATH_PROTOCOL  *Path;
+    EFI_HANDLE                Host;
+    EFI_BLOCK_IO_PROTOCOL     *Io;
+    UINTN                     Old;
+
+    Path = DevicePathFromHandle (Handles[Index]);
+    if ((Path == NULL) ||
+        EFI_ERROR (gBS->LocateDevicePath (&gEfiUsb2HcProtocolGuid, &Path, &Host)) ||
+        (Host != mController) ||
+        EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiBlockIoProtocolGuid, (VOID **)&Io))) {
+      continue;
+    }
+
+    if (Media == NULL) {
+      Media = AllocateZeroPool (Count * sizeof (*Media));
+      if (Media == NULL) {
+        FreePool (Handles);
+        return FALSE;
+      }
+    }
+
+    for (Old = 0; Old < mUsbMediaCount; Old++) {
+      if (mUsbMedia[Old].Handle == Handles[Index]) {
+        break;
+      }
+    }
+
+    // Probe a newly attached reader once, including each LUN. Do not
+    // continuously issue TEST UNIT READY to empty slots or internal UFS.
+    if (!Io->Media->LogicalPartition && (Old == mUsbMediaCount)) {
+      if (Io->Media->RemovableMedia) {
+        UINT8  Buffer;
+
+        // A media change can reinstall Block I/O or remove this handle.
+        Io->ReadBlocks (Io, Io->Media->MediaId, 0, 0, &Buffer);
+        if (EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiBlockIoProtocolGuid, (VOID **)&Io))) {
+          continue;
+        }
+      }
+
+      if (Io->Media->MediaPresent) {
+        gBS->ConnectController (Handles[Index], NULL, NULL, TRUE);
+        if (EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiBlockIoProtocolGuid, (VOID **)&Io))) {
+          continue;
+        }
+      }
+    }
+
+    Media[Used].Handle     = Handles[Index];
+    Media[Used].MediaId    = Io->Media->MediaId;
+    Media[Used].Present    = Io->Media->MediaPresent;
+    Media[Used].FileSystem = !EFI_ERROR (gBS->OpenProtocol (
+                                      Handles[Index], &gEfiSimpleFileSystemProtocolGuid, NULL,
+                                      gImageHandle, NULL, EFI_OPEN_PROTOCOL_TEST_PROTOCOL
+                                      ));
+    // LocateHandleBuffer does not guarantee a stable order across calls.
+    if ((Old == mUsbMediaCount) || (CompareMem (&Media[Used], &mUsbMedia[Old], sizeof (*Media)) != 0)) {
+      Changed = TRUE;
+    }
+
+    Used++;
+  }
+
+  if (Handles != NULL) {
+    FreePool (Handles);
+  }
+
+  Changed = Changed || (Used != mUsbMediaCount);
+  if (mUsbMedia != NULL) {
+    FreePool (mUsbMedia);
+  }
+
+  mUsbMedia      = Media;
+  mUsbMediaCount = Used;
+  return Changed;
+}
+
+STATIC MONDRIAN_USB_HOST_PROTOCOL  mUsbHost = { GetUsbController, PollUsbMenu };
 
 STATIC
 BOOLEAN
@@ -793,11 +944,11 @@ PrepareWinPeUsb (
   Status = PrepareUsbHost ();
   if (!EFI_ERROR (Status)) {
     Status = PublishUsbSsdt ();
-    Print (L"K60 USB ACPI: %r\r\n", Status);
   }
 
-  // Allow the handoff result to be photographed before Windows draws over it.
-  gBS->Stall (4000000);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "K60 USB handoff: %r\n", Status));
+  }
 }
 
 EFI_STATUS

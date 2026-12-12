@@ -1,5 +1,5 @@
 /** @file
-  On-demand USB host initialization for the K60 boot menu.
+  USB host initialization and removable media monitoring for the K60 boot menu.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -16,8 +16,17 @@ EFI_STATUS
   OUT EFI_HANDLE                  *Controller
   );
 
+// Call from the menu's TPL_APPLICATION loop. The first call connects the
+// controller. TRUE means the list of bootable volumes should be refreshed.
+typedef
+BOOLEAN
+(EFIAPI *MONDRIAN_USB_HOST_POLL)(
+  IN MONDRIAN_USB_HOST_PROTOCOL  *This
+  );
+
 struct _MONDRIAN_USB_HOST_PROTOCOL {
   MONDRIAN_USB_HOST_GET_CONTROLLER  GetController;
+  MONDRIAN_USB_HOST_POLL            Poll;
 };
 
 extern EFI_GUID  gMondrianUsbHostProtocolGuid;

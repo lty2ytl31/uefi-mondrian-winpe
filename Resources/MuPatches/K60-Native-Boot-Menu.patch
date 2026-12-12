@@ -1,17 +1,42 @@
 diff --git a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
-index 5bba6ea816..5a287c633b 100644
+index 5bba6ea816..fe5ad59c31 100644
 --- a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
 +++ b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
-@@ -7,6 +7,8 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+@@ -7,6 +7,9 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
  **/
  
  #include "BootManagerMenu.h"
 +#include <Library/BaseLib.h>
 +#include <Library/ConsoleScaleLib.h>
++#include <Protocol/MondrianUsbHost.h>
  
  EFI_HII_HANDLE  gStringPackHandle;
  
-@@ -572,7 +574,8 @@ BootMenuSelectItem (
+@@ -380,7 +383,9 @@ InitializeBootMenuData (
+ 
+   BootMenuData->TitleToken[0] = STRING_TOKEN (STR_BOOT_POPUP_MENU_TITLE_STRING);
+   BootMenuData->PtrTokens     = AllocateZeroPool (BootOptionCount * sizeof (EFI_STRING_ID));
+-  ASSERT (BootMenuData->PtrTokens != NULL);
++  if (BootMenuData->PtrTokens == NULL) {
++    return EFI_OUT_OF_RESOURCES;
++  }
+ 
+   //
+   // Skip boot option which created by BootNext Variable
+@@ -403,6 +408,12 @@ InitializeBootMenuData (
+   BootMenuData->HelpToken[0] = STRING_TOKEN (STR_BOOT_POPUP_MENU_HELP1_STRING);
+   BootMenuData->HelpToken[1] = STRING_TOKEN (STR_BOOT_POPUP_MENU_HELP2_STRING);
+   BootMenuData->HelpToken[2] = STRING_TOKEN (STR_BOOT_POPUP_MENU_HELP3_STRING);
++  if (StrIndex == 0) {
++    FreePool (BootMenuData->PtrTokens);
++    BootMenuData->PtrTokens = NULL;
++    return EFI_NOT_FOUND;
++  }
++
+   InitializeBootMenuScreen (BootMenuData);
+   BootMenuData->SelectItem = 0;
+   return EFI_SUCCESS;
+@@ -572,7 +583,8 @@ BootMenuSelectItem (
  **/
  EFI_STATUS
  DrawBootPopupMenu (
@@ -21,7 +46,7 @@ index 5bba6ea816..5a287c633b 100644
    )
  {
    EFI_STRING  String;
-@@ -722,6 +725,10 @@ DrawBootPopupMenu (
+@@ -722,6 +734,10 @@ DrawBootPopupMenu (
    // Print Selected item
    //
    BootMenuSelectItem (BootMenuData->SelectItem, BootMenuData);
@@ -32,7 +57,7 @@ index 5bba6ea816..5a287c633b 100644
    return EFI_SUCCESS;
  }
  
-@@ -976,6 +983,86 @@ BdsSetConsoleMode (
+@@ -976,6 +992,117 @@ BdsSetConsoleMode (
    return EFI_SUCCESS;
  }
  
@@ -100,30 +125,64 @@ index 5bba6ea816..5a287c633b 100644
 +  IN OUT BOOT_MENU_POPUP_DATA          *BootMenuData
 +  )
 +{
++  EFI_BOOT_MANAGER_LOAD_OPTION  *NewOptions;
++  UINTN                         NewCount;
++  UINTN                         Visible;
++  INTN                          Matching;
++  EFI_STATUS                    Status;
++
++  EfiBootManagerRefreshAllBootOption ();
++  NewOptions = EfiBootManagerGetLoadOptions (&NewCount, LoadOptionTypeBoot);
++  if (NewOptions == NULL) {
++    return EFI_NOT_FOUND;
++  }
++
++  PlaceK60UsbOptionsAfterRescan (NewOptions, NewCount);
++  // Match the full option while both arrays are live. A removed USB
++  // entry must not shift the highlight onto Power off or Restart.
++  Visible  = 0;
++  Matching = -1;
++  for (UINTN Index = 0; Index < *BootOptionCount; Index++) {
++    if (!IgnoreBootOption (&(*BootOptions)[Index]) && (Visible++ == BootMenuData->SelectItem)) {
++      Matching = EfiBootManagerFindLoadOption (&(*BootOptions)[Index], NewOptions, NewCount);
++      break;
++    }
++  }
++
 +  FreePool (BootMenuData->PtrTokens);
 +  BootMenuData->PtrTokens = NULL;
 +  EfiBootManagerFreeLoadOptions (*BootOptions, *BootOptionCount);
++  *BootOptions     = NewOptions;
++  *BootOptionCount = NewCount;
 +  HiiRemovePackages (gStringPackHandle);
 +  gStringPackHandle = HiiAddPackages (&gEfiCallerIdGuid, ImageHandle, BootManagerMenuAppStrings, NULL);
-+
-+  EfiBootManagerRefreshAllBootOption ();
-+  *BootOptions = EfiBootManagerGetLoadOptions (BootOptionCount, LoadOptionTypeBoot);
 +  if (gStringPackHandle == NULL) {
 +    return EFI_OUT_OF_RESOURCES;
 +  }
 +
-+  PlaceK60UsbOptionsAfterRescan (*BootOptions, *BootOptionCount);
-+  return InitializeBootMenuData (*BootOptions, *BootOptionCount, BootMenuData);
++  Status = InitializeBootMenuData (NewOptions, NewCount, BootMenuData);
++  if (!EFI_ERROR (Status) && (Matching >= 0) && !IgnoreBootOption (&NewOptions[Matching])) {
++    for (INTN Index = 0; Index < Matching; Index++) {
++      if (!IgnoreBootOption (&NewOptions[Index])) {
++        BootMenuData->SelectItem++;
++      }
++    }
++  }
++
++  return Status;
 +}
 +
  /**
    Display the boot popup menu and allow user select boot item.
  
-@@ -1006,6 +1093,11 @@ BootManagerMenuEntry (
+@@ -1006,6 +1133,14 @@ BootManagerMenuEntry (
    EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *SimpleTextOut;
    UINTN                            BootTextColumn;
    UINTN                            BootTextRow;
-+  EFI_EVENT                        WaitEvents[2];
++  EFI_EVENT                        WaitEvents[3];
++  UINTN                            WaitCount;
++  EFI_EVENT                        UsbTimer;
++  MONDRIAN_USB_HOST_PROTOCOL       *UsbHost;
 +  EFI_EVENT                        Timer;
 +  BOOLEAN                          RefreshOnReturn;
 +  UINTN                            DefaultNumber;
@@ -131,11 +190,25 @@ index 5bba6ea816..5a287c633b 100644
  
    //
    // Set Logo status invalid when boot manager menu is launched
-@@ -1095,6 +1187,11 @@ BootManagerMenuEntry (
+@@ -1031,6 +1166,14 @@ BootManagerMenuEntry (
+   // Connect all prior to entering the platform setup menu.
+   //
+   EfiBootManagerConnectAll ();
++  RefreshOnReturn = GetK60DefaultOption (ImageHandle, &DefaultNumber);
++  UsbHost         = NULL;
++  if (RefreshOnReturn &&
++      !EFI_ERROR (gBS->LocateProtocol (&gMondrianUsbHostProtocolGuid, NULL, (VOID **)&UsbHost))) {
++    // Connect xHCI before the first boot-option snapshot, not in a timer callback.
++    UsbHost->Poll (UsbHost);
++  }
++
+   EfiBootManagerRefreshAllBootOption ();
+ 
+   BootOption = EfiBootManagerGetLoadOptions (&BootOptionCount, LoadOptionTypeBoot);
+@@ -1095,36 +1238,126 @@ BootManagerMenuEntry (
    //
    // Initialize Boot menu data
    //
-+  RefreshOnReturn = GetK60DefaultOption (ImageHandle, &DefaultNumber);
 +  if (RefreshOnReturn) {
 +    PlaceK60UsbOptionsAfterRescan (BootOption, BootOptionCount);
 +  }
@@ -143,30 +216,33 @@ index 5bba6ea816..5a287c633b 100644
    Status = InitializeBootMenuData (BootOption, BootOptionCount, &BootMenuData);
    if (EFI_ERROR (Status)) {
      DEBUG ((DEBUG_ERROR, "%a Failed InitializeBootMenuData %r\n", __func__, Status));
-@@ -1104,27 +1201,77 @@ BootManagerMenuEntry (
+-    return EFI_NOT_FOUND;
++    EfiBootManagerFreeLoadOptions (BootOption, BootOptionCount);
++    HiiRemovePackages (gStringPackHandle);
++    return Status;
+   }
+ 
    //
    // According to boot menu data to draw boot popup menu
    //
 -  DrawBootPopupMenu (&BootMenuData);
 +  DrawBootPopupMenu (&BootMenuData, RefreshOnReturn);
 +
-+  Timer           = NULL;
-+  DefaultOption   = NULL;
-+  if (RefreshOnReturn) {
-+    for (Index = 0; Index < BootOptionCount; Index++) {
-+      if ((BootOption[Index].OptionNumber == DefaultNumber) && !IgnoreBootOption (&BootOption[Index])) {
-+        DefaultOption = &BootOption[Index];
-+        break;
-+      }
++  Timer    = NULL;
++  UsbTimer = NULL;
++  if (RefreshOnReturn && (DefaultNumber != LoadOptionNumberUnassigned) &&
++      !EFI_ERROR (gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, NULL, NULL, &Timer))) {
++    if (EFI_ERROR (gBS->SetTimer (Timer, TimerRelative, EFI_TIMER_PERIOD_SECONDS (5)))) {
++      gBS->CloseEvent (Timer);
++      Timer = NULL;
 +    }
++  }
 +
-+    if ((DefaultOption != NULL) &&
-+        !EFI_ERROR (gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, NULL, NULL, &Timer))) {
-+      Status = gBS->SetTimer (Timer, TimerRelative, EFI_TIMER_PERIOD_SECONDS (5));
-+      if (EFI_ERROR (Status)) {
-+        gBS->CloseEvent (Timer);
-+        Timer = NULL;
-+      }
++  if ((UsbHost != NULL) &&
++      !EFI_ERROR (gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, NULL, NULL, &UsbTimer))) {
++    if (EFI_ERROR (gBS->SetTimer (UsbTimer, TimerPeriodic, EFI_TIMER_PERIOD_MILLISECONDS (500)))) {
++      gBS->CloseEvent (UsbTimer);
++      UsbTimer = NULL;
 +    }
 +  }
  
@@ -176,16 +252,52 @@ index 5bba6ea816..5a287c633b 100644
    ExitApplication = FALSE;
    while (!ExitApplication) {
 -    gBS->WaitForEvent (1, &gST->ConIn->WaitForKey, &Index);
-+    WaitEvents[0] = gST->ConIn->WaitForKey;
-+    WaitEvents[1] = Timer;
-+    Status = gBS->WaitForEvent ((Timer != NULL) ? 2 : 1, WaitEvents, &Index);
++    WaitCount               = 0;
++    WaitEvents[WaitCount++] = gST->ConIn->WaitForKey;
++    if (Timer != NULL) {
++      WaitEvents[WaitCount++] = Timer;
++    }
++
++    if (UsbTimer != NULL) {
++      WaitEvents[WaitCount++] = UsbTimer;
++    }
++
++    Status = gBS->WaitForEvent (WaitCount, WaitEvents, &Index);
 +    if (EFI_ERROR (Status)) {
 +      break;
 +    }
 +
-+    if (Index == 1) {
++    if (WaitEvents[Index] == UsbTimer) {
++      if (UsbHost->Poll (UsbHost)) {
++        Status = RefreshK60BootMenu (ImageHandle, &BootOption, &BootOptionCount, &BootMenuData);
++        if (EFI_ERROR (Status)) {
++          break;
++        }
++
++        DrawBootPopupMenu (&BootMenuData, TRUE);
++      }
++
++      continue;
++    }
++
++    if (WaitEvents[Index] == Timer) {
 +      gBS->CloseEvent (Timer);
 +      Timer = NULL;
++      // A hotplug refresh may have replaced and freed the original array.
++      DefaultOption = NULL;
++      for (Index = 0; Index < BootOptionCount; Index++) {
++        if ((BootOption[Index].OptionNumber == DefaultNumber) &&
++            (StrCmp (BootOption[Index].Description, L"BYDJ PE") == 0) &&
++            !IgnoreBootOption (&BootOption[Index])) {
++          DefaultOption = &BootOption[Index];
++          break;
++        }
++      }
++
++      if (DefaultOption == NULL) {
++        continue;
++      }
++
 +      gST->ConOut->ClearScreen (gST->ConOut);
 +      BdsSetConsoleMode (FALSE);
 +      EfiBootManagerBoot (DefaultOption);
@@ -223,7 +335,7 @@ index 5bba6ea816..5a287c633b 100644
                break;
  
              case SCAN_ESC:
-@@ -1153,7 +1300,15 @@ BootManagerMenuEntry (
+@@ -1153,7 +1386,15 @@ BootManagerMenuEntry (
            // Back to boot manager menu again, set back to setup resolution
            //
            BdsSetConsoleMode (TRUE);
@@ -240,10 +352,14 @@ index 5bba6ea816..5a287c633b 100644
            break;
  
          default:
-@@ -1162,10 +1317,18 @@ BootManagerMenuEntry (
+@@ -1162,10 +1403,22 @@ BootManagerMenuEntry (
      }
    }
  
++  if (UsbTimer != NULL) {
++    gBS->CloseEvent (UsbTimer);
++  }
++
 +  if (Timer != NULL) {
 +    gBS->CloseEvent (Timer);
 +  }
@@ -262,7 +378,7 @@ index 5bba6ea816..5a287c633b 100644
    return Status;
  }
 diff --git a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf
-index 3dee2480d0..66e0372e86 100644
+index 3dee2480d0..5ed175bbc5 100644
 --- a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf
 +++ b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenuApp.inf
 @@ -32,8 +32,11 @@
@@ -277,9 +393,11 @@ index 3dee2480d0..66e0372e86 100644
    HiiLib
    DebugLib
    UefiLib
-@@ -46,6 +49,7 @@
+@@ -45,7 +48,9 @@
+ [Guids]
  
  [Protocols]
++  gMondrianUsbHostProtocolGuid                 ## SOMETIMES_CONSUMES
    gEfiBootLogoProtocolGuid                      ## SOMETIMES_CONSUMES
 +  gEfiLoadedImageProtocolGuid                   ## CONSUMES
    gEfiLoadedImageDevicePathProtocolGuid         ## CONSUMES

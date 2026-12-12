@@ -314,11 +314,11 @@ MondrianReadAdspFirmware (
 
   Status = OpenActiveModem (&Root, &Slot);
   if (EFI_ERROR (Status)) {
-    Print (L"ADSP active modem: %r\r\n", Status);
+    USB_REPORT (L"ADSP active modem: %r\r\n", Status);
     return Status;
   }
 
-  Print (L"ADSP firmware: modem_%c\r\n", Slot == 0 ? L'a' : L'b');
+  USB_REPORT (L"ADSP firmware: modem_%c\r\n", Slot == 0 ? L'a' : L'b');
   Status = ReadAdspFile (Root, L"\\image\\adsp.mdt", sizeof (ADSP_ELF_HEADER), MDT_MAX_HEADER_SIZE,
                         &Firmware->Metadata, &Firmware->MetadataSize);
   if (EFI_ERROR (Status)) {
@@ -351,7 +351,7 @@ MondrianReadAdspFirmware (
     UnicodeSPrint (Path, sizeof (Path), L"\\image\\adsp.b%02u", Index);
     Status = ReadAdspFile (Root, Path, Programs[Index].FileSize, Programs[Index].FileSize, &Target, NULL);
     if (EFI_ERROR (Status)) {
-      Print (L"ADSP segment b%02u: %r\r\n", Index, Status);
+      USB_REPORT (L"ADSP segment b%02u: %r\r\n", Index, Status);
       break;
     }
   }
