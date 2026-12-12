@@ -18,6 +18,9 @@
 [LibraryClasses]
   PcdLib
 
+[FixedPcd]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHighGiB
+
 [FeaturePcd]
   gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
   gSiliciumPkgTokenSpaceGuid.PcdMondrianUefiUfs
