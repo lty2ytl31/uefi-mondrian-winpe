@@ -24,6 +24,8 @@
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/Usb2HostController.h>
 
+#include "AdspBoot.h"
+
 // linux-mondrian: sm8450.dtsi (usb_1), gcc-sm8450.c (usb30_prim).
 #define GCC_USB30_PRIM_BCR           0x00149000
 #define GCC_USB30_PRIM_GDSCR         0x00149004
@@ -415,6 +417,9 @@ GetUsbController (
   EFI_STATUS            Status;
 
   *Controller = NULL;
+  // The K60 charger firmware owns Type-C VBUS. USB enumeration can also
+  // succeed with an externally powered connection, so keep probing on error.
+  MondrianStartAdsp ();
   Status = PrepareUsbHost ();
   if (EFI_ERROR (Status)) {
     return Status;
