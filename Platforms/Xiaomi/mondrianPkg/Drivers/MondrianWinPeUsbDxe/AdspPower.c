@@ -10,6 +10,7 @@
 #include <Library/IoLib.h>
 #include <Library/MondrianAdspSmemLib.h>
 #include <Library/TimerLib.h>
+#include <Library/UefiLib.h>
 
 #include "AdspBoot.h"
 
@@ -30,17 +31,15 @@
 #define AOSS_SEND_OFFSET    (AOSS_QMP_BASE + 0x38)
 #define AOSS_MSG_SIZE       64
 
-// K60 stock DT: apps_rsc DRV2, TCS offset 0xd00, active TCS 3 and 4.
+// K60 stock DT and linux-mondrian sm8450.dtsi put ACTIVE_TCS first,
+// with three slots. rpmh_probe_tcs_config assigns them indices 0 to 2.
 #define RSC_BASE            0x17A20000
 #define RSC_TCS_BASE        (RSC_BASE + 0xD00)
 #define RSC_TCS_STRIDE      0x2A0
-#define RSC_ACTIVE_TCS      4
-#define RSC_TCS             (RSC_TCS_BASE + RSC_ACTIVE_TCS * RSC_TCS_STRIDE)
-#define RSC_OTHER_TCS       (RSC_TCS - RSC_TCS_STRIDE)
+#define RSC_ACTIVE_COUNT    3
 #define RSC_IRQ_ENABLE      (RSC_TCS_BASE + 0x00)
 #define RSC_IRQ_STATUS      (RSC_TCS_BASE + 0x04)
 #define RSC_IRQ_CLEAR       (RSC_TCS_BASE + 0x08)
-#define RSC_TCS_BIT         BIT4
 #define TCS_WAIT_COMPLETE   0x10
 #define TCS_CONTROL         0x14
 #define TCS_STATUS          0x18
@@ -213,65 +212,119 @@ FindProxyLevel (
 STATIC
 EFI_STATUS
 VoteProxyRail (
-  IN UINT32  Address,
-  IN UINT32  Level
+  IN CONST CHAR8  *Resource,
+  IN UINT32       Address,
+  IN UINT32       Level
   )
 {
+  UINTN   Tcs;
+  UINTN   Candidate;
+  UINT32  TcsBit;
+  UINT32  Control;
   UINT32  Capabilities;
   UINT32  Enabled;
   UINT32  Commands;
   UINT32  Interrupts;
+  UINT32  Reply;
+  BOOLEAN Progress;
+  BOOLEAN Complete;
 
   Capabilities = MmioRead32 (RSC_BASE + 0x0C);
-  Commands = (Capabilities >> 27) & 31;
+  Commands     = (Capabilities >> 27) & 31;
   if ((((MmioRead32 (RSC_BASE) >> 16) & 0xFF) >= 3) ||
-      (((Capabilities >> 12) & 63) < 8) || (Commands == 0)) {
+      (((Capabilities >> 12) & 63) < RSC_ACTIVE_COUNT) || (Commands == 0)) {
     return EFI_UNSUPPORTED;
   }
 
-  if (MmioRead32 (RSC_TCS + TCS_STATUS) == 0) {
-    return EFI_NOT_READY;
-  }
+  Tcs    = 0;
+  TcsBit = 0;
+  for (UINTN Index = 0; Index < RSC_ACTIVE_COUNT; Index++) {
+    Candidate = RSC_TCS_BASE + Index * RSC_TCS_STRIDE;
+    Enabled   = MmioRead32 (Candidate + TCS_CMD_ENABLE);
+    if (MmioRead32 (Candidate + TCS_STATUS) != 0) {
+      if ((Tcs == 0) && (Enabled == 0)) {
+        Tcs    = Candidate;
+        TcsBit = 1U << Index;
+      }
 
-  if (MmioRead32 (RSC_OTHER_TCS + TCS_STATUS) == 0) {
-    Enabled = MmioRead32 (RSC_OTHER_TCS + TCS_CMD_ENABLE);
-    for (UINT32 Index = 0; Index < MIN (Commands, 16U); Index++) {
-      if (((Enabled & (1U << Index)) != 0) &&
-          (MmioRead32 (RSC_OTHER_TCS + TCS_CMD_ADDRESS + Index * TCS_CMD_STRIDE) == Address)) {
+      continue;
+    }
+
+    for (UINT32 Cmd = 0; Cmd < MIN (Commands, 16U); Cmd++) {
+      if (((Enabled & (1U << Cmd)) != 0) &&
+          (MmioRead32 (Candidate + TCS_CMD_ADDRESS + Cmd * TCS_CMD_STRIDE) == Address)) {
         return EFI_NOT_READY;
       }
     }
   }
 
-  // Poll the same active TCS as the same-SoC PongRpmh implementation.
+  if (Tcs == 0) {
+    return EFI_NOT_READY;
+  }
+
+  // Linux __tcs_set_trigger clears the trigger before clearing AMC mode,
+  // and commits the mode register before issuing the next trigger.
+  Control = MmioAnd32 (Tcs + TCS_CONTROL, ~(UINT32)TCS_AMC_TRIGGER);
+  if (!WaitRegister (Tcs + TCS_CONTROL, TCS_AMC_TRIGGER, 0, 1000)) {
+    return EFI_TIMEOUT;
+  }
+
+  MmioWrite32 (Tcs + TCS_CONTROL, Control & ~TCS_AMC_MODE);
+  MmioWrite32 (RSC_IRQ_CLEAR, TcsBit);
+  if (!WaitRegister (RSC_IRQ_STATUS, TcsBit, 0, 10000)) {
+    return EFI_TIMEOUT;
+  }
+
   Interrupts = MmioRead32 (RSC_IRQ_ENABLE);
-  MmioWrite32 (RSC_IRQ_ENABLE, Interrupts & ~RSC_TCS_BIT);
-  MmioAnd32 (RSC_TCS + TCS_CONTROL, ~(UINT32)(TCS_AMC_TRIGGER | TCS_AMC_MODE));
-  MmioWrite32 (RSC_TCS + TCS_CMD_ENABLE, 0);
-  MmioWrite32 (RSC_IRQ_CLEAR, RSC_TCS_BIT);
-  if (!WaitRegister (RSC_IRQ_STATUS, RSC_TCS_BIT, 0, 10000)) {
+  MmioWrite32 (RSC_IRQ_ENABLE, Interrupts | TcsBit);
+  MmioWrite32 (Tcs + TCS_CMD_MSGID, TCS_WRITE_RESPONSE);
+  MmioWrite32 (Tcs + TCS_CMD_ADDRESS, Address);
+  MmioWrite32 (Tcs + TCS_CMD_DATA, Level);
+  MmioWrite32 (Tcs + TCS_WAIT_COMPLETE, BIT0);
+  MmioWrite32 (Tcs + TCS_CMD_ENABLE, BIT0);
+  MmioWrite32 (Tcs + TCS_CONTROL, TCS_AMC_MODE);
+  if (!WaitRegister (Tcs + TCS_CONTROL, TCS_AMC_MODE, TCS_AMC_MODE, 1000)) {
+    MmioWrite32 (Tcs + TCS_CMD_ENABLE, 0);
+    MmioWrite32 (RSC_IRQ_ENABLE, Interrupts);
+    return EFI_DEVICE_ERROR;
+  }
+
+  Progress = (MmioRead32 (Tcs + TCS_CMD_STATUS) & TCS_RESPONSE_DONE) != TCS_RESPONSE_DONE;
+  Complete = FALSE;
+  Reply    = 0;
+  MmioWrite32 (Tcs + TCS_CONTROL, TCS_AMC_MODE | TCS_AMC_TRIGGER);
+  for (UINTN Elapsed = 0; Elapsed < 100000; Elapsed += 10) {
+    Reply   = MmioRead32 (Tcs + TCS_CMD_STATUS);
+    Control = MmioRead32 (Tcs + TCS_STATUS);
+    if ((Reply & TCS_RESPONSE_DONE) != TCS_RESPONSE_DONE || (Control == 0)) {
+      Progress = TRUE;
+    } else if (Progress || ((MmioRead32 (RSC_IRQ_STATUS) & TcsBit) != 0)) {
+      Complete = TRUE;
+      break;
+    }
+
+    MicroSecondDelay (10);
+  }
+
+  if (!Complete) {
+    // Do not clear the command or trigger if AOP still owns the transfer.
+    Print (L"RPMh %a TCS %u: %08x/%08x\r\n", Resource,
+           (Tcs - RSC_TCS_BASE) / RSC_TCS_STRIDE, Control, Reply);
     MmioWrite32 (RSC_IRQ_ENABLE, Interrupts);
     return EFI_TIMEOUT;
   }
 
-  MmioWrite32 (RSC_TCS + TCS_CMD_MSGID, TCS_WRITE_RESPONSE);
-  MmioWrite32 (RSC_TCS + TCS_CMD_ADDRESS, Address);
-  MmioWrite32 (RSC_TCS + TCS_CMD_DATA, Level);
-  MmioWrite32 (RSC_TCS + TCS_WAIT_COMPLETE, BIT0);
-  MmioWrite32 (RSC_TCS + TCS_CMD_ENABLE, BIT0);
-  MmioWrite32 (RSC_TCS + TCS_CONTROL, TCS_AMC_MODE);
-  MmioWrite32 (RSC_TCS + TCS_CONTROL, TCS_AMC_MODE | TCS_AMC_TRIGGER);
-  if (!WaitRegister (RSC_IRQ_STATUS, RSC_TCS_BIT, RSC_TCS_BIT, 100000)) {
-    // Retain an in-flight transaction for AOP instead of reusing the TCS.
-    return EFI_TIMEOUT;
+  MmioWrite32 (Tcs + TCS_CONTROL, TCS_AMC_MODE);
+  if (!WaitRegister (Tcs + TCS_CONTROL, TCS_AMC_TRIGGER, 0, 1000)) {
+    MmioWrite32 (RSC_IRQ_ENABLE, Interrupts);
+    return EFI_DEVICE_ERROR;
   }
 
-  Enabled = MmioRead32 (RSC_TCS + TCS_CMD_STATUS);
-  MmioWrite32 (RSC_TCS + TCS_CMD_ENABLE, 0);
-  MmioWrite32 (RSC_IRQ_CLEAR, RSC_TCS_BIT);
-  MmioAnd32 (RSC_TCS + TCS_CONTROL, ~(UINT32)TCS_AMC_TRIGGER);
+  MmioWrite32 (Tcs + TCS_CONTROL, 0);
+  MmioWrite32 (Tcs + TCS_CMD_ENABLE, 0);
+  MmioWrite32 (RSC_IRQ_CLEAR, TcsBit);
   MmioWrite32 (RSC_IRQ_ENABLE, Interrupts);
-  return ((Enabled & TCS_RESPONSE_DONE) == TCS_RESPONSE_DONE) ? EFI_SUCCESS : EFI_DEVICE_ERROR;
+  return EFI_SUCCESS;
 }
 
 EFI_STATUS
@@ -292,7 +345,7 @@ MondrianVoteAdspRails (
   }
 
   for (UINTN Index = 0; Index < ARRAY_SIZE (Rails); Index++) {
-    Status = VoteProxyRail (Address[Index], Level[Index]);
+    Status = VoteProxyRail (Rails[Index], Address[Index], Level[Index]);
     if (EFI_ERROR (Status)) {
       return Status;
     }
