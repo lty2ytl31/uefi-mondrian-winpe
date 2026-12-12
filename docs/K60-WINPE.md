@@ -585,3 +585,43 @@ Fastboot 对发送、写入 `boot_b` 和重启均返回 `OKAY`。未写 A 槽或
 另一次重启时先不接 OTG，进入菜单才接鼠标，跳过读卡器和手动扫描，
 进 PE 首次整头重插即失效、灯不亮。此次未取得空闲两分钟后的独立测试结果。
 同一镜像临时启动时的两次成功未能在写入后复现，暂不能认定交接改动解决了问题。
+
+#### eUSB2 PHY 参考时钟对照
+
+原厂 `mondrian-stock.dts` 的第 719–721 行给出 Cape GCC 基址 `0x00100000`。
+第 18158–18159 行为控制器的 `xo` 指定 GCC 时钟 175，第 18218–18219 行为
+eUSB2 PHY 的 `ref_clk` 指定时钟 31。两者属于不同的时钟分支。
+设备树副本在 `out/usb-otg/reference/`。
+
+小米内核 `989b27a` 的
+[时钟编号](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/989b27aa8391a2ede9b067b53877c4c3343955fe/include/dt-bindings/clock/qcom%2Cgcc-waipio.h#L43)
+与同文件第 187 行对应上述两个时钟。
+[GCC 驱动](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/989b27aa8391a2ede9b067b53877c4c3343955fe/drivers/clk/qcom/gcc-waipio.c#L2044-L2055)
+第 2044–2055、3583–3594、3983–3984 行分别给出寄存器偏移和 Cape 匹配项。
+同目录 `clk-branch.c` 第 47–68 行检查时钟状态。
+[原厂 eUSB2 驱动](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/989b27aa8391a2ede9b067b53877c4c3343955fe/drivers/usb/phy/phy-msm-snps-eusb2.c#L797-L811)
+第 205–225、797–811 行在启动 PHY 时开启参考时钟，并在主机总线挂起时
+保留参考时钟以检测恢复信号。UniXNU-pong 中没有找到同款 PE 交接实现。
+
+`04eb919` 在原有的 `0x0019C010` 之外，增加对 `0x0019C00C` 的时钟请求。
+手动扫描和启动内置 PE 时的 `eUSB2 ref` 依次显示第一次准备 USB 时钟前的读数
+与当前读数，重扫时保留首次读数。位 0 表示使能请求，位 31 表示时钟关闭。
+这些值只反映 UEFI 期间的状态，不能用来断定 Windows 接管后的时钟或 VBUS 状态。
+
+镜像 `out/winpe-performance/usb-refclk/k60-winpe-8cpu.img` 的 SHA-256 为
+`b563f893ea122525ca14c450b866ae8497522023ca99be2d04f0db0c4ad26f3d`。
+与 `f0aac84` 的基础 ACPI 表相比无变化，52 个 EFI 模块中仅 USB 驱动的可执行节
+改变。主机模拟覆盖两路时钟的独立地址、电源和复位检查、重复使能、初值保留及
+超时退出。离线验证日志见 `out/winpe-performance/usb-refclk/8cpu/`。
+
+2026-12-12，用户授权只更新 `boot_b` 并重启。时钟版写入前后均为 B 槽，
+重试次数由 5 变为 7，重启前的 `slot-successful:b` 为 `no`。发送、写入和
+重启均返回 `OKAY`，本地镜像校验通过，设备不支持 Fastboot 分区回读。
+未写入 `userdata` 或 A 槽，未切槽。日志位于
+`out/winpe-performance/usb-refclk/install-boot-b/`。
+
+进入 PE 后，用户首次重插整个 Type-C 转接头时鼠标即失效、灯不亮。保持转接头不动，
+再拔插 USB-A 端也未恢复，桌面时钟继续走。未看清 `eUSB2 ref` 数值。补上参考时钟
+请求仍不足以恢复重插，不能据此判断该时钟在进入固件前是否关闭。
+在同一次故障中换用带灯转接头，用户观察到转接头的指示灯亮，接上鼠标仍没有反应。
+这给出了供电迹象，仍缺少带载电压和 Windows 端口状态。
