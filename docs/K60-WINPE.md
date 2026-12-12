@@ -668,3 +668,19 @@ UniXNU-pong 的设备端日志方案不涉及 WinPE 端口查询。
 | --- | --- |
 | `K60-USB.exe` | `6ed3176e81ba0810c3aa1c2be09205d09495191b3f61a5f4adfc370b80bb6bf9` |
 | `START.cmd` | `e3ef41f0fcb6b65da62cc6828ae46c9a70be6ea6454773907cd2788525fa77df` |
+
+2026-12-12，用户提供同一次运行中拔插前后的两张照片，使用 `04eb919` 和完整常亮版 PE。
+本地副本位于 `out/winpe-performance/usb-ports/hardware/`，未提交照片。
+
+| 程序时间 | 监测结果 |
+| --- | --- |
+| 85 秒，采样 167 | 根 P1 为集线器 `05E3:0610`。外接 P1 为 `18F8:1286`，P3 为 `0781:5591`。三个设备均为配置 1 |
+| 94 秒，历史记录 | 设备列表缩短。根 P1 一度显示 `0000:0000`、配置 0，未获得有效的设备标识 |
+| 96 秒，历史记录 | 根 P1 变为未连接 |
+| 119 秒，采样 234 | 两个根端口都显示未连接，没有出现新的集线器连接记录 |
+
+两张照片的 xHCI 设备节点状态均为 `0180000A`，界面显示运行中、问题码 0。
+该值来自 [CM_Get_DevNode_Status](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_devnode_status)，
+并非控制器的 USBSTS 寄存器。未设置 `DN_HAS_PROBLEM` 时不解释问题码输出。
+根 P2 在拔插前已经空闲。记录显示 Windows 观察到了原集线器断开，后续采样中
+未见其恢复，也未记录枚举失败。无法从照片确定物理插回时刻、带载电压或 PHY 状态。
