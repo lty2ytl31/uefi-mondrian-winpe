@@ -528,3 +528,41 @@ RxDetect 状态且没有连接、复位、过流或待处理变化，才请求�
 此次空闲观察时屏幕保持亮着。重启再直接进 PE，保留转接头只拔插鼠标的 USB-A
 插头，指针可以恢复。UEFI 的端口恢复逻辑只在菜单中执行。此问题在亮屏时即可复现，
 单凭鼠标灯状态无法确定是 VBUS 断电还是 USB 设备未完成枚举。
+
+#### 内置 PE 的 Type-C 通知交接实验
+
+常亮版 WIM 含 `USBXHCI.SYS` 和 `UcmUcsiAcpiClient.sys`。其中
+`Windows/INF/ucmucsiacpiclient.inf` 第 33–34 行匹配 `ACPI\USBC000` 和
+`ACPI\PNP0CA0`。`Platforms/Xiaomi/mondrian/WinPeUsb.asl` 第 6–18 行只发布
+`PNP0D10` 主机控制器。当前 PE 没有接入菜单使用的 PMIC GLINK 传输。
+[Windows UCSI 传输要求](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/ucsi)
+
+为检验无人确认的连接器事件是否影响下一次插入，`f0aac84` 在菜单选择的启动项编号
+和标题都匹配内置 BYDJ PE 时，将通知缩减为命令完成和错误，再读取连接器 1 状态，
+确认此前已到达的变化。交接不请求角色交换，不强制 VBUS，也不复位主机或 PPM。
+若加载器返回菜单，恢复原通知并重新检查对端。倒计时和手选使用相同的交接入口。
+USB boot、手动扫描和诊断不走此入口。屏幕会显示约 1 秒 `K60 UCSI handoff`，
+此处的 `Success` 只表示固件命令完成。
+
+参考 linux-mondrian `5655859` 的 `drivers/usb/typec/ucsi/ucsi.c` 第 115–126、
+1462–1469、2097–2100、2376–2388 行和 `ucsi.h` 第 156–176 行。
+Mu_Basecore `6f805f26a4` 的 `MdeModulePkg/Library/UefiBootManagerLib/BmBoot.c`
+第 2010–2019 行在启动诊断程序时也会发出 ReadyToBoot，故本次在调用
+`EfiBootManagerBoot` 前区分启动项。UniXNU-pong `ffdad78` 的
+`docs/USB-LOGGING-PLAN.zh.md` 第 29–37 行未提供对应的 Windows 主机交接实现。
+[UCSI 规范第 4.5.4–4.5.5 节](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/usb-type-c-ucsi-spec.pdf#page=24)
+
+测试镜像为 `out/winpe-performance/usb-handoff/k60-winpe-8cpu.img`，SHA-256
+`9603ffffb259ee080959a42800057d8c519e772175db75194f3f31de1e2f6b65`。
+与 `d778215` 比较，基础 ACPI 表一致，52 个 EFI 模块里仅启动菜单与 USB 驱动的
+可执行节变化。主机模拟验证了通知掩码、连接器确认、启动项匹配、超时后继续引导和
+加载器返回时恢复监听。测试日志位于镜像目录的 `8cpu/`。
+
+2026-12-12，用户授权临时启动。启动前当前槽为 B，剩余重试次数为 5。
+`fastboot boot` 传输和启动均返回 `OKAY`。本轮未切槽，未写入分区，
+沿用手机上的完整常亮版 PE。
+
+用户报告启动时未看到报错，未记录交接状态行的具体文字。进入桌面后，连续两次
+拔下整个 Type-C 转接头并插回，鼠标指针两次均能恢复移动。此前同一份 PE 配合
+`d778215` 只能恢复 USB-A 端拔插。此次验证覆盖这只鼠标和转接头，未采集 VBUS
+电压或 PE 运行时的 GLINK 消息，无法据此确定底层故障原因。
