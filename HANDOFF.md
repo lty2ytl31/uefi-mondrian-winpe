@@ -44,6 +44,9 @@
 
 ## 下一轮验证
 
+- `f26fbfd` 的八核菜单自动扫描版已完成离线检查。实机待测的临时启动镜像是
+  `out/winpe-performance/usb-auto/k60-winpe-8cpu.img`，与已验证的八核版分开保存。
+  [自动识别和拔盘测试](docs/K60-WINPE.md#八核固件的菜单自动扫描实验)
 - 八核 PE 空闲后曾黑屏，按电源键无法唤醒，OTG 无响应。原版设置 5 分钟熄屏，
   实际发生时间未知。先在同一固件上比较 1 分钟熄屏和常亮，记录黑屏时间及唤醒表现。
   `out/winpe-performance/display-60s/` 和 `display-on/` 的完整 ISO 已通过离线检查。
