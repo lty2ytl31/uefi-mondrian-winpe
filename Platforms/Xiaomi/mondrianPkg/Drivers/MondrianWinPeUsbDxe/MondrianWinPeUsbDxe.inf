@@ -16,9 +16,10 @@
   MondrianWinPeUsbDxe.c
 
 [Packages]
-  EmbeddedPkg/EmbeddedPkg.dec
   MdePkg/MdePkg.dec
+  # Both MdeModulePkg and EmbeddedPkg provide PlatformBootManager.h.
   MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
   QcomPkg/QcomPkg.dec
   SiliciumPkg/SiliciumPkg.dec
   mondrianPkg/mondrian.dec
