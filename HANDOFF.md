@@ -24,6 +24,10 @@
   跳过手动扫描直接进内置 PE，鼠标初始可移动，只拔插鼠标 USB-A 能恢复。
   拔插整个转接头后鼠标灯不亮、指针失效，桌面时钟继续走。空闲观察时屏幕保持亮着。
   [自动识别与重插记录](docs/K60-WINPE.md#type-c-重插与常亮版实测)
+- `f0aac84` 是单独的八核交接测试版，仅通过 `fastboot boot` 临时加载。
+  启动前 B 槽剩余重试次数为 5。Fastboot 报告 `Booting OKAY`，未改动已安装镜像。
+  进入常亮版 PE 后，用户连续两次拔插整个 Type-C 转接头，鼠标均恢复移动。
+  [PE 通知交接实验](docs/K60-WINPE.md#内置-pe-的-type-c-通知交接实验)
 - OTG 固件沿用 ABL 的电源和时钟配置，重新初始化 eUSB2 PHY 后将 DWC3 切换为主机，
   并在 USB DMA 就绪后发布 `PNP0D10` SSDT。
 - 实机已验证放大后的原生 Boot Manager、音量加减、电源确认、诊断返回、重启和进入
@@ -51,7 +55,8 @@
 
 ## 下一轮验证
 
-- 核对 Windows 接管 USB 后的连接器事件。当前使用 PE 时可以保留转接头，只拔插鼠标。
+- `f0aac84` 已通过 PE 桌面鼠标两次整头重插。仍需验证该版 UEFI 的 Ventoy 读卡器
+  后插和重插。使用 `d778215` 时，在 PE 中应保留转接头，只拔插鼠标。
 - 八核 PE 空闲后曾黑屏，按电源键无法唤醒，OTG 无响应。原版设置 5 分钟熄屏，
   实际发生时间未知。将熄屏时间设为 60 秒后，用户报告桌面加载完成约 1 分钟后黑屏。
   常亮版还需观察更长时间，不能据黑屏推断系统已经休眠。
@@ -66,6 +71,8 @@
   刷写前后查询和重启日志位于 `out/winpe-performance/usb-attach/install-display-on/`。
   [本版写入记录](docs/K60-WINPE.md#type-c-重插与常亮版实测) ·
   [上一版写入记录](docs/K60-WINPE.md#八核自动扫描与-1-分钟熄屏版写入记录)
+- 交接测试镜像为 `out/winpe-performance/usb-handoff/k60-winpe-8cpu.img`，
+  离线验证、测试和临时启动日志位于 `out/winpe-performance/usb-handoff/8cpu/`。
 - 八核临时启动使用 `out/winpe-performance/k60-winpe-8cpu.img`，配置为
   `MONDRIAN_WINPE_CPUS=8`，保留完整 BYDJ PE。校验和文件与镜像同目录，
   启动日志和 ACPI 回读结果见 `out/winpe-performance/8cpu/`。
