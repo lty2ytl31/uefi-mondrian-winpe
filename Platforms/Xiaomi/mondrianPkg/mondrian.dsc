@@ -269,6 +269,8 @@
   gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi|TRUE
 !if $(MONDRIAN_WINPE_DDR16) != 1
   gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat|TRUE
+!else
+  gMondrianPkgTokenSpaceGuid.PcdWinPeDdr16|TRUE
 !endif
 !endif
 !if $(MONDRIAN_WINPE_USB) == 1

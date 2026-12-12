@@ -109,6 +109,7 @@ PublishBankAddresses (CONST DDR_SPAN *Banks)
   return Status;
 }
 
+DDR_HANDOFF
 VOID
 UpdateAcpiTables (VOID)
 {

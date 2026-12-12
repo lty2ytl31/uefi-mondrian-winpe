@@ -9,6 +9,14 @@
 #define MONDRIAN_STAGING     0xA8300000ULL
 #define MONDRIAN_SPLASH      0xB8000000ULL
 
+// Keep the two firmware handoff boundaries callable under CLANGPDB LTO.
+// The host test executes their actual instructions from the linked images.
+#ifdef __clang__
+#define DDR_HANDOFF  __attribute__((noinline))
+#else
+#define DDR_HANDOFF
+#endif
+
 typedef struct {
   UINT64  Base;
   UINT64  End;  // Exclusive

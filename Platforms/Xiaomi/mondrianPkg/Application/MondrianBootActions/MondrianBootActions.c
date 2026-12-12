@@ -15,6 +15,7 @@
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/HobLib.h>
+#include <Library/PcdLib.h>
 #include <MondrianBanks.h>
 #include <Library/K60BootMode.h>
 #include <Library/K60SpmiLib.h>
@@ -537,7 +538,9 @@ MondrianBootActionsEntry (
     case MondrianBootActionUfsDiagnostics:
       Status = RunUfsDiagnostics (ImageHandle, Image->DeviceHandle);
       Print (L"\r\nK60 UFS diagnostics: %r\r\n", Status);
-      ReportDdrMap ();
+      if (FeaturePcdGet (PcdWinPeDdr16)) {
+        ReportDdrMap ();
+      }
       break;
     case MondrianBootActionUsbRescan:
       return ShowUsbScanResults ();
