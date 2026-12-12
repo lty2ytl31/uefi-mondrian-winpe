@@ -37,6 +37,7 @@
   DxeServicesLib
   FileHandleLib
   IoLib
+  K60SpmiLib
   MemoryAllocationLib
   MemoryMapHelperLib
   MondrianAdspSmemLib

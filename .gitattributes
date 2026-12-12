@@ -2,3 +2,4 @@
 Resources/MuPatches/K60-Ufs-Handoff.patch -text
 Resources/MuPatches/K60-Native-Boot-Menu.patch -text whitespace=cr-at-eol,-blank-at-eol
 Resources/MuPatches/K60-Dwc3-Event-Ring.patch -text whitespace=cr-at-eol,-blank-at-eol
+Resources/MuPatches/K60-Dwc3-Reset-Recovery.patch -text whitespace=cr-at-eol,-blank-at-eol
