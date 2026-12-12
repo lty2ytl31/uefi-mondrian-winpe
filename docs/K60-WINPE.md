@@ -479,3 +479,52 @@ BCD 和 `boot.sdi` 均保持一致。
 原版 PE 日志相同。两段 `userdata`、单段 `boot_b` 和重启均返回 `OKAY`。
 设备不支持 Fastboot `fetch`，未从实机读回分区。日志在
 `out/winpe-performance/usb-auto/install-display-60s/`。
+
+#### Type-C 重插与常亮版实测
+
+`f26fbfd` 带 Ventoy 读卡器重启后自动出现 `USB boot`。只拔插 USB-A 端会恢复，
+后插或重新连接整个 Type-C 转接头时手动扫描仍失败。两次照片均显示
+`UCSI 0100: source, partner 2`，两个端口都为 `PORTSC=000002A0`，USB 接口数为 0。
+该值的端口电源位为 1，连接位为 0。尚无物理 VBUS 电压测量。
+用户报告此时内置 PE 也无法使用 OTG，桌面加载完成约 1 分钟后黑屏，与
+`VIDEOIDLE=60` 吻合。没有采集系统睡眠状态。
+
+`d778215` 根据连接器的对端类型决定何时首次绑定主机。仅在空闲时补查漏掉的
+连接器通知。新接入后先让总线枚举一个菜单周期，若所有根端口仍为通电的
+RxDetect 状态且没有连接、复位、过流或待处理变化，才请求驱动停止。
+确认 USB 主机协议已卸载后重新初始化 PHY，沿用已有的 DMA 映射和控制器句柄。
+手动扫描可显示 `OTG host restarts`。此恢复流程只在 UEFI 阶段运行。
+
+参考 linux-mondrian `5655859` 的 `drivers/usb/typec/ucsi/ucsi.h` 第 353–366、
+397–400 行和 `ucsi.c` 第 1329–1348、1445–1502 行，以及 Mu_Basecore
+`6f805f26a4` 的 `MdeModulePkg/Bus/Pci/XhciDxe/XhciReg.h` 第 220–233 行、
+`Xhci.c` 第 2241–2289 行和 `MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBus.c`
+第 1571–1624 行。UniXNU-pong `ffdad78` 的 `docs/USB-LOGGING-PLAN.zh.md`
+第 7、29–37 行讨论设备端日志，未找到对应的 UEFI 主机重插实现。
+
+离线比较 `f26fbfd` 与 `d778215`，基础 ACPI 表相同，52 个 EFI 模块中仅
+`MondrianWinPeUsbDxe` 的可执行节改变。主机模拟覆盖延迟绑定、重复通知、
+拒绝断开、PHY 错误、手动重试和非空闲端口保护。常亮版的 FAT32 镜像已读回
+27 个文件，四个熄屏值均为 0，未更改系统睡眠和 USB 省电策略。
+
+2026-12-12，经用户确认将以下镜像写入手机。相对路径均从
+`out/winpe-performance/` 起算。
+
+| 分区 | 镜像 | SHA-256 |
+| --- | --- | --- |
+| `boot_b` | `usb-attach/k60-winpe-8cpu.img` | `a23598dc7acac8136f4001bc83705d10825369c109f90ed3addff44ca650904c` |
+| `userdata` | `display-on/k60-bydj-pe-v4.0.3-display-on-userdata.fat` | `f1c21837e665e4cd4ad061b8aa913a1419db6f85021d1f20fbf79a87083770bf` |
+
+两段 `userdata`、一段 `boot_b` 和重启均返回 `OKAY`。Fastboot 提示跳过
+`userdata` 的 AVB 尾部复制。写入 `boot_b` 前后，B 槽重试次数从 4 变为 7，
+没有执行 `set_active`，未写 A 槽。该设备不支持 Fastboot `fetch`，哈希来自本地镜像。
+日志见 `usb-attach/install-display-on/`。
+
+用户确认新固件进菜单后插入 Ventoy 读卡器、再拔插整个 Type-C 转接头，
+两次均能自动识别并显示 `USB boot`。本轮未从此项继续进入 Ventoy。
+
+在大菜单换上鼠标，跳过手动扫描直接启动常亮版 BYDJ PE。用户确认桌面指针初始
+可以移动。拔插整个 Type-C 转接头后，鼠标灯不亮、指针失效，桌面时钟继续走。
+此次空闲观察时屏幕保持亮着。重启再直接进 PE，保留转接头只拔插鼠标的 USB-A
+插头，指针可以恢复。UEFI 的端口恢复逻辑只在菜单中执行。此问题在亮屏时即可复现，
+单凭鼠标灯状态无法确定是 VBUS 断电还是 USB 设备未完成枚举。

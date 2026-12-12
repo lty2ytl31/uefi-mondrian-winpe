@@ -8,8 +8,8 @@
 
 ## 实机状态（2026-12-12）
 
-- 当前 `boot_b` 为 `f26fbfd` 八核自动扫描版，`userdata` 为完整的
-  **BYDJ PE V4.0.3** 1 分钟熄屏版。Fastboot 确认两处写入和重启成功。该 PE 基于
+- 当前 `boot_b` 为 `d778215` 八核 Type-C 重插测试版，`userdata` 为完整的
+  **BYDJ PE V4.0.3** 常亮版。Fastboot 确认两处写入和重启成功。该 PE 基于
   Windows 11 26H1 ARM64（28000.1450），启动卷位于 `userdata`，是逻辑扇区为 4096 字节的
   960 MiB FAT32 卷。
 - UEFI 已实测只读枚举 UFS LUN 0–5，并通过六个 LUN 的主备 GPT CRC 校验。
@@ -18,6 +18,12 @@
 - `fadee65` 临时启动已实测进入未精简的 BYDJ PE，任务管理器显示 8 核和
   8 个逻辑处理器。用户确认 PE 桌面 OTG 可热插拔，但 UEFI 仍需手动扫描。
   “插槽 8”的显示与实际封装不符，尚未验证调度和缓存拓扑。
+- `f26fbfd` 实测带盘重启可自动识别，保留转接头只换 USB-A 设备可恢复，
+  整个转接头拔插后手动扫描仍失败。`d778215` 实测在原生菜单后插读卡器和
+  拔插整个 Type-C 转接头均能自动出现 `USB boot`。
+  跳过手动扫描直接进内置 PE，鼠标初始可移动，只拔插鼠标 USB-A 能恢复。
+  拔插整个转接头后鼠标灯不亮、指针失效，桌面时钟继续走。空闲观察时屏幕保持亮着。
+  [自动识别与重插记录](docs/K60-WINPE.md#type-c-重插与常亮版实测)
 - OTG 固件沿用 ABL 的电源和时钟配置，重新初始化 eUSB2 PHY 后将 DWC3 切换为主机，
   并在 USB DMA 就绪后发布 `PNP0D10` SSDT。
 - 实机已验证放大后的原生 Boot Manager、音量加减、电源确认、诊断返回、重启和进入
@@ -45,20 +51,21 @@
 
 ## 下一轮验证
 
-- 核对菜单中插拔读卡器时 `USB boot` 能否自动增删，跳过手动扫描直接进入 PE 后测试鼠标。
-  [自动识别和拔盘测试](docs/K60-WINPE.md#八核固件的菜单自动扫描实验)
+- 核对 Windows 接管 USB 后的连接器事件。当前使用 PE 时可以保留转接头，只拔插鼠标。
 - 八核 PE 空闲后曾黑屏，按电源键无法唤醒，OTG 无响应。原版设置 5 分钟熄屏，
-  实际发生时间未知。先在同一固件上比较 1 分钟熄屏和常亮，记录黑屏时间及唤醒表现。
+  实际发生时间未知。将熄屏时间设为 60 秒后，用户报告桌面加载完成约 1 分钟后黑屏。
+  常亮版还需观察更长时间，不能据黑屏推断系统已经休眠。
   `out/winpe-performance/display-60s/` 和 `display-on/` 的完整 ISO 已通过离线检查。
   [测试方法](docs/K60-WINPE.md#黑屏后无法唤醒的对照测试)
 - WinPE 中的键盘输入、鼠标点击和 U 盘文件读取待验证。Windows 11 安装仍需核对设备驱动。
 
 ## 构建与本地镜像
 
-- 当前固件位于 `out/winpe-performance/usb-auto/k60-winpe-8cpu.img`，
-  内置 PE 镜像位于 `out/winpe-performance/display-60s/k60-bydj-pe-v4.0.3-display60s-userdata.fat`。
-  刷写前后查询和重启日志位于 `out/winpe-performance/usb-auto/install-display-60s/`。
-  [写入记录](docs/K60-WINPE.md#八核自动扫描与-1-分钟熄屏版写入记录)
+- 当前固件位于 `out/winpe-performance/usb-attach/k60-winpe-8cpu.img`，
+  内置 PE 镜像位于 `out/winpe-performance/display-on/k60-bydj-pe-v4.0.3-display-on-userdata.fat`。
+  刷写前后查询和重启日志位于 `out/winpe-performance/usb-attach/install-display-on/`。
+  [本版写入记录](docs/K60-WINPE.md#type-c-重插与常亮版实测) ·
+  [上一版写入记录](docs/K60-WINPE.md#八核自动扫描与-1-分钟熄屏版写入记录)
 - 八核临时启动使用 `out/winpe-performance/k60-winpe-8cpu.img`，配置为
   `MONDRIAN_WINPE_CPUS=8`，保留完整 BYDJ PE。校验和文件与镜像同目录，
   启动日志和 ACPI 回读结果见 `out/winpe-performance/8cpu/`。
