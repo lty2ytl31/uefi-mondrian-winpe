@@ -8,19 +8,20 @@
 
 ## 实机状态（2026-12-12）
 
-- K60 从 `boot_b` 上的 OTG 固件正常重启，已进入 **BYDJ PE V4.0.3** 桌面。该版基于
+- 当前 `boot_b` 为 `f26fbfd` 八核自动扫描版，`userdata` 为完整的
+  **BYDJ PE V4.0.3** 1 分钟熄屏版。Fastboot 确认两处写入和重启成功。该 PE 基于
   Windows 11 26H1 ARM64（28000.1450），启动卷位于 `userdata`，是逻辑扇区为 4096 字节的
   960 MiB FAT32 卷。
 - UEFI 已实测只读枚举 UFS LUN 0–5，并通过六个 LUN 的主备 GPT CRC 校验。
   PE 启动时从 LUN 0 的 `userdata` 加载 `\EFI\BOOT\BOOTAA64.EFI`，再由 Windows Boot Manager
-  将 WIM 加载到内存。常驻固件只枚举 CPU0，`fadee65` 新增可选八核配置。
+  将 WIM 加载到内存。固件默认配置只枚举 CPU0，`fadee65` 新增可选八核配置。
 - `fadee65` 临时启动已实测进入未精简的 BYDJ PE，任务管理器显示 8 核和
   8 个逻辑处理器。用户确认 PE 桌面 OTG 可热插拔，但 UEFI 仍需手动扫描。
   “插槽 8”的显示与实际封装不符，尚未验证调度和缓存拓扑。
 - OTG 固件沿用 ABL 的电源和时钟配置，重新初始化 eUSB2 PHY 后将 DWC3 切换为主机，
   并在 USB DMA 就绪后发布 `PNP0D10` SSDT。
 - 实机已验证放大后的原生 Boot Manager、音量加减、电源确认、诊断返回、重启和进入
-  bootloader fastboot。`boot_b` 已写入 `c8ee957` 的 eUSB2 PHY 测试版。
+  bootloader fastboot。此前实测的单核固件是 `c8ee957` 的 eUSB2 PHY 测试版。
 - `35266b5` 已实测经 PAS 1 从 `modem_b` 启动原厂 ADSP。SMP2P RX/TX 为 `340/340`
   字节，`slave-kernel=00000006`，GLINK 描述符/TX/RX 为 `32/16384/16384` 字节。
   PMIC GLINK 已通过 UCSI 1.0 读取 Type-C 连接器状态。
@@ -36,16 +37,15 @@
   进入桌面，鼠标能移动。
   eUSB2 PHY 初始化成功，PTN3222 复位检查报告 `Not Ready`。
   [USB 复测记录与来源](docs/K60-WINPE.md#u-盘启动)
-- 本次八核临时启动首次出现 `Not Found`，当时 B 槽重试计数为 0，启动成功标志为
+- 早期八核临时启动首次出现 `Not Found`，当时 B 槽重试计数为 0，启动成功标志为
   `no`。经授权执行 `fastboot set_active b` 后计数恢复为 7，同一镜像临时启动返回
-  `Booting OKAY`。未刷写任何镜像。后续进入 fastboot 时需重新核对槽位与剩余次数。
+  `Booting OKAY`。该次临时启动未刷写镜像。后续进入 fastboot 时需重新核对槽位与剩余次数。
   该设备的 fastboot 不支持 `fetch`，原 `boot_b` 未能备份。
   [Android A/B 启动机制](https://source.android.com/docs/core/architecture/bootloader/updating)
 
 ## 下一轮验证
 
-- `f26fbfd` 的八核菜单自动扫描版已完成离线检查。实机待测的临时启动镜像是
-  `out/winpe-performance/usb-auto/k60-winpe-8cpu.img`，与已验证的八核版分开保存。
+- 核对菜单中插拔读卡器时 `USB boot` 能否自动增删，跳过手动扫描直接进入 PE 后测试鼠标。
   [自动识别和拔盘测试](docs/K60-WINPE.md#八核固件的菜单自动扫描实验)
 - 八核 PE 空闲后曾黑屏，按电源键无法唤醒，OTG 无响应。原版设置 5 分钟熄屏，
   实际发生时间未知。先在同一固件上比较 1 分钟熄屏和常亮，记录黑屏时间及唤醒表现。
@@ -55,6 +55,10 @@
 
 ## 构建与本地镜像
 
+- 当前固件位于 `out/winpe-performance/usb-auto/k60-winpe-8cpu.img`，
+  内置 PE 镜像位于 `out/winpe-performance/display-60s/k60-bydj-pe-v4.0.3-display60s-userdata.fat`。
+  刷写前后查询和重启日志位于 `out/winpe-performance/usb-auto/install-display-60s/`。
+  [写入记录](docs/K60-WINPE.md#八核自动扫描与-1-分钟熄屏版写入记录)
 - 八核临时启动使用 `out/winpe-performance/k60-winpe-8cpu.img`，配置为
   `MONDRIAN_WINPE_CPUS=8`，保留完整 BYDJ PE。校验和文件与镜像同目录，
   启动日志和 ACPI 回读结果见 `out/winpe-performance/8cpu/`。
@@ -65,7 +69,7 @@
   [UFS 驱动](Platforms/Xiaomi/mondrianPkg/Drivers/MondrianUfsDxe) ·
   [OTG DXE 驱动](Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWinPeUsbDxe) ·
   [K60 USB 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L114)
-- 当前测试镜像为 `out/native-boot-manager/k60-winpe-native-boot-manager-eusb2.img`。
+- 此前实测的单核镜像为 `out/native-boot-manager/k60-winpe-native-boot-manager-eusb2.img`。
   同目录有 SHA-256 校验文件、构建日志和 `fastboot-flash-eusb2-boot_b.log`，还有
   `k60-usb-eusb2-scan-success.jpg` 的实机扫描照片。
   源码见 [K60 原生启动菜单功能分支](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/feat/k60-native-boot-manager)。

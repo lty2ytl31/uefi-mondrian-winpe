@@ -416,9 +416,8 @@ linux-mondrian `5655859` 的 `drivers/usb/typec/ucsi/ucsi_glink.c` 第 298–311
 与实测过的八核固件相比，四张基础 ACPI 表一致，52 个 EFI 模块中仅
 `MondrianWinPeUsbDxe` 和 `BootManagerMenuApp` 的可执行节变化。主机模拟通过
 双 LUN、拔盘、句柄重排、延迟挂载、连接器通知和重复菜单刷新测试。
-实机待测。临时启动后按音量键暂停，插入 Ventoy 读卡器，观察 `USB boot` 能否
+实机验证时，进入菜单后按音量键暂停，插入 Ventoy 读卡器，观察 `USB boot` 能否
 自动出现、拔盘后能否消失。再测试跳过手动扫描直接进入内置 PE 时鼠标是否可用。
-测试自动扫描时沿用原版 PE，单独验证熄屏时间。
 
 #### 黑屏后无法唤醒的对照测试
 
@@ -458,5 +457,25 @@ python3 scripts/build-winpe-display-test.py --media out/bydj-pe-v4.0.3/media \
 2026-12-12 分别从 `K60-BYDJ-PE-Full-Display60s.iso` 和
 `K60-BYDJ-PE-Full-DisplayOn.iso` 读回 WIM，核对原版 11607 条路径及文件流哈希。
 两份完整 PE 都只改变了 `StartAllBack.reg` 第 394、395、398、399 行的值，
-分别改为 `0x3c` 和 `0`。未调整系统睡眠、USB 省电和驱动，未改内置 PE。
-1 分钟版已通过 UEFI 引导目录及 WIM 完整性检查，实际熄屏和唤醒表现待测。
+分别改为 `0x3c` 和 `0`。未调整系统睡眠、USB 省电和驱动。
+1 分钟版已通过 UEFI 引导目录及 WIM 完整性检查。
+
+#### 八核自动扫描与 1 分钟熄屏版写入记录
+
+2026-12-12，经用户指定，将完整 1 分钟版 PE 和八核自动扫描固件分别写入
+`userdata` 和 `boot_b`。本次沿用原版 960 MiB FAT32 卷的 4096 字节逻辑扇区、
+4096 字节簇、卷标和卷序列号。写入前对本地镜像运行 `fsck.fat -n` 并读回
+全部 27 个文件，与原版相比仅 `sources/boot.wim` 内容改变。ARM64 引导程序、
+BCD 和 `boot.sdi` 均保持一致。
+
+| 分区 | `out/winpe-performance/` 下的镜像 | SHA-256 |
+| --- | --- | --- |
+| `userdata` | `display-60s/k60-bydj-pe-v4.0.3-display60s-userdata.fat` | `4a1d9874d58368a5491a9925b88b2410aefa64ea964477d6718a8c38ecc4c7c8` |
+| `boot_b` | `usb-auto/k60-winpe-8cpu.img`（`f26fbfd`） | `c7bf8b7768cdd9404feae3568b481ef461c4b4f7ed43237668015affb9e231c0` |
+
+设备为 `mondrian`，bootloader Fastboot，解锁状态。两次写入前及重启前均为 B 槽，
+重试次数 7，`slot-unbootable:b=no`，`slot-successful:b=no`。本次没有执行切槽、
+重置计数或 A 槽写入。Fastboot 提示跳过复制 `userdata` 的 AVB 尾部，与此前的
+原版 PE 日志相同。两段 `userdata`、单段 `boot_b` 和重启均返回 `OKAY`。
+设备不支持 Fastboot `fetch`，未从实机读回分区。日志在
+`out/winpe-performance/usb-auto/install-display-60s/`。
