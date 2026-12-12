@@ -174,7 +174,10 @@
       # MondrianWinPeUsbDxe configures the xHCI stream's identity mapping.
       IoMmuLib|MdeModulePkg/Library/IoMmuLibNull/IoMmuLibNull.inf
   }
-  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
+  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf {
+    <BuildOptions>
+      *_*_AARCH64_CC_FLAGS = -DMONDRIAN_DWC3_XHCI
+  }
 !endif
 !if $(MONDRIAN_UEFI_UFS) == 1
   mondrian/WinPeAcpiTables.inf
