@@ -1,0 +1,25 @@
+diff --git a/MdeModulePkg/Bus/Pci/XhciDxe/XhciSched.c b/MdeModulePkg/Bus/Pci/XhciDxe/XhciSched.c
+index 6997c96a38..d0e6649c55 100644
+--- a/MdeModulePkg/Bus/Pci/XhciDxe/XhciSched.c
++++ b/MdeModulePkg/Bus/Pci/XhciDxe/XhciSched.c
+@@ -884,6 +884,12 @@ CreateEventRing (
+   // Some 3rd party XHCI external cards don't support single 64-bytes width register access,
+   // So divide it to two 32-bytes width register access.
+   //
++#ifdef MONDRIAN_DWC3_XHCI
++  // Synopsys DWC3 latches ERSTBA on the low dword write. Match the
++  // linux-mondrian xhci-mem.c event ring setup and write the high dword first.
++  XhcWriteRuntimeReg (Xhc, XHC_ERSTBA_OFFSET + 4, XHC_HIGH_32BIT (ERSTPhy));
++  XhcWriteRuntimeReg (Xhc, XHC_ERSTBA_OFFSET, XHC_LOW_32BIT (ERSTPhy));
++#else
+   XhcWriteRuntimeReg (
+     Xhc,
+     XHC_ERSTBA_OFFSET,
+@@ -894,6 +900,7 @@ CreateEventRing (
+     XHC_ERSTBA_OFFSET + 4,
+     XHC_HIGH_32BIT ((UINT64)(UINTN)ERSTPhy)
+     );
++#endif
+   //
+   // Need set IMAN IE bit to enble the ring interrupt
+   //

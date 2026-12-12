@@ -185,6 +185,8 @@ class PlatformBuilder (UefiBuilder, BuildSettingsManager):
             patches.append ("K60-Ufs-Handoff.patch")
         if self.env.GetValue ("BLD_*_MONDRIAN_WINPE") == "1":
             patches.append ("K60-Native-Boot-Menu.patch")
+        if self.env.GetValue ("BLD_*_MONDRIAN_WINPE_USB") == "1":
+            patches.append ("K60-Dwc3-Event-Ring.patch")
 
         workspace = Path (self.GetWorkspaceRoot ())
         apply = ["git", "-C", str (workspace / "Mu_Basecore"), "apply"]
