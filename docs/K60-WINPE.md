@@ -406,16 +406,32 @@ B 槽报告 `slot-successful: no`、`slot-retry-count: 0`。经授权执行一�
 `Decompiled/FACP.dsl` 第 87–88 行声明低功耗 S0 空闲能力，但当前 WinPE DSDT
 没有电源键唤醒设备。低功耗状态及唤醒路径仍需实测。
 
-在已有完整 PE 会话中，可运行 `powercfg /change monitor-timeout-ac 0` 和
-`powercfg /change monitor-timeout-dc 0` 暂停定时熄屏。也可以用 Python 3.11、
-wimlib 和 xorriso 从本地原件构建独立的 Ventoy 测试 ISO。
+在已运行的完整 PE 中，可直接设置当前电源计划。[powercfg /change](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/powercfg-command-line-options#change-or-x)
+的时间单位是分钟。以下两条命令分别修改交流和电池供电时的熄屏时间。
+
+~~~bat
+powercfg /change monitor-timeout-ac 1
+powercfg /change monitor-timeout-dc 1
+~~~
+
+保留同一固件、PE 和鼠标，先保存工作。移动一次鼠标，从最后一次输入开始计时。
+空闲约 1 分钟后如果黑屏，先移动和单击鼠标，再短按电源键，记录能否恢复显示、
+指针能否移动及鼠标灯状态。将两条命令的参数都改为 `0` 可以暂停定时熄屏，
+再空闲 10 分钟观察。改为 `5` 恢复原值。保持常亮会增加耗电。
+如果黑屏时间随设置变化，可以进一步排查显示关闭后的唤醒路径，仍需另查系统电源状态。
+
+没有键盘时也可从 Ventoy 选择独立 ISO。以下命令使用 Python 3.11、wimlib 和
+xorriso，从本地原件分别生成 1 分钟版和常亮版。
 
 ~~~sh
+python3 scripts/build-winpe-display-test.py --media out/bydj-pe-v4.0.3/media \
+  --idle-seconds 60 --output out/winpe-performance/display-60s
 python3 scripts/build-winpe-display-test.py --media out/bydj-pe-v4.0.3/media \
   --output out/winpe-performance/display-on
 ~~~
 
-生成的 `K60-BYDJ-PE-Full-DisplayOn.iso` 保留完整 PE。从 ISO 读回后核对了
-WIM 的 11607 条路径与数据流哈希，只有上述注册表导入文件的四个数值改为 0。
-测试时保持同一固件和鼠标连接，空闲 10 分钟后检查桌面时钟、鼠标和 OTG。
-对照版会持续亮屏，测试后可重启使用原版。它不提供新的电源键唤醒驱动。
+2026-12-12 分别从 `K60-BYDJ-PE-Full-Display60s.iso` 和
+`K60-BYDJ-PE-Full-DisplayOn.iso` 读回 WIM，核对原版 11607 条路径及文件流哈希。
+两份完整 PE 都只改变了 `StartAllBack.reg` 第 394、395、398、399 行的值，
+分别改为 `0x3c` 和 `0`。未调整系统睡眠、USB 省电和驱动，未改内置 PE。
+1 分钟版已通过 UEFI 引导目录及 WIM 完整性检查，实际熄屏和唤醒表现待测。
