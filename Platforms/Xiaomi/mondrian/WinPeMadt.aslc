@@ -1,7 +1,8 @@
 /** @file
-  SM8475 MADT for WinPE on the first CPU frequency domain.
+  SM8475 MADT for WinPE on the Redmi K60.
 
-  See linux-mondrian 5655859, sm8450.dtsi:55-135 and 5245-5260.
+  See linux-mondrian 5655859, sm8450.dtsi:55-245 and 5245-5260.
+  Efficiency classes match Palima/Decompiled/APIC.dsl:27-209.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -15,24 +16,25 @@
 // use the 80-byte GICC defined for MADT revision 5 (ACPI 6.4).
 #if WINPE_CPU_COUNT == 1
 typedef EFI_ACPI_6_5_GIC_STRUCTURE MONDRIAN_GICC;
-#elif WINPE_CPU_COUNT == 2 || WINPE_CPU_COUNT == 4
+#elif WINPE_CPU_COUNT == 2 || WINPE_CPU_COUNT == 4 || WINPE_CPU_COUNT == 8
 typedef EFI_ACPI_6_4_GIC_STRUCTURE MONDRIAN_GICC;
 #else
 #error Unsupported WinPE CPU count
 #endif
 
 // GICv3 uses MPIDR affinity. Leave the legacy CPU interface number zero.
-#define WINPE_GICC(Index)                                                     \
+#define WINPE_GICC(Index, Class)                                              \
   {                                                                           \
-    .Type                     = EFI_ACPI_6_4_GIC,                             \
-    .Length                   = sizeof (MONDRIAN_GICC),                       \
-    .Flags                    = EFI_ACPI_6_4_GIC_ENABLED,                     \
-    .AcpiProcessorUid         = (Index),                                      \
-    .MPIDR                    = (Index) * 0x100,                              \
-    .PerformanceInterruptGsiv = 23,                                           \
-    .VGICMaintenanceInterrupt = 25,                                           \
-    .GICRBaseAddress          = FixedPcdGet64 (PcdGicRedistributorsBase) +    \
-                                (Index) * 0x40000,                            \
+    .Type                          = EFI_ACPI_6_4_GIC,                        \
+    .Length                        = sizeof (MONDRIAN_GICC),                  \
+    .Flags                         = EFI_ACPI_6_4_GIC_ENABLED,                \
+    .AcpiProcessorUid              = (Index),                                 \
+    .MPIDR                         = (Index) * 0x100,                         \
+    .PerformanceInterruptGsiv      = 23,                                      \
+    .VGICMaintenanceInterrupt      = 25,                                      \
+    .GICRBaseAddress               = FixedPcdGet64 (PcdGicRedistributorsBase) +\
+                                     (Index) * 0x40000,                       \
+    .ProcessorPowerEfficiencyClass = (Class),                                 \
   }
 
 typedef struct {
@@ -54,13 +56,19 @@ MONDRIAN_WINPE_MADT Madt = {
     .CreatorRevision = FixedPcdGet32 (PcdAcpiDefaultCreatorRevision),
   },
   .Gicc = {
-    WINPE_GICC (0),
+    WINPE_GICC (0, 0),
 #if WINPE_CPU_COUNT >= 2
-    WINPE_GICC (1),
+    WINPE_GICC (1, 0),
 #endif
-#if WINPE_CPU_COUNT == 4
-    WINPE_GICC (2),
-    WINPE_GICC (3),
+#if WINPE_CPU_COUNT >= 4
+    WINPE_GICC (2, 0),
+    WINPE_GICC (3, 0),
+#endif
+#if WINPE_CPU_COUNT == 8
+    WINPE_GICC (4, 1),
+    WINPE_GICC (5, 1),
+    WINPE_GICC (6, 1),
+    WINPE_GICC (7, 2),
 #endif
   },
   .Gicd = {
