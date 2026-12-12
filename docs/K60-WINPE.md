@@ -695,7 +695,7 @@ UniXNU-pong 的设备端日志方案不涉及 WinPE 端口查询。
 核对根集线器的父节点。若能读取 [Windows 设备电源数据](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-device-powerdata)，
 还会显示 xHCI 最近电源状态。该值不能代替 VBUS 电压测量。
 
-1. 连接原集线器、鼠标和 SanDisk，在完整常亮版 PE 中双击 `K60-RECHECK\START.cmd`。
+1. 连接原集线器、鼠标和 SanDisk，在完整常亮版 PE 中双击 `K60-CHECK2\START.cmd`。
    程序复制到 `X:\Windows\Temp` 后启动，默认只监测。关闭 U 盘窗口，安全弹出并
    **物理拔掉 SanDisk**。保持手机端和鼠标连接。
 2. 仅有一个运行中的 `ACPI\PNP0D10`、一个双端口根集线器、根 P1 的 `05E3:0610`
@@ -726,12 +726,14 @@ UniXNU-pong 的设备端日志方案不涉及 WinPE 端口查询。
 
 ~~~sh
 export MINGW_HEADERS="$PWD/out/winpe-performance/tools/usr/share/mingw-w64/include"
-dest=out/winpe-performance/usb-recheck
+dest=out/winpe-performance/usb-check2
 bash scripts/build-winpe-usb-ports.sh --recheck "$dest"
 (cd "$dest" && sha256sum -c SHA256SUMS)
 cc -std=c11 -Wall -Wextra scripts/test-winpe-usb-recheck.c -o "$dest/policy-test"
 "$dest/policy-test"
 ~~~
+
+初版 `e24774e` 的记录如下。当前脚本用同一参数构建 [CHECK2](#check2-根集线器与端口复查)。
 
 2026-12-12，核对常亮版 `boot.wim` 内的 ARM64 PnPUtil 及 6 个 DLL 的 58 项导入。
 主机模拟覆盖确认、U 盘未拔、断开过渡、重连、查询异常、控制器变化、最终复查、
@@ -751,3 +753,37 @@ cc -std=c11 -Wall -Wextra scripts/test-winpe-usb-recheck.c -o "$dest/policy-test
 最近电源状态为 D0。工具仍在“仅监测”，未执行控制器重启，没有 PnPUtil 返回码。
 旧版的“端口查询或根集线器归属检查未通过”合并了多个条件，无法从照片区分原因。
 原图只保存在本地 `out/winpe-performance/usb-recheck/hardware/recheck-171330.jpg`。
+
+#### CHECK2 根集线器与端口复查
+
+`30ca668` 保留原有的设备限制、人工确认、双端口持续未连接 10 秒、最终复查和
+单次调用。用户拔掉 SanDisk 后，先确认窗口标题含 CHECK2。若 5 秒后没有绿色行，
+保留原集线器、鼠标和 Type-C 连接，拍摄含具体提示、“归属”和“已读”的窗口。
+只有点击绿色行、选“是”并看见“已确认”后，才拔下整个转接头，等 3 秒插回。
+保持连接 20 秒，核对根 P1、鼠标和命令结果。
+
+| 观察项 | 修订版的处理 |
+| --- | --- |
+| 归属为上级 ID | 向上最多查四级，按完整的设备实例 ID 匹配唯一运行中的 xHCI。遇到另一台 PNP0D10 立即拒绝 |
+| 归属为主控名称 | 在目标实例的唯一活动主控接口上查找根集线器名称，去除路径前缀后比对完整名称 |
+| 已读端口数 | 统计完整应答，包括未连接的下游端口。任何端口缺失都会阻止操作 |
+| 端口号为零复查 | 若响应未保留输入端口号，按相同端口号重新查询。两次状态、设备类型、VID/PID、配置须一致，端口号非零却矛盾时直接拒绝 |
+
+第一版照片没有给出具体拦截条件，不能据此断定设备返回了零端口号或存在中间节点。
+微软的[端口查询说明](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usbioctl/ni-usbioctl-ioctl_usb_get_node_connection_information_ex)
+将 `ConnectionIndex` 指定为输入。复查是该工具增加的验证措施。
+实例查询使用 [CM_Get_Device_IDW](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_device_idw)
+和 [CM_Get_Device_Interface_ListW](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_device_interface_listw)。
+主控查询参考 [USBView enum.c 第 1533–1584 行](https://github.com/microsoft/Windows-driver-samples/blob/0250f5db3ef51843d27570c83dc59acd1c1b14b8/usb/usbview/enum.c#L1533-L1584)
+和 [IOCTL_USB_GET_ROOT_HUB_NAME](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usbioctl/ni-usbioctl-ioctl_usb_get_root_hub_name)。
+
+2026-12-12，核对常亮版系统 DLL 的 59 项导入。主机模拟验证上级 ID、主控名称、
+零端口号复查、错误控制器、短应答、冲突应答、未拔盘和单次执行。经用户同意，只在
+SanDisk 的 Ventoy 数据分区新建 `K60-CHECK2`。卸载后只读重挂，核对新旧三个目录
+六个文件的 SHA-256，再次卸载。未挂载 `VTOYEFI`，未改手机和 PE 镜像。
+本地产物及日志在 `out/winpe-performance/usb-check2/`。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `K60-CHECK2.exe` | `8ab4930ec1eb842eb5c18265e2d4d665c1b7f7c0bd937ad0eb5e935289a0f182` |
+| `START.cmd` | `869915490eba57c6b3fe35ac6e5ed0c0d6e527829a6ef155904d110a8efc218b` |
