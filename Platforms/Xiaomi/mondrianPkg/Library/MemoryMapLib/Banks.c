@@ -57,6 +57,22 @@ CheckBanks (CONST VOID *Fdt, MONDRIAN_DDR_MAP *Map)
     return FALSE;
   }
 
+  // Reject ambiguous trees instead of relying on whichever node /memory
+  // happens to match. ABL describes the split banks with a single reg.
+  for (INT32 Other = FdtFirstSubnode (Fdt, 0); Other >= 0; Other = FdtNextSubnode (Fdt, Other)) {
+    if (Other == Node) {
+      continue;
+    }
+    Type = FdtGetProp (Fdt, Other, "device_type", &Size);
+    if (Type != NULL && Size == 7 && !CompareMem (Type, "memory", 7)) {
+      return FALSE;
+    }
+  }
+
+  if (FdtGetProp (Fdt, Node, "linux,usable-memory", &Size) != NULL) {
+    return FALSE;
+  }
+
   Type = FdtGetProp (Fdt, Node, "device_type", &Size);
   if ((Type == NULL) || (Size != (INT32)sizeof ("memory")) || CompareMem (Type, "memory", sizeof ("memory"))) {
     return FALSE;

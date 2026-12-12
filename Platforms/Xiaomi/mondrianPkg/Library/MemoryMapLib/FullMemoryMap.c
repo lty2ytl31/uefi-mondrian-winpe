@@ -97,6 +97,7 @@ GetMemoryMap (
 
 // Sec.c calls library constructors after MemoryPeim validates, sorts and
 // maps the descriptors. Share that exact result with BDS, including fallback.
+DDR_HANDOFF
 RETURN_STATUS
 EFIAPI
 PublishDdrMap (VOID)

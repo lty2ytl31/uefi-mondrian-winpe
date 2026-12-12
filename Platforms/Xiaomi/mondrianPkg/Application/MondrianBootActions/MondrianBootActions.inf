@@ -34,11 +34,15 @@
   KeypadDeviceLib
   MemoryAllocationLib
   MondrianAdspSmemLib
+  PcdLib
   UefiApplicationEntryPoint
   UefiBootManagerLib
   UefiBootServicesTableLib
   UefiLib
   UefiRuntimeServicesTableLib
+
+[FeaturePcd]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeDdr16
 
 [Guids]
   gMondrianDdrMapHobGuid

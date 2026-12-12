@@ -24,6 +24,7 @@
   gMondrianWinPeUsbAcpiFileGuid           = { 0xAF315CA8, 0x369C, 0x491A, { 0xB8, 0xEF, 0x82, 0x63, 0x5C, 0xB8, 0xFE, 0x40 } }
 
 [PcdsFeatureFlag]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeDdr16|FALSE|BOOLEAN|0x00000006
   gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat|FALSE|BOOLEAN|0x00000005
   gMondrianPkgTokenSpaceGuid.PcdWinPeUsb|FALSE|BOOLEAN|0x00000001
   gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi|FALSE|BOOLEAN|0x00000003
