@@ -1,0 +1,17 @@
+diff --git a/MdeModulePkg/Bus/Pci/XhciDxe/Xhci.h b/MdeModulePkg/Bus/Pci/XhciDxe/Xhci.h
+index 0a05be296a..f0a16499a3 100644
+--- a/MdeModulePkg/Bus/Pci/XhciDxe/Xhci.h
++++ b/MdeModulePkg/Bus/Pci/XhciDxe/Xhci.h
+@@ -66,7 +66,12 @@ typedef struct _USB_DEV_CONTEXT    USB_DEV_CONTEXT;
+ // TRSTRCY delay requirement in usb 2.0 spec chapter 7.1.7.5.
+ // The unit is microsecond, setting it as 10ms.
+ //
++#ifdef MONDRIAN_DWC3_XHCI
++// Match USB2 post-reset recovery in linux-mondrian hub_port_reset().
++#define XHC_RESET_RECOVERY_DELAY  (50 * 1000)
++#else
+ #define XHC_RESET_RECOVERY_DELAY  (10 * 1000)
++#endif
+ //
+ // XHC async transfer timer interval, set by experience.
+ // The unit is 100us, takes 1ms as interval.

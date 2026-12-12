@@ -11,6 +11,7 @@
 #include <Library/DxeServicesLib.h>
 #include <Library/FileHandleLib.h>
 #include <Library/IoLib.h>
+#include <Library/K60SpmiLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/NonDiscoverableDeviceRegistrationLib.h>
 #include <Library/PrintLib.h>
@@ -45,7 +46,6 @@
 #define DWC3_GSTS                   (DWC3_BASE + 0xC118)
 #define DWC3_GSNPSID                (DWC3_BASE + 0xC120)
 #define DWC3_GHWPARAMS1             (DWC3_BASE + 0xC144)
-#define DWC3_VER_NUMBER             (DWC3_BASE + 0xC1A0)
 #define DWC3_GUSB2PHYCFG            (DWC3_BASE + 0xC200)
 #define DWC3_GUSB3PIPECTL           (DWC3_BASE + 0xC2C0)
 #define DWC3_DEVICE_EVENTS          (DWC3_BASE + 0xC400)
@@ -63,7 +63,6 @@
 #define DWC3_ID_USB3                0x5533
 #define DWC3_ID_USB31               0x3331
 #define DWC3_ID_USB32               0x3332
-#define DWC31_REVISION_190A         0x3139302A
 #define DWC3_NUM_INTERRUPTS(Value)  (((Value) >> 15) & 0x3F)
 #define DWC3_CORESOFTRESET          BIT11
 #define DWC3_PORT_CAP_MASK          (BIT12 | BIT13)
@@ -87,6 +86,22 @@
 #define QSCRATCH_VBUS_VALID         BIT20
 #define QSCRATCH_SW_SESSVLD_SEL     BIT28
 #define QSCRATCH_SS_PWR_PRESENT     BIT24
+
+// linux-mondrian: PM8350C SID 2, GPIO7 at 0x8800 + 6 * 0x100.
+#define PTN3222_RESET_PPID          0x28E
+#define PMIC_GPIO_IDENT             0x04
+#define PMIC_GPIO_SUBTYPE           0x05
+#define PMIC_GPIO_TYPE              0x10
+#define PMIC_GPIO_LV_MV_FIRST       0x10
+#define PMIC_GPIO_LV_MV_LAST        0x15
+#define PMIC_GPIO_MODE              0x40
+#define PMIC_GPIO_OUTPUT_SOURCE     0x44
+#define PMIC_GPIO_ENABLE            0x46
+#define PMIC_GPIO_DIRECTION_MASK    (BIT0 | BIT1)
+#define PMIC_GPIO_OUTPUT_MODE       1
+#define PMIC_GPIO_SOURCE_MASK       (BIT0 | BIT1 | BIT2 | BIT3)
+#define PMIC_GPIO_LEVEL_HIGH        BIT7
+#define PMIC_GPIO_MASTER_ENABLE     BIT7
 
 // Keep the xHCI register window in sync with WinPeUsb.asl.
 #define XHCI_REG_SIZE               0x8000
@@ -254,6 +269,52 @@ HaltXhci (
 
 STATIC
 EFI_STATUS
+ResetUsb2Repeater (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+  EFI_STATUS  Release;
+  UINT16      Apid;
+  UINT8       Type;
+  UINT8       Subtype;
+  UINT8       Mode;
+  UINT8       Config;
+  UINT8       Enable;
+
+  Status = K60SpmiFindChannel (PTN3222_RESET_PPID, TRUE, &Apid, NULL);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (EFI_ERROR (K60SpmiReadByte (Apid, PMIC_GPIO_IDENT, &Type)) ||
+      EFI_ERROR (K60SpmiReadByte (Apid, PMIC_GPIO_SUBTYPE, &Subtype)) ||
+      EFI_ERROR (K60SpmiReadByte (Apid, PMIC_GPIO_MODE, &Mode)) ||
+      EFI_ERROR (K60SpmiReadByte (Apid, PMIC_GPIO_OUTPUT_SOURCE, &Config)) ||
+      EFI_ERROR (K60SpmiReadByte (Apid, PMIC_GPIO_ENABLE, &Enable))) {
+    return EFI_DEVICE_ERROR;
+  }
+
+  // Use the pin only when ABL left it configured as an enabled GPIO output.
+  if ((Type != PMIC_GPIO_TYPE) || (Subtype < PMIC_GPIO_LV_MV_FIRST) || (Subtype > PMIC_GPIO_LV_MV_LAST) ||
+      ((Mode & PMIC_GPIO_DIRECTION_MASK) != PMIC_GPIO_OUTPUT_MODE) ||
+      ((Config & PMIC_GPIO_SOURCE_MASK) != 0) || ((Enable & PMIC_GPIO_MASTER_ENABLE) == 0)) {
+    return EFI_NOT_READY;
+  }
+
+  Status = K60SpmiWriteByte (Apid, PMIC_GPIO_OUTPUT_SOURCE, Config & ~PMIC_GPIO_LEVEL_HIGH);
+  MicroSecondDelay (1000);
+  Release = K60SpmiWriteByte (Apid, PMIC_GPIO_OUTPUT_SOURCE, Config | PMIC_GPIO_LEVEL_HIGH);
+  if (EFI_ERROR (Release)) {
+    Release = K60SpmiWriteByte (Apid, PMIC_GPIO_OUTPUT_SOURCE, Config | PMIC_GPIO_LEVEL_HIGH);
+  }
+
+  MicroSecondDelay (1000);
+  return EFI_ERROR (Release) ? Release : Status;
+}
+
+STATIC
+EFI_STATUS
 StartUsbHost (
   OUT UINT32  *Capability
   )
@@ -301,11 +362,13 @@ StartUsbHost (
   MmioAnd32 (QSCRATCH_HS_PHY_CTRL, ~(UINT32)(QSCRATCH_VBUS_VALID | QSCRATCH_SW_SESSVLD_SEL));
   MmioAnd32 (QSCRATCH_SS_PHY_CTRL, ~(UINT32)QSCRATCH_SS_PWR_PRESENT);
 
-  // Match the DWC3 role-switch reset condition in linux-mondrian's core.c.
-  if ((Mode == DWC3_CURRENT_MODE_DEVICE) &&
-      ((Id == DWC3_ID_USB3) ||
-       ((Id == DWC3_ID_USB31) && (MmioRead32 (DWC3_VER_NUMBER) < DWC31_REVISION_190A))))
-  {
+  // Start the PTN3222 from reset before the controller sends host signaling.
+  Status = ResetUsb2Repeater ();
+  Print (L"PTN3222 reset: %r\r\n", Status);
+
+  // Reset the old gadget state before switching roles, as QcomDwc3 does
+  // for the same SM8475 controller. ABL owns the preceding initialization.
+  if (Mode == DWC3_CURRENT_MODE_DEVICE) {
     MmioOr32 (DWC3_GCTL, DWC3_CORESOFTRESET);
     MicroSecondDelay (100000);
     MmioAnd32 (DWC3_GCTL, ~(UINT32)DWC3_CORESOFTRESET);
