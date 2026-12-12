@@ -12,7 +12,9 @@ ABL 与 BootShim，以只读方式访问内置 UFS，从 `userdata` 启动 Windo
 Windows Boot Manager 把 WIM 装入内存。[BYDJ PE 官方发布](https://github.com/bydjpe-support/BYDJPE/releases/tag/20261112)
 
 此前的只读探测已枚举 UFS LUN 0–5，六个 LUN 的主备 GPT 均通过 CRC 校验。
-当前 WinPE 采用单核 ACPI 配置，枚举 CPU0。实机镜像与 A/B 槽的交接记录见 [HANDOFF.md](HANDOFF.md)。
+常驻固件仍采用单核 ACPI 配置。本分支可通过 `MONDRIAN_WINPE_CPUS=8`
+向完整 BYDJ PE 枚举全部八核，构建方法见[桌面性能实验](docs/K60-WINPE.md#bydj-pe-桌面性能实验)。
+实机镜像与 A/B 槽的交接记录见 [HANDOFF.md](HANDOFF.md)。
 
 ## 构建固件
 
