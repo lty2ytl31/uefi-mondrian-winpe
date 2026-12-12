@@ -394,3 +394,28 @@ B 槽报告 `slot-successful: no`、`slot-retry-count: 0`。经授权执行一�
 8 张使用率图，内存占用为 2.0/5.4 GB。截图中的“插槽 8”与单 SoC 不一致，
 处理器封装拓扑仍需单独核对。用户确认 PE 桌面可以热拔插 OTG。进入 PE 前
 仍需在 UEFI 菜单手动扫描，尚未验证跳过扫描时的热插拔。未进行性能计时。
+
+#### 黑屏后无法唤醒的对照测试
+
+用户报告一段时间后屏幕变黑，电源键无法唤醒，OTG 无响应。尚未记录发生时间，
+不能据此认定系统已休眠。原版 `Program Files\StartAllBack\WinPE initialization.ps1`
+第 78 行导入配置，第 79 行启动 Explorer。`StartAllBack.reg` 第 393–399 行
+将平衡、高性能两套计划的交流和电池
+[VIDEOIDLE](https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/display-settings-display-idle-timeout)
+都设为 300 秒。`StartUp.cmd` 第 35 行选用高性能。Palima 的
+`Decompiled/FACP.dsl` 第 87–88 行声明低功耗 S0 空闲能力，但当前 WinPE DSDT
+没有电源键唤醒设备。低功耗状态及唤醒路径仍需实测。
+
+在已有完整 PE 会话中，可运行 `powercfg /change monitor-timeout-ac 0` 和
+`powercfg /change monitor-timeout-dc 0` 暂停定时熄屏。也可以用 Python 3.11、
+wimlib 和 xorriso 从本地原件构建独立的 Ventoy 测试 ISO。
+
+~~~sh
+python3 scripts/build-winpe-display-test.py --media out/bydj-pe-v4.0.3/media \
+  --output out/winpe-performance/display-on
+~~~
+
+生成的 `K60-BYDJ-PE-Full-DisplayOn.iso` 保留完整 PE。从 ISO 读回后核对了
+WIM 的 11607 条路径与数据流哈希，只有上述注册表导入文件的四个数值改为 0。
+测试时保持同一固件和鼠标连接，空闲 10 分钟后检查桌面时钟、鼠标和 OTG。
+对照版会持续亮屏，测试后可重启使用原版。它不提供新的电源键唤醒驱动。
