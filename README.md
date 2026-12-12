@@ -15,7 +15,8 @@ Windows Boot Manager 把 WIM 装入内存。[BYDJ PE 官方发布](https://githu
 2026-12-12，实机已使用八核固件，任务管理器显示 8 核和 8 个逻辑处理器。
 恢复原版 PE 后鼠标初始可用，拔插整个 Type-C 转接头后仍失效。
 可选的 [内存和 GPU ACPI 配置](docs/K60-WINPE.md#八核内存和-gpu-的-acpi-表)
-仅通过离线验证。八核构建方法见[桌面性能实验](docs/K60-WINPE.md#bydj-pe-桌面性能实验)。
+及 [16 GB 动态内存映射](docs/K60-WINPE.md#16-gb-版动态内存映射) 仅通过离线验证。
+八核构建方法见[桌面性能实验](docs/K60-WINPE.md#bydj-pe-桌面性能实验)。
 实机镜像与 A/B 槽的交接记录见 [HANDOFF.md](HANDOFF.md)。
 
 ## 构建固件
