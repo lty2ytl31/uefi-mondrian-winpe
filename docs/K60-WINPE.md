@@ -920,3 +920,82 @@ boot v4 固件，不含 PE 或 ramdisk。构建时间会影响哈希。
 后续实机验证应分别记录任务管理器的内存总量、物理插槽、核心和逻辑处理器数，
 并在设备管理器的硬件 ID 中查找 `ACPI\K60G0730`。即使设备名称未解析，也可用硬件 ID
 核对枚举。未测量内存压力下的稳定性和桌面响应速度。
+
+### 16 GB 版动态内存映射
+
+2026-12-12，`feat/k60-winpe-16gb` 的固件版本为 `c793019`。本地文件在
+`out/winpe-performance/full-ddr/k60-winpe-hw-8cpu-ddr16.img`，500 KiB。
+按用户选择只保留镜像，**未上机**。这是 Android boot v4 格式的八核 UEFI，
+不含 PE 或 ramdisk，保留 GPU 枚举和原有的 USB、UFS 逻辑。没有新增设备驱动。
+
+| 指标 | 测试结果 |
+| --- | --- |
+| 成品 SHA-256 | `e3819f3527287ebc7e236649fa9e8aaea73230dc7d6cd6c859a2a9bf8e9b2c3c` |
+| 16 GB 设备树中的内存段合计 | 16,075 MiB，已排除物理空洞 |
+| 模拟的普通内存及可回收启动服务内存 | 15,078.902 MiB，约 14.73 GiB，15 个区间 |
+| 地址不匹配时的原布局 | 5,518.965 MiB，约 5.39 GiB，5 个区间 |
+
+上述容量按模拟输入计算。PE 实际可分配的页还受实机预留和系统占用影响。未通过
+修改 SMBIOS 容量字段或放宽启动参数虚报内存。不能用模拟结果确认手机已经启用。
+
+#### 如何选择内存范围
+
+[板级 DTS 第 70–77 行](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian.dts#L70)
+的六段地址合并相邻的最后两段后，与[另一台 16 GiB K60 的记录第 24–26 行](https://github.com/Emilelu/UniXNU-mondrian/issues/1)
+吻合。五段物理区间的末地址都不包含在内。
+
+```text
+0x080000000 .. 0x0EA000000
+0x0F4600000 .. 0x100000000
+0x800000000 .. 0x835300000
+0x835900000 .. 0x837700000
+0x840000000 .. 0xB80000000
+```
+
+1. `Silicon/Silicium/SiliciumPkg/Sec/AArch64/ModuleEntryPoint.S` 第 16–18 行保留 ABL
+   传入的 x0。参考 [BootLib 第 519–542 行](https://github.com/arter97/android_bootable_bootloader_edk2/blob/fd752ab1b6d81ffaec0a9e86ed2b74e7eac9f4fe/QcomModulePkg/Library/BootLib/UpdateDeviceTree.c#L519-L542)
+   和[第 614–632 行](https://github.com/arter97/android_bootable_bootloader_edk2/blob/fd752ab1b6d81ffaec0a9e86ed2b74e7eac9f4fe/QcomModulePkg/Library/BootLib/UpdateDeviceTree.c#L614-L632)，
+   启动加载器可按 RAM 分区重写 `/memory/reg`。该源码仅作参考。本机 ABL 是否重写仍待实测。
+   原封不动的打包 DTB 只描述 5 GiB，不能触发扩容。
+2. [Banks.c](../Platforms/Xiaomi/mondrianPkg/Library/MemoryMapLib/Banks.c#L47)
+   核对每个元组的边界、对齐、互斥、总覆盖和可选的 `ddr_size`。从新增区域按页扣除
+   [设备树](https://devicetree-specification.readthedocs.io/en/latest/chapter3-devicenodes.html)
+   的保留表和 `/reserved-memory` 固定地址。低地址只补板级空隙和 WinPE 无需的 XNU
+   内核区。保留 ABL 暂存区、帧缓冲、SMEM、调制解调器、RMTFS 和可信执行环境区域。
+   参考[原厂保留区第 42–373 行](https://github.com/sm8450-mainline/fdt/blob/3e347601d9e91dd2f1f48e51499823225f7bc0bc/mondrian.dts#L42-L373)
+   及 [K60 内存覆盖文件第 29–67 行](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-memory.dtsi#L29)。
+   没有将其他容量机型日志中 `0xA69B78000` 处的保留区推定为本机固定边界。若 ABL
+   和现有资料均遗漏了保留区，实机仍可能异常。没有对候选地址做破坏性探测。
+3. [FullMemoryMap.c](../Platforms/Xiaomi/mondrianPkg/Library/MemoryMapLib/FullMemoryMap.c#L23)
+   只在 SEC 中选用新布局。由原有 MemoryPeim 排序并建立 HOB 和 MMU 映射。新配置
+   不再运行第二轮按 SMEM 填补空洞的 RamManagerDxe。SEC 构造函数在内存初始化后
+   将实际采用的区间写入 GUID HOB，包含回退情形。
+4. [DdrTables.c](../Platforms/Xiaomi/mondrianPkg/Library/WinPeDdrAcpiLib/DdrTables.c#L114)
+   通过 `Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c` 第 781 行的
+   既有接口创建 SRAT。物理布局匹配时，将 SMBIOS Type 19 的连续地址描述替换为五段，
+   保留 Type 16 和 Type 17 的容量计算。检查 UniXNU-pong `ffdad78` 的 `board.toml`
+   第 39–75 行、`userland/`、`scripts/` 和 `migration/`，没有找到相同的 WinPE 实现。
+
+#### 构建和检查
+
+沿用上一节的八核 `build` 参数，将 `-D MONDRIAN_WINPE_HIGH_GIB="$high"` 换成
+`-D MONDRIAN_WINPE_DDR16=1`，保留 `MONDRIAN_WINPE_HW=1`。固件输入文件改为
+`Build/mondrianWinPeDdr16Pkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd`。
+在仓库根目录完成同样的打包后，使用匹配的构建目录运行以下检查。
+
+```bash
+dir=out/winpe-performance/full-ddr
+(cd "$dir" && sha256sum -c k60-winpe-hw-8cpu-ddr16.img.sha256)
+python3 scripts/test-winpe-ddr16.py "$dir/k60-winpe-hw-8cpu-ddr16.img" --save "$dir/checks"
+```
+
+[测试程序](../scripts/test-winpe-ddr16.py) 使用 Unicorn 执行对应镜像的 ARM64 代码，
+模拟 HOB 和协议调用，核对内存表、SRAT 长度与校验和以及 SMBIOS Type 19 地址。
+19 组输入通过，包括五段、六段、逆序、重叠、错误机型容量、非法指针、地址溢出、
+未对齐保留页和保留表容量不足。未模拟整机启动或真实 DRAM 读写。
+原有高地址 5 和 8 GiB 配置均重新编译并通过原校验。构建仍有
+`HwResetSystemLib` 库类别警告。
+
+若以后启动此镜像，可在 `UFS diagnostics (read-only)` 返回页查看 `DDR` 行。
+代码 1 表示匹配 16 GB 布局，2 表示设备树无效，3 表示内存段不匹配，
+4 表示预留信息或范围限制不支持，5 表示描述符冲突或数量越界。代码 2–5 采用原布局。

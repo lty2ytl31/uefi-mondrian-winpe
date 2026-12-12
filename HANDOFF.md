@@ -16,6 +16,9 @@
 - 实机物理内存为 16 GB。分支 `feat/k60-winpe-hardware-acpi` 的 `a058c85` 增加
   [内存和 GPU 的 ACPI 表](docs/K60-WINPE.md#八核内存和-gpu-的-acpi-表)，另有校验脚本。
   高地址 5 和 8 GiB 两个版本只做过离线验证，未上机，未新增驱动。
+- `feat/k60-winpe-16gb` 的 [16 GB 动态映射](docs/K60-WINPE.md#16-gb-版动态内存映射)
+  已在 ARM64 模拟环境下验证。设备树与 16 GB 布局匹配时模拟约 14.73 GiB，
+  否则回退到原有范围。用户选择只保留镜像，未在手机上运行。
 - UEFI 已实测只读枚举 UFS LUN 0–5，并通过六个 LUN 的主备 GPT CRC 校验。
   PE 启动时从 LUN 0 的 `userdata` 加载 `\EFI\BOOT\BOOTAA64.EFI`，再由 Windows Boot Manager
   将 WIM 加载到内存。固件默认配置只枚举 CPU0，`fadee65` 新增可选八核配置。
@@ -91,6 +94,9 @@
 - 已能从 SanDisk U 盘在 PE 桌面运行监测工具。键盘输入和 Windows 11 所需驱动仍待验证。
 
 ## 构建与本地镜像
+
+- 16 GB 测试版为 `out/winpe-performance/full-ddr/k60-winpe-hw-8cpu-ddr16.img`。
+  SHA-256 文件与镜像同目录，模拟结果在同目录的 `checks/results.txt`。
 
 - 当前固件位于 `out/winpe-performance/usb-refclk/k60-winpe-8cpu.img`，固件写入日志在
   同目录的 `install-boot-b/`。当前 PE 镜像为 `out/bydj-pe-v4.0.3/bydj-pe-v4.0.3-userdata.fat`。
