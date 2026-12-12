@@ -6,7 +6,11 @@
 
 #include <Uefi.h>
 #include <Guid/MondrianBootActions.h>
+#include <Library/AdvancedLoggerAccessLib.h>
+#include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/ConsoleScaleLib.h>
+#include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/K60BootMode.h>
 #include <Library/K60SpmiLib.h>
@@ -20,10 +24,12 @@
 #include <Protocol/MondrianUsbHost.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/Usb2HostController.h>
+#include <Protocol/UsbIo.h>
 
 #include "AdspDiagnostics.h"
 
 #define BOOT_REPORT_COLUMNS  76
+#define USB_ERROR_LINES      8
 
 // linux-mondrian: pm8350b.dtsi places PM8350B on primary SPMI SID 3.
 // Stock PmicDxe SCHG tables: DCDC 0x1100, USBIN 0x1300, Type-C 0x1500.
@@ -138,36 +144,8 @@ ReportUsbPower (
 }
 
 STATIC
-VOID
-ReportUsbPorts (
-  IN EFI_HANDLE  Controller
-  )
-{
-  EFI_USB2_HC_PROTOCOL  *Usb2Host;
-  EFI_USB_PORT_STATUS   PortStatus;
-  UINT8                 Speed;
-  UINT8                 Ports;
-  UINT8                 Dma64;
-  EFI_STATUS            Status;
-
-  Status = gBS->HandleProtocol (Controller, &gEfiUsb2HcProtocolGuid, (VOID **)&Usb2Host);
-  if (EFI_ERROR (Status) || EFI_ERROR (Usb2Host->GetCapability (Usb2Host, &Speed, &Ports, &Dma64))) {
-    return;
-  }
-
-  for (UINT8 Port = 0; Port < Ports; Port++) {
-    Status = Usb2Host->GetRootHubPortStatus (Usb2Host, Port, &PortStatus);
-    if (!EFI_ERROR (Status)) {
-      Print (L"USB port %u: %s, status %04x/%04x\r\n", Port + 1,
-             ((PortStatus.PortStatus & USB_PORT_STAT_CONNECTION) != 0) ? L"connected" : L"no device",
-             PortStatus.PortStatus, PortStatus.PortChangeStatus);
-    }
-  }
-}
-
-STATIC
 BOOLEAN
-IsUsbStorageHandle (
+IsUsbControllerChild (
   IN EFI_DEVICE_PATH_PROTOCOL  *Path,
   IN EFI_HANDLE                Controller
   )
@@ -177,6 +155,39 @@ IsUsbStorageHandle (
   return (Path != NULL) &&
          !EFI_ERROR (gBS->LocateDevicePath (&gEfiUsb2HcProtocolGuid, &Path, &Host)) &&
          (Host == Controller);
+}
+
+STATIC
+VOID
+ReportUsbInterfaces (
+  IN EFI_HANDLE  Controller
+  )
+{
+  EFI_HANDLE                 *Handles;
+  EFI_USB_IO_PROTOCOL        *UsbIo;
+  EFI_USB_DEVICE_DESCRIPTOR  Device;
+  UINTN                      Count;
+  UINTN                      Interfaces;
+
+  Interfaces = 0;
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &Count, &Handles))) {
+    for (UINTN Index = 0; Index < Count; Index++) {
+      if (!IsUsbControllerChild (DevicePathFromHandle (Handles[Index]), Controller)) {
+        continue;
+      }
+
+      Interfaces++;
+      if ((Interfaces == 1) &&
+          !EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiUsbIoProtocolGuid, (VOID **)&UsbIo)) &&
+          !EFI_ERROR (UsbIo->UsbGetDeviceDescriptor (UsbIo, &Device))) {
+        Print (L"USB device: %04x:%04x\r\n", Device.IdVendor, Device.IdProduct);
+      }
+    }
+
+    FreePool (Handles);
+  }
+
+  Print (L"USB interfaces: %u\r\n", Interfaces);
 }
 
 STATIC
@@ -202,12 +213,11 @@ RescanUsbStorage (
 
   Status = UsbHost->GetController (UsbHost, &Controller);
   Print (L"K60 UEFI USB host: %r\r\n", Status);
-  ReportUsbPower ();
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
-  ReportUsbPorts (Controller);
+  ReportUsbInterfaces (Controller);
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Disks);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -218,7 +228,7 @@ RescanUsbStorage (
   for (UINTN Index = 0; Index < Count; Index++) {
     EFI_BLOCK_IO_PROTOCOL  *BlockIo;
 
-    if (!IsUsbStorageHandle (DevicePathFromHandle (Disks[Index]), Controller) ||
+    if (!IsUsbControllerChild (DevicePathFromHandle (Disks[Index]), Controller) ||
         EFI_ERROR (gBS->HandleProtocol (Disks[Index], &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo)) ||
         BlockIo->Media->LogicalPartition) {
       continue;
@@ -255,7 +265,7 @@ RescanUsbStorage (
     EFI_DEVICE_PATH_PROTOCOL *Remaining = Options[Index].FilePath;
     EFI_HANDLE               Volume;
 
-    if (IsUsbStorageHandle (Remaining, Controller) &&
+    if (IsUsbControllerChild (Remaining, Controller) &&
         !EFI_ERROR (gBS->LocateDevicePath (&gEfiSimpleFileSystemProtocolGuid, &Remaining, &Volume)) &&
         (DevicePathType (Remaining) == MEDIA_DEVICE_PATH) && (DevicePathSubType (Remaining) == MEDIA_FILEPATH_DP)) {
       BootCount++;
@@ -318,6 +328,70 @@ ShowAdspDetails (
   Console->ClearScreen (Console);
   Print (L"ADSP details\r\n");
   PrintAdspUsbState (&Report);
+  ReportUsbPower ();
+  Print (L"Power: return to Boot Manager");
+  ScaleBootReportText (Console);
+  ReadBootReportKey ();
+}
+
+STATIC
+VOID
+ShowUsbDriverLog (
+  IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *Console
+  )
+{
+  ADVANCED_LOGGER_ACCESS_MESSAGE_BLOCK_ENTRY  Entry = { 0 };
+  CHAR8                                       Errors[USB_ERROR_LINES][ADVANCED_LOGGER_MAX_MESSAGE_SIZE];
+  CHAR8                                       Message[ADVANCED_LOGGER_MAX_MESSAGE_SIZE];
+  CONST CHAR8                                 *Line;
+  EFI_STATUS                                  Status;
+  UINTN                                       Length;
+  UINTN                                       Count;
+
+  Count = 0;
+  while ((Status = AdvancedLoggerAccessLibGetNextMessageBlock (&Entry)) == EFI_SUCCESS) {
+    if ((Entry.DebugLevel & DEBUG_ERROR) == 0) {
+      continue;
+    }
+
+    Length = MIN (Entry.MessageLen, sizeof (Message) - 1);
+    CopyMem (Message, Entry.Message, Length);
+    while ((Length != 0) && ((Message[Length - 1] == '\n') || (Message[Length - 1] == '\r'))) {
+      Length--;
+    }
+
+    Message[Length] = '\0';
+    Line = Message;
+    while (*Line == ' ') {
+      Line++;
+    }
+
+    if ((AsciiStrnCmp (Line, "Usb", 3) != 0) && (AsciiStrnCmp (Line, "USB", 3) != 0) &&
+        (AsciiStrnCmp (Line, "Xhc", 3) != 0) &&
+        (AsciiStrStr (Line, "address not assigned successfully") == NULL)) {
+      continue;
+    }
+
+    if ((Count == 0) || (AsciiStrCmp (Line, Errors[(Count - 1) % USB_ERROR_LINES]) != 0)) {
+      CopyMem (Errors[Count % USB_ERROR_LINES], Line, AsciiStrSize (Line));
+      Count++;
+    }
+  }
+
+  Console->ClearScreen (Console);
+  Print (L"USB driver log\r\n");
+  for (UINTN Index = Count - MIN (Count, USB_ERROR_LINES); Index < Count; Index++) {
+    Print (L"%a\r\n", Errors[Index % USB_ERROR_LINES]);
+  }
+
+  if (Count == 0) {
+    if (Status == EFI_END_OF_FILE) {
+      Print (L"No USB driver errors logged.\r\n");
+    } else {
+      Print (L"Advanced Logger: %r\r\n", Status);
+    }
+  }
+
   Print (L"Power: return to Boot Manager");
   ScaleBootReportText (Console);
   ReadBootReportKey ();
@@ -344,17 +418,21 @@ ShowUsbScanResults (
 
   Status = RescanUsbStorage ();
   Print (L"USB storage scan: %r\r\n", Status);
-  if (Status == EFI_NO_MEDIA) {
-    Print (L"Volume Up: ADSP details\r\n");
+  if (EFI_ERROR (Status)) {
+    Print (L"Volume Up: USB driver log\r\n");
+    Print (L"Volume Down: ADSP details\r\n");
   }
 
   Print (L"Power: return to Boot Manager");
   ScaleBootReportText (Console);
   Key = ReadBootReportKey ();
 
-  // Keep the USB result and return keys available before probing ADSP.
-  if ((Status == EFI_NO_MEDIA) && (Key.ScanCode == SCAN_UP)) {
-    ShowAdspDetails (Console);
+  if (EFI_ERROR (Status)) {
+    if (Key.ScanCode == SCAN_UP) {
+      ShowUsbDriverLog (Console);
+    } else if (Key.ScanCode == SCAN_DOWN) {
+      ShowAdspDetails (Console);
+    }
   }
 
   Console->SetAttribute (Console, OriginalAttribute);
