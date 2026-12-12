@@ -86,16 +86,15 @@ fastboot boot out/mondrian-winpe-usb.img
 
 其他构建配置、Stuart 命令和 UFS 探测方法见 [WinPE 构建与实测记录](docs/K60-WINPE.md)。
 
-## USB OTG 待测项
+## USB OTG
 
-实验版固件沿用 ABL 初始化的 eUSB2 PHY 和 PTN3222 中继器，将 DWC3 切换到 USB 2.0
-主机模式。xHCI 和 DMA 就绪后，固件发布 `PNP0D10`，供 PE 自带的 ARM64 xHCI 驱动绑定。
+固件沿用 ABL 的电源与时钟配置，初始化 eUSB2 PHY 后将 DWC3 切换到 USB 2.0 主机模式。
+USB DMA 就绪后，固件发布 `PNP0D10`，供 PE 自带的 ARM64 xHCI 驱动绑定。
 板级参数来自 [linux-mondrian 的 USB 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L114)。
 
-- [ ] 检查 Type-C VBUS 和外设供电。
-- [ ] 确认 PE 能枚举 xHCI 控制器和 USB 根集线器。
-- [ ] 验证键盘能输入文字，鼠标能移动和点击。
-- [ ] 验证 U 盘能枚举并打开已有文件。
+- [x] 通过 `Rescan USB storage` 找到 Ventoy 读卡器，从 `USB boot` 进入 ARM64 Ventoy 菜单。
+- [x] 换接鼠标后进入内置 BYDJ PE V4.0.3 并移动鼠标指针。
+- [ ] 验证 PE 中的键盘输入、鼠标点击和 U 盘文件读取。
 
 如果外设无响应，记录设备指示灯和启动时的 `K60 USB clocks`、`K60 xHCI handoff`、
 `K60 USB DMA`、`K60 USB ACPI` 四项。

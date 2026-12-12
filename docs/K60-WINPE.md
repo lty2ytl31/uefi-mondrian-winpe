@@ -217,10 +217,9 @@ fastboot boot out/bydj-pe/mondrian-uefi-bydj-pe.img
 ### BYDJ PE V4.0.3 与 USB 主机
 
 在 BYDJ PE 配置上加入 `MONDRIAN_WINPE_USB=1`，可将 DWC3 从 ABL 的设备模式
-切换到 USB 2.0 主机模式。固件沿用 ABL 初始化的 eUSB2 PHY 和 PTN3222 中继器，
-并使用 K60 设备树中的 UTMI 时钟选择与 SID 0。xHCI 停止且 DMA 就绪后才发布
-`PNP0D10` SSDT，由 PE 自带的 ARM64 xHCI 驱动接管。Type-C VBUS 由板上的 PMIC
-逻辑管理，现有配置依赖它在运行时提供正确的供电状态。
+切换到 USB 2.0 主机模式。固件初始化 eUSB2 PHY，并使用 K60 设备树中的 UTMI 时钟选择
+与 SID 0。USB DMA 就绪后发布 `PNP0D10` SSDT，由 PE 自带的 ARM64 xHCI 驱动接管。
+Type-C VBUS 由板上的 PMIC 逻辑管理，固件通过 ADSP 的 UCSI 接口读取连接器状态。
 [K60 USB 设备树](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L114)
 [SM8450 DWC3 资源](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8450.dtsi#L5606)
 
@@ -324,3 +323,19 @@ SMP2P RX/TX 为 `340/340` 字节，`slave-kernel=00000006`，GLINK 描述符/TX/
 [QcomDwc3 的 SM8475 角色切换](https://github.com/UniXNU/QcomDwc3/blob/f5edd26d8c539a4faff2c6de151ba4a3c8796bde/QcomDwc3.cpp#L665-L683) ·
 [K60 PTN3222 复位引脚配置](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-usb.dtsi#L157) ·
 [Linux USB 复位恢复时间](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/usb/core/hub.c#L3171)
+
+`3d7ba31` 的实机读卡器重启测试仍显示 UCSI `source, partner 2`、`PORTSC=00000E03`、
+`USB interfaces: 0` 和地址分配完成码 4。内置 BYDJ PE 复测进入桌面，鼠标未响应。
+`c8ee957` 在 DWC3 切换主机前按 19.2 MHz 参考时钟配置集成 eUSB2 PHY，扫描页持续显示
+PHY 和 PTN3222 复位结果。该版已写入 `boot_b`。
+[K60 eUSB2 PHY 初始化](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/phy/phy-snps-eusb2.c#L366) ·
+[SM8450 RPMh 时钟分频](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/drivers/clk/qcom/clk-rpmh.c#L648)
+
+`c8ee957` 实机保持读卡器接入重启后，`eUSB2 PHY` 为 `Success`，`PTN3222 reset` 报告
+`Not Ready`。固件识别到 `05E3:0764` 的一个 USB 接口，枚举两个 LUN，其中一个有介质，
+并找到一个 ARM64 EFI 启动项。扫描结果为 `Success`，用户在原生 Boot Manager 选择
+`USB boot` 后确认进入了 ARM64 Ventoy 菜单。
+
+用同一版固件换接鼠标后，用户确认内置 BYDJ PE V4.0.3 进入桌面并能移动鼠标。
+验收镜像、SHA-256 校验文件、fastboot 日志和 `k60-usb-eusb2-scan-success.jpg` 位于
+`out/native-boot-manager`。
