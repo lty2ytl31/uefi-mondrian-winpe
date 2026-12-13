@@ -4,6 +4,7 @@
 from pathlib import Path
 from struct import pack, unpack
 import sys
+import zlib
 from uuid import UUID
 from unicorn import UC_HOOK_MEM_WRITE, UC_HOOK_MEM_READ
 from test_driver import Device, X0, IOCTL, OUTPUT, j
@@ -18,7 +19,7 @@ MAPS = [(CORE,0x40000),(CORE+0x68000,0x37000),(CORE+0x50000,0x10000),
         (PDC,0x10000),(MMU,0x40000)]
 GOOD = {'ok','v3','floor','drain','reset','removal','irq-only'}
 BEFORE = {'revision','denied','revoked','bad-rsc','no-pas','bad-reserved','model',
-          'map','oom','alias','slots','invalid-seq','bad-gcc'}
+          'map','oom','alias','slots','invalid-seq','bad-gcc','changed-oem7'}
 RAILS = {'bad-address':2,'cap':2,'pll':3,'alpha':3,'version':4,'capacity':4,
          'busy':5,'armed':5,'irq-owned':5,'overlap':6,'stale':8,'lost':1,
          'partial':8,'ahb':8,'clock-back':9,'unlock':3,'bus-off':7}
@@ -151,7 +152,18 @@ class Power(Device):
         if name == 131:
             assert a==42 and b==123 and u.mem_read(c,16)==GUID and e==72 and f==1 and not g
             self.query(d)
+        elif name == 'ExGetSystemFirmwareTable' and case=='changed-oem7' and self.events:
+            super().fn(u,pc,sz,ctx)
+            # A different valid DB version with updated payload CRC and ACPI sum.
+            data = u.mem_read(c,2048)
+            data[48:52] = pack('<I',2)
+            data[40:44] = pack('<I',zlib.crc32(data[48:]))
+            data[9] = (data[9]-sum(data))&255
+            assert not sum(data)%256
+            u.mem_write(c,bytes(data))
+            return
         elif name == 'MmMapIoSpaceEx':
+            assert case!='changed-oem7'
             assert (a,b)==MAPS[len(self.maps)] and c==0x204
             if case!='map' or len(self.maps)!=3:
                 self.maps.append((a,b))

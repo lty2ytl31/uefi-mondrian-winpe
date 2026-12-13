@@ -15,6 +15,7 @@ struct staging {
     ULONG queue[A730_HFI_BYTES/4];
     struct a730_gmu gmu;
     struct a730_boot boot;
+    UCHAR oem7[A730_OEM_BYTES];
 };
 typedef struct _K60_CONTEXT {
     struct k60_status status;
@@ -94,7 +95,10 @@ NTSTATUS K60Stage(K60_CONTEXT *c, const struct a730_span *mem, ULONG n, ULONG ir
     if (NT_SUCCESS(st)) {
         if (a730_prepare_boot(&ram->boot,&hfi,K60_MODEL,snap->db,sizeof(snap->db))
             != A730_PREPARED) st = STATUS_DEVICE_CONFIGURATION_ERROR;
-        else s.prepared = 1;
+        else {
+            RtlCopyMemory(ram->oem7,snap->data.table,sizeof(ram->oem7));
+            s.prepared = 1;
+        }
     }
     ExFreePoolWithTag(snap,TAG);
     // Missing or invalid OEM7 is a reportable blocker on legacy firmware.
@@ -160,7 +164,7 @@ NTSTATUS K60D0Entry(WDFDEVICE dev,WDF_POWER_DEVICE_STATE previous)
     } else if (!s->prepared) {
         s->state = K60_TABLE;
         s->start_status = s->power_status;
-    } else return K60StartBoard(dev,&c->session,s,images);
+    } else return K60StartBoard(dev,&c->session,s,images,c->ram->oem7);
     return STATUS_SUCCESS;
 }
 

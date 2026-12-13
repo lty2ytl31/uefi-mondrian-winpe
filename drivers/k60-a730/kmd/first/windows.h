@@ -51,6 +51,7 @@ NTSTATUS A730FirstRelease(struct a730_windows *);
 // interrupt identities. Shared windows remain leased by the board owner.
 struct k60_supply {
     struct k60_limit limits[K60_RAILS];
+    const uint8_t *oem7; // PnP lifetime snapshot, compared before MMIO mapping
     int (*read)(void *,enum k60_bus,uint32_t,uint32_t *);
     int (*write)(void *,enum k60_bus,uint32_t,uint32_t);
 };
