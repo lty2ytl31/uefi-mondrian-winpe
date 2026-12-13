@@ -117,3 +117,25 @@ __declspec(dllexport) unsigned fixture_escape(void *p, unsigned bytes, unsigned 
     args.PrivateDriverDataSize = bytes;
     return (unsigned)A730Escape(&s, &args);
 }
+
+__declspec(dllexport) unsigned fixture_caps(void *p, unsigned mode)
+{
+    struct a730_state s = {K60_CHIP_ID, K60_GMEM_BYTES, 0, 0, 6, 1};
+    struct k60_caps caps = {K60_CAPS_TAG, 1, K60_CHIP_ID, K60_CAP_D3D11,
+                             K60_GMEM_BYTES, 1000000, 4096, 8192};
+    DXGKARG_QUERYADAPTERINFO q = {0};
+    q.Type = DXGKQAITYPE_UMDRIVERPRIVATE;
+    q.pOutputData = p;
+    q.OutputDataSize = sizeof(caps);
+    switch (mode) {
+    case 1: s.ready = 0; break;
+    case 2: s.missing = UNIT_BIT(A730_SMMU); break;
+    case 3: caps.chip = 0x43050a01; break;
+    case 4: caps.va_start = 0xfffffffffffff000ULL; break;
+    case 5: caps.api = 0; break;
+    case 6: caps.max_hz = 0; break;
+    case 7: q.OutputDataSize--; break;
+    case 8: caps.api = K60_CAP_D3D12; break;
+    }
+    return (unsigned)A730AdapterCaps(&s,&caps,&q);
+}
