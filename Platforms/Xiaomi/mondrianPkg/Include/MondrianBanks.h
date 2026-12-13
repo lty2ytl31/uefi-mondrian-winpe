@@ -8,6 +8,8 @@
 #define MONDRIAN_BANKS       5
 #define MONDRIAN_STAGING     0xA8300000ULL
 #define MONDRIAN_SPLASH      0xB8000000ULL
+#define DDR_MARKER_TRUST_UI  BIT0
+#define DDR_MARKER_RAMOOPS   BIT1
 
 // Keep the two firmware handoff boundaries callable under CLANGPDB LTO.
 // The host test executes their actual instructions from the linked images.
@@ -34,6 +36,8 @@ typedef struct {
   UINT32    Tuples;
   DDR_SPAN  Banks[MONDRIAN_BANKS];
   DDR_LIST  Usable;
+  UINT32    Markers;
+  CHAR8     Rejected[44]; // Bounded copy, not a pointer to ABL's tree.
 } MONDRIAN_DDR_MAP;
 
 enum {

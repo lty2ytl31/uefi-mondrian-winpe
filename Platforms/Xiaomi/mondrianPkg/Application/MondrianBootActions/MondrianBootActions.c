@@ -495,6 +495,14 @@ ReportDdrMap (VOID)
   Print (L"DDR %s, %u MiB mapped, ABL %u, code %u\r\n",
          Map->Result == DdrFull ? L"16 GiB" : L"fallback",
          (UINT32)(Memory >> 20), Map->Tuples, Map->Result);
+  if (Map->Result == DdrBadReservations || Map->Markers != 0) {
+    Print (L"DDR markers: trust-ui %u, ramoops %u\r\n",
+           (UINT32)((Map->Markers & DDR_MARKER_TRUST_UI) != 0),
+           (UINT32)((Map->Markers & DDR_MARKER_RAMOOPS) != 0));
+  }
+  if (Map->Result == DdrBadReservations && Map->Rejected[sizeof (Map->Rejected) - 1] == '\0') {
+    Print (L"DDR rejected: %a\r\n", Map->Rejected);
+  }
 }
 
 EFI_STATUS
