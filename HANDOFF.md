@@ -1,24 +1,29 @@
 # Redmi K60 UEFI 接手说明
 
 本仓库维护 Redmi K60（`mondrian`，SM8475）的 EDK II / Mu-Silicium 固件与 BootShim。
-当前工作是完善 ARM64 WinPE 的设备支持，之后再进行 Windows 11 安装。已安装的时钟版
-源码见 [fix/k60-eusb2-ref-clock](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/fix/k60-eusb2-ref-clock)。
+当前工作是完善 ARM64 WinPE 的设备支持，之后再进行 Windows 11 安装。已安装的八核固件
+源码见 [feat/k60-winpe-16gb](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/feat/k60-winpe-16gb)。
 [WinPE 仓库](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/main) ·
 [原项目](https://github.com/Emilelu/uefi-mondrian)
 
-## 实机状态（2026-12-12）
+## 实机状态（2026-12-13）
 
-- 当前 `boot_b` 沿用 `04eb919` 八核 eUSB2 参考时钟版。最后一次只把 **BYDJ PE V4.0.3 原版**
-  写回 `userdata`，随后正常重启。PE 基于 Windows 11 26H1 ARM64（28000.1450），
-  启动卷为 960 MiB FAT32，逻辑扇区 4096 字节。重启前 B 槽剩余 4 次，成功标志为
-  `no`，重启后的计数未知。实机已进桌面，鼠标起初能动，拔插整个 Type-C 转接头后失效。
+- 本次只将 `c793019` 八核 [16 GB 版固件](docs/K60-WINPE.md#16-gb-版写入记录)写入
+  `boot_b`，随后正常重启一次。Fastboot 发送、写入和重启均返回 `OKAY`。写入前后
+  均为 B 槽，剩余重试次数从 3 恢复到 7，成功标志仍为 `no`。7 是重启前的值。
+- 首次启动的 UFS 诊断通过，6 个 LUN 的 GPT 校验均成功。屏幕显示
+  `DDR fallback, 5518 MiB mapped, ABL 6, code 4`。6 段 DDR 通过了物理布局检查，
+  预留区解析失败，固件实际只映射约 5.39 GiB。
+- `userdata` 保留 12 月 12 日恢复的 **BYDJ PE V4.0.3 原版**。PE 基于 Windows 11
+  26H1 ARM64（28000.1450），启动卷为 960 MiB FAT32，逻辑扇区 4096 字节。
+  当时使用 `04eb919` 时钟版进入桌面，鼠标起初能动，拔插整个 Type-C 转接头后失效。
   原版空闲 5 分钟熄屏，先前黑屏后曾无法唤醒。[原版对照](docs/K60-WINPE.md#恢复原版-pe-复测-otg)
 - 实机物理内存为 16 GB。分支 `feat/k60-winpe-hardware-acpi` 的 `a058c85` 增加
   [内存和 GPU 的 ACPI 表](docs/K60-WINPE.md#八核内存和-gpu-的-acpi-表)，另有校验脚本。
   高地址 5 和 8 GiB 两个版本只做过离线验证，未上机，未新增驱动。
 - `feat/k60-winpe-16gb` 的 [16 GB 动态映射](docs/K60-WINPE.md#16-gb-版动态内存映射)
   已在 ARM64 模拟环境下验证。设备树与 16 GB 布局匹配时模拟约 14.73 GiB，
-  否则回退到原有范围。用户选择只保留镜像，未在手机上运行。
+  否则回退到原有范围，约 5.39 GiB。模拟容量不代表 PE 实测值。
 - UEFI 已实测只读枚举 UFS LUN 0–5，并通过六个 LUN 的主备 GPT CRC 校验。
   PE 启动时从 LUN 0 的 `userdata` 加载 `\EFI\BOOT\BOOTAA64.EFI`，再由 Windows Boot Manager
   将 WIM 加载到内存。固件默认配置只枚举 CPU0，`fadee65` 新增可选八核配置。
@@ -81,8 +86,8 @@
 
 ## 下一轮验证
 
-- 后续如获准验证新 ACPI，先用高地址 5 GiB 版核对八核、内存及 `ACPI\K60G0730`，
-  再用 8 GiB 版单独验证多出的 3 GiB。不能用 GPU 设备节点推断硬件加速已启用。
+- 核对 16 GB 版诊断页的 `DDR` 行和 PE 任务管理器的内存总量、硬件保留量及核心数。
+  `ACPI\K60G0730` 仅用于 GPU 枚举。不能用设备节点推断硬件加速已启用。
 - OTG 排查暂缓。若继续，记录 `K60-CHECK2` 的 PnPUtil 返回码、根 P1 和鼠标是否恢复。
   调整 UCSI 通知和参考时钟均未稳定恢复整头重插。此前 `d778215` 在转接头始终
   接在手机上时可单独拔插鼠标，整个转接头拔下之后再拔插鼠标则未必能恢复。
@@ -95,12 +100,12 @@
 
 ## 构建与本地镜像
 
-- 16 GB 测试版为 `out/winpe-performance/full-ddr/k60-winpe-hw-8cpu-ddr16.img`。
-  SHA-256 文件与镜像同目录，模拟结果在同目录的 `checks/results.txt`。
-
-- 当前固件位于 `out/winpe-performance/usb-refclk/k60-winpe-8cpu.img`，固件写入日志在
+- 当前固件为 `out/winpe-performance/full-ddr/k60-winpe-hw-8cpu-ddr16.img`。
+  SHA-256 文件与镜像同目录，模拟结果在 `checks/results.txt`，写入和重启日志在
+  `install-boot-b/`。
+- 上一版固件位于 `out/winpe-performance/usb-refclk/k60-winpe-8cpu.img`，固件写入日志在
   同目录的 `install-boot-b/`。当前 PE 镜像为 `out/bydj-pe-v4.0.3/bydj-pe-v4.0.3-userdata.fat`。
-  本次恢复和重启日志在 `out/winpe-performance/hw-acpi/original-userdata/`。
+  原版 PE 恢复和重启日志在 `out/winpe-performance/hw-acpi/original-userdata/`。
   常亮版保存在 `out/winpe-performance/display-on/k60-bydj-pe-v4.0.3-display-on-userdata.fat`。
 - 待测的 `k60-winpe-hw-8cpu-5g.img`、`k60-winpe-hw-8cpu-8g.img` 和校验记录在
   `out/winpe-performance/hw-acpi/`。文件名的 5 和 8 仅指高地址内存窗口。
