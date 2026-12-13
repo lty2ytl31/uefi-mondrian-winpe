@@ -8,7 +8,7 @@
 // The two IOVA spaces are disjoint contexts. SQE is read/execute only.
 // No WDDM client, framebuffer or user memory is present in either context.
 const struct a730_layout a730_layout[NBUF] = {
-    [CACHE]    = {0x4000,     0xffc000, GMU_DOMAIN, READ_GPU | WRITE_GPU | FETCH_GPU},
+    [CACHE]    = {0x4000,     0xffc000, GMU_DOMAIN, READ_GPU | WRITE_GPU | FETCH_GPU | PRIV_GPU},
     [DUMMY]    = {0x60000000, 0x2000,   GMU_DOMAIN, READ_GPU | WRITE_GPU},
     [HFI]      = {0x60002000, 0x4000,   GMU_DOMAIN, READ_GPU | WRITE_GPU},
     [LOGBUF]   = {0x60006000, 0x4000,   GMU_DOMAIN, READ_GPU | WRITE_GPU},

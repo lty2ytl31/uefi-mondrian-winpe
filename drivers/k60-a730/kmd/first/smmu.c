@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT
+// K60 DT 3e34760 mondrian.dts:17282-17301,17766-17804 (skip-init).
+// UniXNU-mondrian 76552b8 PongAdrenoPlatform.cpp:196-294, PongAdrenoCp.cpp:274-340.
+// Do not reset this SMMU or change any foreign, masked, live or secure route.
+#include "smmu.h"
+
+static int descriptor(void *cookie, uint64_t pa, uint64_t *v)
+{
+    const struct k60_domain *d = cookie;
+    uint64_t offset = pa - d->config.table_physical;
+    if ((offset & 7) || offset >= K60_TABLE_PAGES * 4096) return 1;
+    *v = ((volatile uint64_t *)d->table)[offset / 8];
+    return 0;
+}
+
+static int exclusive(const struct a730_lease *l)
+{
+    if (!l || !l->gmu_bank || l->gmu_bank >= 21) return 0;
+    for (unsigned i = 0; i < 6; i++) {
+        if (l->slots[i] >= 24) return 0;
+        for (unsigned j = 0; j < i; j++) if (l->slots[i] == l->slots[j]) return 0;
+    }
+    uint64_t begin[NBUF+2], end[NBUF+2];
+    for (unsigned i = 0; i < NBUF+2; i++) {
+        uint64_t n = i < NBUF ? a730_layout[i].size : K60_TABLE_PAGES * 4096;
+        begin[i] = i < NBUF ? l->data_pa[i] : l->table_pa[i-NBUF];
+        if (!begin[i] || (begin[i] & 4095) || begin[i] > (1ULL<<36)-n) return 0;
+        end[i] = begin[i] + n;
+        for (unsigned j = 0; j < i; j++)
+            if (begin[i] < end[j] && begin[j] < end[i]) return 0;
+    }
+    return l->tables[0] && l->tables[1] &&
+        !(((uintptr_t)l->tables[0] | (uintptr_t)l->tables[1]) & 4095) &&
+        l->tables[0] != l->tables[1];
+}
+
+static int tables(struct k60_smmu *s, struct k60_domain *d, const struct a730_lease *l,
+                  unsigned domain, uint32_t id0, uint32_t id2)
+{
+    unsigned n = 0;
+    d->table = l->tables[domain];
+    d->config = (ArmSmmu4KConfig){32,36,l->table_pa[domain],8192};
+    for (unsigned j = 0; j < NBUF; j++) {
+        const struct a730_layout *m = &a730_layout[j];
+        if ((unsigned)m->domain != domain) continue;
+        if (n >= 5) return 0;
+        d->ranges[n++] = (ArmSmmu4KRange){m->va,l->data_pa[j],m->size,m->access,0,2};
+    }
+    s->last = ArmSmmu4KBuild(&d->config,d->ranges,n,d->table,K60_TABLE_PAGES,&d->built);
+    if (s->last) return 0;
+    d->ctx = (ArmSmmu4KContextConfig){
+        .lower=&d->config,.lower_tables=&d->built,.id0=id0,.id2=id2,.asid=domain+1,
+        .continue_after_fault=1,.polled_faults=1,.ignore_top_byte=1,.shared_asid=1
+    };
+    d->region = (ArmSmmu4KAuditRegion){d->ranges,n,K60_TABLE_PAGES,
+        K60_TABLE_PAGES*512,d->seen,sizeof(d->seen)};
+    d->audit = (ArmSmmu4KAuditConfig){{d,descriptor},&d->region,NULL};
+    __asm__ volatile("dsb sy" ::: "memory");
+    s->last = ArmSmmu4KAuditDeclaredContext(&d->ctx,&d->audit,&s->walk);
+    return s->last == ArmSmmu4KSuccess;
+}
+
+int k60_smmu_begin(struct k60_smmu *s, const struct a730_lease *l)
+{
+    if (!s || s->attempted || !exclusive(l)) return 0;
+    s->attempted = 1;
+    ArmSmmu4KIo *io = &s->io;
+    uint32_t id0,id1,id2,v;
+    void *c = io->cookie;
+    if (!io->polled_faults || io->register_bytes != 0x40000 || !io->read32 || !io->write32 ||
+        !io->read64 || !io->write64 || !io->barrier ||
+        io->read32(c,0x20,&id0) || io->read32(c,0x24,&id1) || io->read32(c,0x28,&id2) ||
+        (id1>>31) || (id1&255) <= l->gmu_bank || (id0&255) < 6) return 0;
+    uint32_t pages = 1u << (((id1>>28)&7)+1);
+    if (pages > 32 || pages < (id1&255)) return 0;
+    // The platform must have leased ASIDs 1 and 2, before either bank is enabled.
+    for (unsigned b = 0; b < (id1&255); b++) {
+        uint32_t off = (pages+b)*4096;
+        if (io->read32(c,off,&v)) return 0;
+        if (!(v&1)) continue;
+        if (b == 0 || b == l->gmu_bank) return 0;
+        uint64_t lo,hi;
+        if (io->read64(c,off+0x20,&lo) || io->read64(c,off+0x28,&hi)) return 0;
+        if ((lo>>48)==1 || (lo>>48)==2 || (hi>>48)==1 || (hi>>48)==2) return 0;
+    }
+    // Check both banks, all six SIDs, and both sets of tables before any I/O write.
+    static const uint16_t sid[] = {5,0x405,0,0x400,1,0x401};
+    for (unsigned i = 0; i < 2; i++) {
+        struct k60_domain *d = &s->dom[i];
+        d->bank = i == GMU_DOMAIN ? l->gmu_bank : 0;
+        d->at = (pages+d->bank)*4096;
+        d->count = i == GMU_DOMAIN ? 2 : 4;
+        for (unsigned j = 0; j < d->count; j++) {
+            unsigned index = i*2 + j;
+            d->ids[j] = (ArmSmmu4KStream){l->slots[index],sid[index]};
+        }
+        s->last = ArmSmmu4KCheckFaultedStreams(io,d->ids,d->count,d->bank,&s->stream);
+        if (s->last || io->read32(c,d->at+0x58,&v) || (v&0xc00001fe) ||
+            !tables(s,d,l,i,id0,id2)) return 0;
+    }
+    for (unsigned i = 0; i < 2; i++) {
+        struct k60_domain *d = &s->dom[i];
+        if (io->read32(c,d->at,&v) || (v&1)) return 0;
+        // Only GPU CB0 uses the V500 ACTLR setting. No global configuration writes.
+        if (i == GPU_DOMAIN && (io->write32(c,d->at+4,0x32b) || io->barrier(c) ||
+            io->read32(c,d->at+4,&v) || v != 0x32b)) return 0;
+        s->last = ArmSmmu4KProgramDisabledContext(io,d->bank,&d->ctx,4096,&s->program);
+        if (s->last) return 0;
+        s->last = ArmSmmu4KAttachStreams(io,&d->routes,d->ids,d->count,d->bank,&d->ctx,&s->stream);
+        if (s->last) return 0;
+    }
+    s->active = 1;
+    return k60_smmu_observe(s,1);
+}
+
+int k60_smmu_observe(struct k60_smmu *s, int audit)
+{
+    if (!s || !s->active) return 0;
+    for (unsigned i = 0; i < 2; i++) {
+        struct k60_domain *d = &s->dom[i];
+        s->last = audit ?
+            ArmSmmu4KObserveStreams(&s->io,&d->routes,&d->ctx,&s->stream) :
+            ArmSmmu4KObserveOwnedStreams(&s->io,&d->routes,&d->ctx,&s->stream);
+        if (s->last) return 0;
+        if (audit) {
+            s->last = ArmSmmu4KObserveAuditedContext(&s->io,d->bank,&d->ctx,&d->audit,&s->walk);
+            if (s->last) return 0;
+        }
+    }
+    return 1;
+}

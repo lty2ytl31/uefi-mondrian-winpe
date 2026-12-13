@@ -26,6 +26,7 @@ target="$lib/k60-a730.lib"
 if [[ ${2:-} == --first ]]; then
     python3 first/inputs.py "$vendor" "$out"
     sources+=(first/engine.c first/cp.c "$out/PongAdrenoClocks.c" "$out/PongAdrenoZap.c")
+    sources+=(first/smmu.c "$out"/ArmSmmu4K{,Context,Program,Audit,Streams}.c)
     target="$lib/k60-first-submit.lib"
 elif [[ $# != 1 ]]; then
     echo "usage: bash kmd/build.sh WORK [--first]" >&2
