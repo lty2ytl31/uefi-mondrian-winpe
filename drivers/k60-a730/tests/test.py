@@ -65,7 +65,7 @@ class Arm64:
             u.reg_write(X0 + i, v)
         u.reg_write(SP, stop - 4096)
         u.reg_write(LR, stop)
-        u.emu_start(self.exports[name], stop, count=1000000)
+        u.emu_start(self.exports[name], stop, count=4000000)
         assert u.reg_read(PC) == stop
         return u.reg_read(X0)
 
@@ -143,4 +143,16 @@ assert k.call('fixture_firmware', base, 1) == 1
 assert buf[5][288:336] == hashlib.sha384(buf[3]).digest()
 assert buf[5][336:384] == hashlib.sha384(buf[4]).digest()
 print('SQE, GMU and ZAP passed. 37 mutations rejected. SHA384 entries match.')
+arena = base + 0xb0000
+k.u.mem_write(arena, b'\x9f' * 0x34000)
+assert not k.call('fixture_stage', base, arena+1, 0x34000)
+assert not k.call('fixture_stage', base, arena, 0x32fff)
+assert k.u.mem_read(arena, 0x34000) == b'\x9f' * 0x34000
+assert k.call('fixture_stage', base, arena, 0x34000) == 0x33000
+start = 13 * 16 + 476
+assert k.u.mem_read(arena, 56492) == buf[1][start:start+56492]
+assert k.u.mem_read(arena+56492, 0x33000-56492) == bytes(0x33000-56492)
+assert k.u.mem_read(arena+0x33000, 4096) == b'\x9f' * 4096
+assert not k.call('fixture_hfi', arena)
+print('GMU cold staging 51 pages, 3 TCM segments and HFI v2 wrap/full/bounds passed.')
 print('Offline only. WDK system calls substituted. No GPU initialization or rendering.')

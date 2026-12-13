@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Test-only WDK and D3DKMT fixtures. Linked only into the offline emulator.
 #include "../kmd/wddm.h"
+#include "../kmd/gmu.h"
 #include "../adapter.h"
 
 static NTSTATUS APIENTRY device_info(HANDLE arg, PDXGK_DEVICE_INFO info)
@@ -56,6 +57,51 @@ __declspec(dllexport) int fixture_firmware(const struct a730_blob *in, unsigned 
 __declspec(dllexport) int fixture_id(const wchar_t *s, unsigned cap)
 {
     return k60_pnp_match(s, cap);
+}
+
+__declspec(dllexport) unsigned fixture_stage(const struct a730_blob *in, uint8_t *p, size_t n)
+{
+    struct a730_fw fw;
+    struct a730_gmu g;
+    if (!NT_SUCCESS(A730Firmware(in, &fw)) || !a730_stage(&fw, p, n, &g)) return 0;
+    if (g.count != 6 || g.copies != 3 || g.tcm[0].offset != 0x6d000 ||
+        g.tcm[1].offset != 0x74f98 || g.tcm[2].offset != 0x74fdc ||
+        g.region[0].va != 0x4000 || g.region[4].va != 0x60000000 ||
+        !g.region[4].persistent || !g.region[5].persistent) return 0;
+    return g.bytes;
+}
+
+__declspec(dllexport) int fixture_hfi(uint32_t *page)
+{
+    struct a730_hfi q;
+    const uint32_t va = 0x60002000;
+    if (a730_hfi_init(&q, page, A730_HFI_BYTES, va - 4096) ||
+        a730_hfi_init(&q, page, 256, va) ||
+        !a730_hfi_init(&q, page, A730_HFI_BYTES, va)) return 1;
+    if (page[1] != 210 || page[7] != va + 848 || page[32] != 0x2802) return 2;
+    uint32_t packet[] = {0x00300501, 2, 3, 4, 5};
+    uint32_t *cmd = page + 212, *rsp = cmd + 1024;
+    page[16] = page[17] = 1020;
+    if (a730_send(&q, packet, 5) != HFI_OK || page[17] != 4 ||
+        cmd[1020] != packet[0] || cmd[0] != 5 || cmd[3] != 0xfafafafa) return 3;
+    page[16] = 12;
+    if (a730_send(&q, packet, 5) != HFI_FULL ||
+        a730_send(&q, packet, 4) != HFI_BAD_FRAME || page[17] != 4) return 4;
+    uint32_t data[8], words;
+    if (a730_receive(&q, 1, data, 8, &words) != HFI_EMPTY || words) return 5;
+    page[28] = 1020;
+    page[29] = 4;
+    rsp[1020] = 0x00310501;
+    rsp[0] = 0xabc;
+    if (a730_receive(&q, 1, data, 4, &words) != HFI_TOO_SMALL || page[28] != 1020 ||
+        a730_receive(&q, 1, data, 8, &words) != HFI_OK || page[28] != 4 ||
+        words != 5 || data[4] != 0xabc) return 6;
+    page[29] = 8;
+    rsp[4] = 0x00310501;
+    if (a730_receive(&q, 1, data, 8, &words) != HFI_BAD_FRAME || page[28] != 4) return 7;
+    page[29] = 1024;
+    if (a730_receive(&q, 1, data, 8, &words) != HFI_BAD_FRAME) return 8;
+    return 0;
 }
 
 __declspec(dllexport) unsigned fixture_escape(void *p, unsigned bytes, unsigned mode)
