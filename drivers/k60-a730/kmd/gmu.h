@@ -30,6 +30,7 @@ struct a730_hfi {
     uint32_t va;
 };
 int a730_hfi_init(struct a730_hfi *hfi, volatile uint32_t *words, size_t bytes, uint32_t va);
+int a730_hfi_idle(const struct a730_hfi *hfi);
 enum a730_hfi_status a730_send(const struct a730_hfi *hfi, const uint32_t *msg, unsigned words);
 enum a730_hfi_status a730_receive(const struct a730_hfi *hfi, unsigned queue,
                                   uint32_t *out, unsigned capacity, unsigned *words);

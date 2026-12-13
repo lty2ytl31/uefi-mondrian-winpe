@@ -43,8 +43,19 @@ static int indices(const struct a730_hfi *hfi, unsigned i, uint32_t *rd, uint32_
     *rd = q[10];
     *wr = q[11];
     barrier();
-    return q[0] == 1 && q[1] == hfi->va + (RINGS + i*WORDS)*4 &&
+    volatile uint32_t *t = hfi->words;
+    return t[0] == 0 && t[1] == TABLE && t[2] == HEADER && t[3] == STRIDE &&
+           t[4] == 3 && t[5] == 3 && q[2] == ((i == 2 ? 40u : 10u) << 8 | i) &&
+           q[0] == 1 && q[1] == hfi->va + (RINGS + i*WORDS)*4 &&
            q[3] == WORDS && *rd < WORDS && *wr < WORDS && !((*rd | *wr) & 3);
+}
+
+int a730_hfi_idle(const struct a730_hfi *hfi)
+{
+    uint32_t rd, wr;
+    for (unsigned q = 0; q < 3; q++)
+        if (!indices(hfi, q, &rd, &wr) || rd != wr) return 0;
+    return 1;
 }
 
 enum a730_hfi_status a730_send(const struct a730_hfi *hfi, const uint32_t *msg, unsigned words)
