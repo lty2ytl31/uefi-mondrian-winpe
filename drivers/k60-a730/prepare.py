@@ -11,6 +11,7 @@ import urllib.request
 import zipfile
 
 work = Path(sys.argv[1]).resolve()
+kernel_only = sys.argv[2:] == ['--kernel-only']
 dist = work/'dist'
 tools = work/'tools'
 for path in (dist,tools): path.mkdir(exist_ok=True,parents=True)
@@ -34,6 +35,8 @@ for kind, package, sha in [
         ('sdk','microsoft.windows.sdk.cpp','bd4d044d4ebde9841fcb89572f803ecf617f13740c433a87a5c1bab6e275fece'),
         ('wdk','microsoft.windows.wdk.arm64','c91f748d805909294c6d83e3ce921bbd86e090cbcfe2673695b10b4e7cb3eb14')]:
     pins[kind+'.nupkg'] = (sha,f'{nuget}{package}/{version}/{package}.{version}.nupkg')
+if kernel_only:
+    pins = {n:p for n,p in pins.items() if n in ('sdk.nupkg','wdk.nupkg')}
 for name,(sha,url) in pins.items():
     path = dist/name
     tmp = path if path.exists() else path.with_suffix('.part')
@@ -44,7 +47,7 @@ for name,(sha,url) in pins.items():
         if hashlib.file_digest(f,'sha256').hexdigest() != sha: sys.exit(f'hash mismatch: {tmp}')
     if tmp != path: tmp.rename(path)
     print('verified',name,flush=True)
-if not (tools/'mingw').exists():
+if not kernel_only and not (tools/'mingw').exists():
     with tarfile.open(dist/'llvm.tar.xz') as t:
         t.extractall(tools,filter='data')
     (tools/llvm).rename(tools/'mingw')
@@ -60,7 +63,7 @@ for kit in ('wdk','sdk'):
             lower = f.with_name(f.name.lower())
             if not lower.exists() and not lower.is_symlink(): lower.symlink_to(f.name)
 
-if len(sys.argv)>2:
+if len(sys.argv)>2 and not kernel_only:
     wim = Path(sys.argv[2])
     with wim.open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest() != 'fdea3a3e88cd81d48af1fa74e1d7de71a3d0506a241df43ce3dc7169a3a24636':
