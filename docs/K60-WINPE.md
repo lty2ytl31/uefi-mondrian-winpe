@@ -1017,3 +1017,61 @@ python3 scripts/test-winpe-ddr16.py "$dir/k60-winpe-hw-8cpu-ddr16.img" --save "$
 这说明 [6 元组通过物理布局校验](../Platforms/Xiaomi/mondrianPkg/Library/MemoryMapLib/Banks.c#L47)，
 随后预留区检查拒绝扩容。该版本没有报告具体节点，无法据照片确定哪个检查失败。
 此处记录的是 UEFI 映射量，未取得本次启动的 PE 内存读数。
+
+#### K60 预留区兼容修订版
+
+2026-12-13，分支 `fix/k60-ddr-reservations`。固件 `e449815`、测试 `b02fa2a`。
+在 `out/winpe-performance/ddr16-reservations/` 单独保存
+`k60-winpe-hw-8cpu-ddr16-r2.img`，500 KiB，SHA-256 为
+`8b98235bfec53918b29f6936568f95e6053af1551318d7b3ce1a7e3504d644df`。
+采用上一节的八核配置，保留原有 BootShim、打包 DTB、USB、UFS 和 GPU ACPI。
+没有新增驱动，也没有修改 PE。
+
+把 16 GB 的 6 段物理地址分别与两组预留区组合，执行两个版本各自链接的 SEC 代码。
+第一组取自[原厂树第 42–373 行](https://github.com/sm8450-mainline/fdt/blob/3e347601d9e91dd2f1f48e51499823225f7bc0bc/mondrian.dts#L42-L373)。
+第二组取自仓库内 [FdtBlob](../Platforms/Xiaomi/mondrianPkg/FdtBlob/Source.txt#L1-L2)
+的 `sm8475-xiaomi-mondrian.dtb`，用 `dtc -I dtb -O dts` 反编译后读取第 26–387 行。
+两组都是离线组合，未将这些 DTB 替换到启动镜像中。
+
+| 输入的预留区节点 | 原版 `c793019` | 修订版 `e449815` |
+| --- | --- | --- |
+| 保留完整预留区 | 代码 4，5518 MiB | 代码 1，15078 MiB |
+| 单独去掉任一占位节点 | 代码 4，5518 MiB | 代码 1，15078 MiB |
+| 去掉两个占位节点 | 代码 1，15078 MiB | 代码 1，15078 MiB |
+
+两个占位节点都没有 `reg` 和 `size`。未找到 UniXNU-pong 的同类 WinPE 处理。
+修订版[核对节点名称、属性和长度](../Platforms/Xiaomi/mondrianPkg/Library/MemoryMapLib/Banks.c#L188-L270)，
+只对这两种已知写法采用板级保留范围。
+
+- [trust_ui_vm_region@e0b00000](https://github.com/sm8450-mainline/fdt/blob/3e347601d9e91dd2f1f48e51499823225f7bc0bc/mondrian.dts#L198-L200)
+  只有 `no-map`。保留 [SM8450 基础树第 771–774 行](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8450.dtsi#L771)
+  的整段 `[0xe0b00000, 0xe55f3000)`。
+- [ramoops_region](https://github.com/sm8450-mainline/fdt/blob/3e347601d9e91dd2f1f48e51499823225f7bc0bc/mondrian.dts#L348-L367)
+  的兼容串、分配范围及 `mem-type` 必须匹配。另有固定的崩溃日志区，
+  [K60 内存覆盖文件第 54–60 行](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-memory.dtsi#L54)
+  也将 `[0xa7000000, 0xa7400000)` 保留。
+
+有 `reg` 的节点一律按地址处理。未知占位节点、错误格式或范围越界仍触发回退。
+[诊断页](../Platforms/Xiaomi/mondrianPkg/Application/MondrianBootActions/MondrianBootActions.c#L495-L505)
+的 `DDR markers` 显示匹配到的两个节点，代码 4 另有 `DDR rejected` 提示。
+共 35 组检查通过，包括畸形预留区、地址裁剪、回退诊断和 SRAT 一致性。
+完整的两组预留区对照在 `checks/before.txt` 与 `checks/after.txt`，
+其余检查在 `checks/results.txt`。模拟容量不代表 PE 已启用的内存。
+
+经用户授权，将修订版只写入 `boot_b` 并正常重启一次。发送、写入和重启均
+返回 `OKAY`。写入前后均为 B 槽，重试次数从 5 恢复到 7，重启前成功标志为 `no`。
+写入前后本地镜像哈希一致。设备不支持分区回读，未改动原版 PE 和 A 槽。
+本次日志在 `out/winpe-performance/ddr16-reservations/install-boot-b/`。
+
+用户提供的修订版实机诊断页显示如下结果。
+
+```text
+UFS LUNs: 6. GPT verified: 6.
+K60 UFS diagnostics: Success
+DDR 16 GiB, 15078 MiB mapped, ABL 6, code 1
+DDR markers: trust-ui 1, ramoops 1
+```
+
+实机匹配了两处占位节点，启用了 16 GB 布局。UEFI 报告的映射量比首版增加
+9560 MiB，约 9.34 GiB。该数字按可用区间求和，包括可回收的启动服务内存。
+它不代表 PE 空闲内存，也不验证每一页能稳定读写。

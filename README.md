@@ -17,7 +17,8 @@ Windows Boot Manager 把 WIM 装入内存。[BYDJ PE 官方发布](https://githu
 2026-12-13，已将包含[内存和 GPU ACPI 配置](docs/K60-WINPE.md#八核内存和-gpu-的-acpi-表)
 和 [16 GB 动态内存映射](docs/K60-WINPE.md#16-gb-版动态内存映射)的八核固件
 [写入 B 槽并重启](docs/K60-WINPE.md#16-gb-版写入记录)，保留原版 PE。
-首次实机启动读到 6 段内存，预留区检查返回代码 4，回退到 5518 MiB。
+首版回退到 5518 MiB。安装[预留区兼容修订版](docs/K60-WINPE.md#k60-预留区兼容修订版)
+后，UEFI 实机匹配了 6 段内存，诊断页报告 15078 MiB，代码 1。
 八核构建方法见[桌面性能实验](docs/K60-WINPE.md#bydj-pe-桌面性能实验)。
 实机镜像与 A/B 槽的交接记录见 [HANDOFF.md](HANDOFF.md)。
 
