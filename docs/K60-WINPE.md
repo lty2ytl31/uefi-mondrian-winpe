@@ -1102,6 +1102,8 @@ DDR markers: trust-ui 1, ramoops 1
 分支 `feat/k60-a730-winpe-port` 的[移植记录和复现方法](../drivers/k60-a730/README.md)
 列出高通 KGSL、Mesa、SharkyWoA 及 K60 板级资料的版本和出处。
 本轮在电脑端构建了 Turnip、Zink、Vulkan 加载器、Direct3D 用户态组件和内核静态库。
+内核库使用模拟的电源命令数据库和 GMU 应答测试了启动消息。没有实机电源表快照，
+尚未在设备上启动 GPU 或完成三套接口的渲染测试。
 候选 ACPI 表只参与离线检查。内核驱动还缺硬件启动、受隔离的命令提交和显示输出。
 没有安装驱动、重新打包 PE、写入手机分区或更新 U 盘。
 本地产物位于 `out/winpe-performance/k60-a730/`，上游源代码、第三方微码和

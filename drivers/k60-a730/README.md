@@ -12,7 +12,7 @@
 | OpenGL | `k60_zink.dll` | Mesa Zink WGL ICD 的上下文、缓冲交换等入口。只加载同目录的 K60 Turnip。尚未创建硬件上下文 |
 | Direct3D 11、12 | `k60_d3d11umd.dll`、`k60_d3d12umd.dll` | DXVK 和 vkd3d-proton 的 WDDM 桥。未就绪、错误 API 和其他设备的应答会让 `OpenAdapter10_2` 和 `OpenAdapter12` 返回不支持 |
 | 旧版应用 | `compat/` 下的 D3D8、D3D9、D3D10Core、D3D11、DXGI | 独立的 DXVK 应用兼容库。需单独的 Vulkan 加载与设备发现环境。尚未在 PE 加载 |
-| 内核 | `kernel/k60-a730.lib` | WDK 静态库，含资源检查、固件解析、冷启动内存准备、HFI 队列和部分只读查询。没有可安装的显示微型端口驱动 |
+| 内核 | `kernel/k60-a730.lib` | WDK 静态库，含资源检查、固件解析、冷启动内存准备、供电与带宽表生成、HFI 启动消息和部分只读查询。没有可安装的显示微型端口驱动 |
 | 固件 | `acpi/GpuResources.asl` | 独立候选表，仅离线编译和求值。没有链接到启动镜像，不能与原 GPU 表一起加载 |
 
 版本号来自源码和清单。它们不能证明支持某个 Vulkan 版本、Direct3D 功能级别或
@@ -69,6 +69,38 @@ OpenGL 扩展集。本轮只编译原生 ARM64。没有构建 x86、x64 或 ARM6
 - 已查同 SoC 的 UniXNU-pong `ffdad78` 的 `board.toml`、`scripts/`、
   `migration/` 及 `userland/README.md` 第 23、70、94 行。没有找到可用于本机的
   Windows 图形内核驱动先行实现。
+
+## K60 的 GPU 管理固件通信
+
+内核库的 `a730_power_tables` 只解析调用方提供的 128 KiB 电源命令数据库快照。
+本次没有从手机读取该区域。芯片号、表头、区间、条目和电压档位必须通过检查。
+库按从低到高的顺序编码关闭状态和 13 档 GPU 频率，另有 3 档 GMU 频率及
+12 档 DDR 带宽。候选配置不会改变实际供电、时钟或内存归属。
+
+- [原厂设备树第 67–70 行](https://github.com/sm8450-mainline/fdt/blob/3e347601d9e91dd2f1f48e51499823225f7bc0bc/mondrian.dts#L67-L70)
+  和 `Platforms/Xiaomi/mondrianPkg/Library/MemoryMapLib/MemoryMapLib.c` 第 20 行
+  一致。区间从 `0x80860000` 开始，仍是保留内存。数据库结构见
+  [Linux cmd-db.c 第 21–124 行](https://github.com/torvalds/linux/blob/v6.17/drivers/soc/qcom/cmd-db.c#L21-L124)和第 266 行。
+- [原厂设备树第 17560–17721 行](https://github.com/sm8450-mainline/fdt/blob/3e347601d9e91dd2f1f48e51499823225f7bc0bc/mondrian.dts#L17560-L17721)
+  指定初始档位 11、总线档位 2 及频率表。数值还对照了
+  [K60 GPU 工作点第 27–103 行](https://git.ltyliu.top/liu/linux-mondrian/src/commit/5655859f9e810ff46ae9c356befd72319b26731f/arch/arm64/boot/dts/qcom/sm8475-xiaomi-mondrian-gpu.dtsi#L27)
+  和 [Linux RPMh 等级第 219–239 行](https://github.com/torvalds/linux/blob/v6.17/include/dt-bindings/power/qcom-rpmpd.h#L219-L239)。
+  K60 这份树未指定 `qcom,cx-level`。按 KGSL `adreno.c` 第 1090–1096 行、
+  `adreno_rpmh.c` 第 225–235 行保留 `0xffffffff`，未套用其他机型的 CX 依赖。
+- [高通 GEN7 供电配置第 29–207 行](https://github.com/qualcomm-linux/kgsl/blob/9ae39989ab1fe8e2bbcbd5245a0dc1e353e72473/adreno_gen7_rpmh.c#L29-L207)
+  以及同提交 `adreno_rpmh.h` 第 25–58 行、`adreno_rpmh.c` 第 14–148、192–264 行、
+  `kgsl_gmu_core.c` 第 1169–1170、1244–1249 行给出资源、依赖与默认频率。
+  `kgsl_gmu_core.h` 第 24–30 行和 `adreno_hfi.h` 第 591–634 行规定表的布局。
+- [UniXNU-mondrian 的启动顺序第 188–274 行](https://github.com/mzyxsl/UniXNU-mondrian/blob/76552b88441757defce4080a241c2f0ea7464538/drivers/PongAdreno/PongAdrenoGmu.c#L188-L274)
+  供核对命令 4、3、14、30 和 10。该项目 `porting.toml` 第 332–347 行说明
+  默认关闭这一路径。KGSL `adreno_gen7_hfi.c` 第 236–256、310–386、737–779 行、
+  `adreno_gen7_gmu.c` 第 1276–1314 行和 `adreno_hfi.h` 第 434–516 行给出应答、
+  默认档位投票和超时规则。
+
+`a730_prepare_boot` 要求冷启动和空队列。`a730_advance_boot` 在收到平台的 HFI
+就绪事件后逐条排队。每次仅允许一条待确认命令，检查回显头、序号、错误码和时间。
+最后一条 START 还要求平台确认已经获得 GPU 控制权。实机的中断、通知、控制权
+请求和故障恢复未接入。收到五次模拟应答也不会设置 WDDM 设备就绪标志。
 
 ## 内核尚缺的部分
 
@@ -146,8 +178,12 @@ python3 "$d/tests/imports.py" "$work" --graphics --compat | tee "$work/logs/impo
   HFI 测试覆盖环形队列回绕、空间不足、短包与索引错误。
   两套独立解压的开发工具包生成了逐字节相同的内核静态库。
 - ACPICA 分别加载两张 GPU 表与 USB、UFS 表。原表的范围和中断数量缺失位为
-  `0x2f8`，候选表为 `0`。零值只说明本检查涉及的窗口和中断数量满足条件，
+  `0x5f8`，候选表为 `0`。范围检查包括原厂 GMU 的完整窗口以及 GMU AO 区间。
+  零值只说明本检查涉及的窗口和中断数量满足条件，
   没有验证电源状态、中断路由、寄存器访问权限、共享控制器所有权或实际地址映射。
+- 使用合成的命令数据库和 GMU 应答验证 ARM64 库。17 组错误的芯片号、长度或资源
+  被拒绝。五条启动消息的载荷、顺序和应答检查通过，另外覆盖了 14 种故障情形，
+  包括超时、过期应答、错误事件、缺少控制权确认和损坏的队列。
 
 开源组件保留各自的许可证。开发包的 `licenses/` 和 `work/dist/` 中包含上游
 许可文件、对应输入源码和原始声明。SharkyWoA 的 WDDM 覆盖层与桥接代码使用
