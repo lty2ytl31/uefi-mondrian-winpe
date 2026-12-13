@@ -46,8 +46,13 @@ class Setup(w.Machine):
         def store(addr,n):
             u.mem_write(addr,pack('<I',n))
         if name == 'RegOpenKeyExW':
-            assert self.string(b).endswith('\\MiniNT') and d == 1
-            ret = 2 if mode == 'desktop' else 0
+            path = self.string(b)
+            assert path.endswith(('\\MiniNT','\\WinPE')) and d == 1
+            if mode in ('bydj','partial'):
+                ret = 2 if (path.endswith('\\MiniNT') or
+                            (mode == 'partial' and path.startswith('SOFTWARE'))) else 0
+            else:
+                ret = 2 if mode == 'desktop' else 0
         elif name == 'RegCloseKey':
             pass
         elif name == 'GetNativeSystemInfo':
@@ -175,6 +180,7 @@ class Setup(w.Machine):
         print(mode,'OK',hex(expected),self.launched,'launches',self.reads,'reads')
 
 cases = [
+    ('bydj',0,1),('partial',10,0),
     ('verify',0,0),('extract',0,0),('desktop',10,0),('x64',10,0),('absent',1168,0),
     ('duplicate',52,0),('occupied',170,0),('same',0,0),('exists',183,0),('corrupt',23,0),
     ('full',112,0),('bad-read',23,0),('launch-fail',193,1),('signed-refused',0xe0000247,1),
