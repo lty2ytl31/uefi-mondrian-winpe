@@ -14,9 +14,17 @@ wdf="$t/wdk/c/Include/wdf/kmdf/1.15"
 lib="$t/wdk/c/Lib/$ver/km/ARM64"
 mkdir -p "$bin" "$j/package"
 python3 - "$work/firmware" "$bin" "$wdf" <<'PY'
-import sys, hashlib
+import sys, hashlib, zipfile
 from pathlib import Path
 fw,out,wdf = map(Path,sys.argv[1:])
+# prepare.py verifies this exact archive but only unpacks km/ARM64 libs.
+archive = fw.parent/'dist/wdk.nupkg'
+with archive.open('rb') as f:
+    if hashlib.file_digest(f,'sha256').hexdigest() != 'c91f748d805909294c6d83e3ce921bbd86e090cbcfe2673695b10b4e7cb3eb14':
+        raise ValueError('WDK archive digest')
+with zipfile.ZipFile(archive) as wdk:
+    for name in ('wdfdriverentry.lib','wdfldr.lib'):
+        wdk.extract('c/Lib/wdf/kmdf/ARM64/1.15/'+name,out.parent/'kits')
 # NuGet's Windows includes use inconsistent casing on Linux.
 headers = out/'headers'
 headers.mkdir(exist_ok=True)

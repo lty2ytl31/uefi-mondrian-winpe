@@ -12,6 +12,7 @@ if [[ ${2:-} != --repack ]]; then
     bash "$here/sign.sh" "$work"
 fi
 (cd "$j/package"; sha256sum -c "$j/checks/driver.sha256")
+python3 -B "$here/check_package.py" "$work"
 export PATH="$work/tools/mingw/bin:$PATH"
 python3 -B - "$here" "$bin" <<'PY'
 from pathlib import Path
