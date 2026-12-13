@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Execute AArch64 routines in isolation. No Windows loader, GPU or KMD."""
 import hashlib
+from boot import check_boot
 from pathlib import Path
 from struct import pack, unpack
 import sys
@@ -165,6 +166,7 @@ assert k.u.mem_read(arena+56492, 0x33000-56492) == bytes(0x33000-56492)
 assert k.u.mem_read(arena+0x33000, 4096) == b'\x9f' * 4096
 assert not k.call('fixture_hfi', arena)
 print('GMU cold staging 51 pages, 3 TCM segments and HFI v2 wrap/full/bounds passed.')
+check_boot(k, base + 0x50000)
 for mode in range(1,8):
     k.u.mem_write(base, b'!'*48)
     assert k.call('fixture_caps', base, mode) != 0
