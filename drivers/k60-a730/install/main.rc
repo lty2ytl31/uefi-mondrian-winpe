@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT
+#pragma code_page(65001)
+#include <windows.h>
+#include "ui.h"
+#include "payload.rc"
+BRAND ICON "app.ico"
+1 24 "app.manifest"
+
+MAIN_UI DIALOGEX 0, 0, 340, 206
+STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "K60  ·  Adreno 730 内核驱动"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    ICON BRAND, -1, 14, 12, 24, 24
+    LTEXT "Adreno 730    /    平台初始化驱动", -1, 46, 10, 280, 14
+    LTEXT "Redmi K60     ·     Windows PE ARM64     ·     开发版 0.1", -1, 46, 26, 284, 13
+    CONTROL "", -1, "Static", SS_ETCHEDHORZ, 14, 45, 312, 1
+    LTEXT "仅安装到本次 PE。驱动校验微码并准备启动数据，暂不提供图形加速。", -1, 14, 54, 312, 27
+    LTEXT "使用本地测试签名。安装器不会修改证书信任或启动设置。", -1, 14, 83, 312, 23
+    DEFPUSHBUTTON "安装并检查(&I)", INSTALL_BUTTON, 14, 108, 130, 23
+    PUSHBUTTON "关闭", IDCANCEL, 259, 108, 67, 23
+    CONTROL "", -1, "Static", SS_ETCHEDHORZ, 14, 142, 312, 1
+    LTEXT "等待安装。已启动的同版驱动只读取状态。", STATUS_TEXT, 14, 151, 312, 51
+END
+
+1 VERSIONINFO
+ FILEVERSION 0,1,0,1
+ PRODUCTVERSION 0,1,0,1
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "FileDescription", "Adreno 730 平台初始化驱动安装器\0"
+            VALUE "FileVersion", "0.1.0.1\0"
+            VALUE "OriginalFilename", "K60-Adreno730-PE-Setup-ARM64.exe\0"
+            VALUE "ProductName", "K60 Windows PE 开发版\0"
+            VALUE "ProductVersion", "0.1.0.1\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

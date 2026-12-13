@@ -113,7 +113,10 @@ def icon():
 
 
 def generate(work, build):
-    payload = files(work)
+    emit(files(work),build)
+
+
+def emit(payload,build):
     rc, entries = [], []
     for resource,(name,data) in enumerate(payload.items(),101):
         filename = f'part{resource}.z'
