@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Exercise the actual ARM64 installer, including its window procedure and worker."""
 from pathlib import Path
 from struct import pack, unpack

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // KGSL 9ae3998 kgsl_gmu_core.c:653-677, adreno_gen7_gmu.c:490-548,
 // gen7_reg.h:1131-1132. Prepare the cold-boot memory image in regular RAM.
 #include "gmu.h"

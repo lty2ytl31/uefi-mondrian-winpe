@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Inspect the finished ARM64 program, including every resource, without running it."""
 from hashlib import sha256
 from pathlib import Path

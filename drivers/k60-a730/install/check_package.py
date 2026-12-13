@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Audit both signed CTL members. osslsigncode cannot open INF as an input."""
 from hashlib import sha256
 from pathlib import Path

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Create a local developer archive. Exclude PE, Windows kits and proprietary firmware."""
 import ast
 from pathlib import Path
@@ -36,6 +36,7 @@ def add(name,data,stored=False):
     bundle.writestr(top+name,data,compress_type=ZIP_STORED if stored else ZIP_DEFLATED)
 
 with ZipFile(tmp,'w') as bundle:
+    add('LICENSE',(here/'LICENSE').read_bytes())
     add('README.md',(here/'README.md').read_bytes())
     add('REVISION.txt',(rev+'\n').encode())
     for log in ['offline.log','imports.log','artifacts.sha256']:

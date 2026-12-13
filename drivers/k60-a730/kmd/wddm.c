@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Linkable portions of the K60 WDDM miniport. No DriverEntry until there
 // is a protected submission path, GPU reset, and a working memory manager.
 #include "wddm.h"

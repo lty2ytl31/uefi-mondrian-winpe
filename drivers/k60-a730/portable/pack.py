@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Turn the two checked local builds into fixed, individually verifiable PE resources."""
 from hashlib import sha256
 from pathlib import Path

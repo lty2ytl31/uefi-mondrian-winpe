@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Execute the packaged ARM64 task code and linked zlib under Unicorn.
 Simulate Win32, CNG, filesystem, CRT and child process calls, without running a probe.
 """

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Execute AArch64 routines in isolation. No Windows loader, GPU or KMD."""
 import hashlib
 from struct import pack

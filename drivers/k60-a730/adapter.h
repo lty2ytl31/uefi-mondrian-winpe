@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // K60 validation at the Mesa MSM/WDDM boundary. This file does not issue GPU commands.
 #ifndef MONDRIAN_ADAPTER_H
 #define MONDRIAN_ADAPTER_H

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Test-only WDK and D3DKMT fixtures. Linked only into the offline emulator.
 #include "../kmd/wddm.h"
 #include "../kmd/gmu.h"

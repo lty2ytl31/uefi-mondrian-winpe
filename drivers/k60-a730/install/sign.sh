@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 # Private host-only test identity. Never place the key in package/ or git.
 set -euo pipefail
 umask 077

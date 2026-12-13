@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // GEN7 HFI layout. KGSL 9ae3998 adreno_hfi.h:11-39,365-373,418-490,
 // adreno_gen7_hfi.c:35-145,184-219. All offsets except VA are in dwords.
 #include "gmu.h"

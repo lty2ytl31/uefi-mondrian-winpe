@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // WDK 10.0.28000.0 dispmprt.h:1850-1861,1907-1914. SharkyWoA Adreno740-KMD
 // 81469ff ddi.c:247-279 and hw.c:2917-2959 inspire the adapter lifetime.
 // Map only translated GPU resources. The KMDF entry runs after a separate

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Data layout: Linux v6.17 drivers/soc/qcom/cmd-db.c:21-124.
 // Board OPPs: mondrian.dts:17560-17721 and sm8475-xiaomi-mondrian-gpu.dtsi:27-103.
 // Policy: KGSL 9ae3998 adreno_rpmh.c:14-148,192-244, adreno_gen7_rpmh.c:29-207.

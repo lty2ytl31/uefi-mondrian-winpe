@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """ARM64 host code under Unicorn. The peripheral, SCM, OS and power DB are test doubles."""
 from pathlib import Path
 from struct import pack, unpack

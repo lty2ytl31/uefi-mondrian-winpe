@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Pin the SM8475 clock sequencer and register profile independently of HEAD."""
 from hashlib import sha256
 from pathlib import Path

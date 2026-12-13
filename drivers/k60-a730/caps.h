@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Private WDDM adapter descriptor v1. Only an initialized backend may fill it.
 #ifndef K60_DDI_CAPS_H
 #define K60_DDI_CAPS_H

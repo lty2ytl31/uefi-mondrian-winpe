@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Portable, user-initiated checks and extraction. No setup or driver registration.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>

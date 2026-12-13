@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Use the same parser in the optional firmware and WDK builds.
 // K60 board-specific transport. No equivalent found in the SM8475 ports.
 // Preserve just the seven validated AOP records, without other AOP data,

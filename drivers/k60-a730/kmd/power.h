@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 #ifndef MONDRIAN_POWER_H
 #define MONDRIAN_POWER_H
 #include "gmu.h"

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // K60 platform initialization. No display takeover or user GPU commands.
 #include <ntddk.h>
 #include <wdf.h>

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Mondrian 3e34760 mondrian.dts:17560-17565,17766-17802. The GMU range
 // overlaps GPUCC and CX. This is a coverage test, not an ownership grant.
 #include "a730.h"

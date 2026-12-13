@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Standalone diagnostics. No driver installation, registry edits or queue submission.
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
