@@ -179,7 +179,10 @@ NTSTATUS K60Release(WDFDEVICE dev, WDFCMRESLIST resources)
     UNREFERENCED_PARAMETER(resources);
     K60_CONTEXT *c = ContextFor(dev);
     NTSTATUS st = K60StopBoard(&c->session);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st)) {
+        c->status.state = K60_QUARANTINE;
+        return st;
+    }
     if (c->ram) ExFreePoolWithTag(c->ram,TAG);
     RtlZeroMemory(c,sizeof(*c));
     return STATUS_SUCCESS;
@@ -192,8 +195,8 @@ VOID K60Request(WDFQUEUE queue, WDFREQUEST request, size_t out, size_t in, ULONG
     if (code == K60_STATUS_IOCTL && !in && out == sizeof(struct k60_status)) {
         K60_CONTEXT *c = ContextFor(WdfIoQueueGetDevice(queue));
         PVOID buffer;
-        st = c->ram && c->entered ? WdfRequestRetrieveOutputBuffer(request,out,&buffer,NULL)
-                    : STATUS_DEVICE_NOT_READY;
+        st = c->ram && c->entered && c->status.state != K60_QUARANTINE ?
+             WdfRequestRetrieveOutputBuffer(request,out,&buffer,NULL) : STATUS_DEVICE_NOT_READY;
         if (NT_SUCCESS(st)) {
             RtlCopyMemory(buffer,&c->status,sizeof(c->status));
             written = sizeof(c->status);
