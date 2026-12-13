@@ -8,6 +8,43 @@
 `k60-first-submit.lib`、两套可选 UEFI 配置和 48 组 ARM64 模拟测试。
 实际 GPU 供电、固件认证和写回尚未验证。下表中的用户态组件仍需可工作的 WDDM 后端。
 
+## 单文件图形工具
+
+只需带走 `out/winpe-performance/k60-a730/K60-Adreno730-ARM64.exe`。
+这是 18.8 MiB 的 Windows ARM64 开发工具。运行不需要另装解压软件。
+它不注册系统驱动，也不启用硬件加速。内核部分仍是静态库。
+
+| 操作 | 行为 |
+| --- | --- |
+| 检测图形 | 在临时目录校验并释放 `k60-check.exe` 和 `vulkan_freedreno.dll`，启动独立检测程序。正常关闭结果窗口后清理临时文件 |
+| 校验组件 | 在内存中逐个解压并验证 SHA-256，无需选择输出目录 |
+| 导出组件 | 默认在 EXE 旁新建 `K60-A730`，约需 58 MiB。可输入其他新文件夹路径，父目录需存在且可写。已有目标会被拒绝。每个文件写完后重新读取并核对哈希 |
+
+导出目录中，`compat` 的 DXVK 库与检测程序分开，`kernel` 保留基础版和首次提交版
+两个独立的内核静态库。两份库供分别链接。没有打包启动镜像、微软系统文件或 GPU 微码。
+命令行可使用 `--verify` 或 `--extract "D:\K60-A730"`。成功返回 0，失败返回非零值。
+
+### 构建与验证
+
+使用已完成首次构建的工作目录。保留两份原开发包及工具链，运行以下命令。
+
+```bash
+work="$PWD/out/winpe-performance/k60-a730"
+bash drivers/k60-a730/portable/build.sh "$work"
+python3 drivers/k60-a730/portable/test.py "$work"
+```
+
+`portable/pack.py` 第 10–54 行固定两份归档和组件清单。图形组件来自 `509fd98`，
+内核首次提交库来自 `fcc38ef`。构建复用 `turnip.sh` 第 8–13 行的 ARM64 zlib
+和 `probe.sh` 第 5–12 行的 LLVM-MinGW 工具。检查了 UniXNU-pong 的 `board.toml`、
+`userland/README.md`、`scripts/build-firmware.sh` 和迁移说明，未找到同类 WinPE
+单文件实现。封装逻辑见 `portable/app.c`。完整开发源码、上游输入仍在两份开发包中。
+
+本次校验了 17 个内嵌文件，原版 PE 的静态导入检查通过 80 项。Unicorn 执行最终
+EXE 的 ARM64 入口、检测按钮回调、任务代码和 zlib，8 组场景覆盖校验、导出、
+目标已存在、内容损坏、磁盘写满、回读不符、检测启动及启动失败后的清理。
+Windows API、文件系统和检测子进程由测试替代，尚未在手机 PE 中运行或验证画面。
+
 ## 各条路径能做到哪一步
 
 | 路径 | 已构建的 ARM64 文件 | 当前可验证的范围 |
