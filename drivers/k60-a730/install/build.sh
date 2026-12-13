@@ -31,7 +31,7 @@ aarch64-w64-mingw32-clang -std=c11 -O2 -Wall -Wextra -Werror -municode -mwindows
     -D_WIN32_WINNT=0x0a00 -I. -I"$work/src/zlib" "$here/setup.c" app.res.o \
     "$work/build/z/libz.a" -lbcrypt -luser32 -lcfgmgr32 -ladvapi32 -static \
     -Wl,--no-insert-timestamp,-Map,setup.map -o "$app"
-python3 "$here/../tests/imports.py" "$work" --portable "$bin/$app"
+python3 "$here/../tests/imports.py" "$work" --installer "$bin/$app"
 cp "$app" "$work/$app.new"
 mv "$work/$app.new" "$work/$app"
 (cd "$work"; sha256sum "$app" | tee "$j/checks/setup.sha256")

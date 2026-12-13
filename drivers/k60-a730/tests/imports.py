@@ -81,7 +81,10 @@ if '--graphics' in sys.argv:
                    'k60_d3d12umd.dll':['OpenAdapter12'],
                    'k60_zink.dll':['DrvCreateContext','DrvSetContext','DrvGetProcAddress','DrvSwapBuffers'],
                    'vulkan-1.dll':['vkCreateInstance','vkGetInstanceProcAddr','vkCreateDevice']})
-if '--portable' in sys.argv:
+if '--installer' in sys.argv:
+    # The driver installer ships no user-mode graphics stack.
+    checks = {Path(sys.argv[sys.argv.index('--installer')+1]).resolve():[]}
+elif '--portable' in sys.argv:
     exe = Path(sys.argv[sys.argv.index('--portable')+1]).resolve()
     checks[exe] = []
 if '--compat' in sys.argv:
@@ -108,12 +111,13 @@ for filename, required in checks.items():
     print(str(filename) if not isinstance(filename,Path) else filename.name,
           'resolved', errors.count(None), 'of', len(errors), 'static/delay imports')
     bad.update(filter(bool,errors))
-source = work/'src/mesa/src/freedreno/drm/wddm'
-calls = set(re.findall(r'"(D3DKMT\w+)"', (source/'fd_wddm.c').read_text() +
-                       (source/'query.inc').read_text()))
-if not calls: raise ValueError('D3DKMT call sites not found')
-functions = [resolve('gdi32.dll', name) for name in calls]
-print('GDI32 D3DKMT resolved', functions.count(None), 'of',len(calls))
-bad.update(filter(bool,functions))
+if '--installer' not in sys.argv:
+    source = work/'src/mesa/src/freedreno/drm/wddm'
+    calls = set(re.findall(r'"(D3DKMT\w+)"', (source/'fd_wddm.c').read_text() +
+                           (source/'query.inc').read_text()))
+    if not calls: raise ValueError('D3DKMT call sites not found')
+    functions = [resolve('gdi32.dll', name) for name in calls]
+    print('GDI32 D3DKMT resolved', functions.count(None), 'of',len(calls))
+    bad.update(filter(bool,functions))
 if bad: sys.exit('\n'.join(sorted(bad)))
 print('Import check only. Runtime behavior depends on WinPE and the active WDDM driver.')

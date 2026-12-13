@@ -58,8 +58,8 @@ if not data.startswith(b'!<arch>\n') or data != (work/'rebuild'/lib).read_bytes(
     sys.exit('expected identical independent builds')
 files['work/'+lib] = data
 for report, check in {
-    'first': '48 offline scenarios passed.',
-    'imports': '12 kernel imports resolved.',
+    'first': '50 offline scenarios passed.',
+    'imports': '14 kernel imports resolved.',
     'resources': 'ARM64 BDS/WDK OEM7 identical.',
     'probe-check': 'DDR16 linked SEC, SRAT and physical SMBIOS bank checks passed.',
     'regression': 'HFI messages 4/3/14/30',
