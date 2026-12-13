@@ -26,6 +26,14 @@
   DEFINE MONDRIAN_WINPE_HW       = 0
   DEFINE MONDRIAN_WINPE_HIGH_GIB = 5
   DEFINE MONDRIAN_WINPE_DDR16    = 0
+  DEFINE MONDRIAN_A730_PROBE     = 0
+!if $(MONDRIAN_A730_PROBE) == 1
+!if $(MONDRIAN_WINPE_DDR16) != 1
+  !error MONDRIAN_A730_PROBE requires the K60 16 GiB profile
+!endif
+!elseif $(MONDRIAN_A730_PROBE) != 0
+  !error MONDRIAN_A730_PROBE must be 0 or 1
+!endif
 !if $(MONDRIAN_WINPE_DDR16) == 1
 !if $(MONDRIAN_WINPE_HW) != 1 || $(MONDRIAN_WINPE_HIGH_GIB) != 5
   !error MONDRIAN_WINPE_DDR16 requires MONDRIAN_WINPE_HW=1 and the default 5 GiB fallback
@@ -56,7 +64,9 @@
 !if $(MONDRIAN_WINPE) != 1 || $(MONDRIAN_UEFI_UFS) != 1
   !error MONDRIAN_WINPE_USB requires the BYDJ PE profile (MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1)
 !endif
-!if $(MONDRIAN_WINPE_DDR16) == 1
+!if $(MONDRIAN_A730_PROBE) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianA730ProbePkg
+!elseif $(MONDRIAN_WINPE_DDR16) == 1
   OUTPUT_DIRECTORY               = Build/mondrianWinPeDdr16Pkg
 !elseif $(MONDRIAN_WINPE_HW) == 1
   OUTPUT_DIRECTORY               = Build/mondrianWinPeHw$(MONDRIAN_WINPE_HIGH_GIB)GiBPkg
@@ -90,6 +100,11 @@
   SOC_TYPE                       = 0
 
 !include PalimaPkg/PalimaPkg.dsc.inc
+
+!if $(MONDRIAN_A730_PROBE) == 1
+[BuildOptions]
+  *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_PROBE=1
+!endif
 
 [PcdsFixedAtBuild]
   #

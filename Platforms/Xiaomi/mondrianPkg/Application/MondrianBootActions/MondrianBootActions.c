@@ -33,6 +33,10 @@
 
 #include "AdspDiagnostics.h"
 
+#if defined (MONDRIAN_A730_PROBE)
+#include "GpuPreflight.h"
+#endif
+
 #define BOOT_REPORT_COLUMNS  76
 #define USB_ERROR_LINES      8
 
@@ -543,6 +547,14 @@ MondrianBootActionsEntry (
       Status = K60ResetToFastboot ();
       Print (L"Reboot to Fastboot: %r\r\n", Status);
       break;
+#if defined (MONDRIAN_A730_PROBE)
+    case MondrianBootActionGpuPreflight:
+      gST->ConOut->ClearScreen (gST->ConOut);
+      Status = ReportGpuPower ();
+      Print (L"K60 GPU preflight: %r\r\n", Status);
+      ReportDdrMap ();
+      break;
+#endif
     case MondrianBootActionUfsDiagnostics:
       Status = RunUfsDiagnostics (ImageHandle, Image->DeviceHandle);
       Print (L"\r\nK60 UFS diagnostics: %r\r\n", Status);

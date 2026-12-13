@@ -404,6 +404,9 @@ RegisterWinPeMenuOptions (
   } Actions[] = {
     { L"Rescan USB storage", MondrianBootActionUsbRescan },
     { L"UFS diagnostics (read-only)", MondrianBootActionUfsDiagnostics },
+#if defined (MONDRIAN_A730_PROBE)
+    { L"GPU preflight (read-only)", MondrianBootActionGpuPreflight },
+#endif
     { L"Power off", MondrianBootActionShutdown },
     { L"Restart", MondrianBootActionRestart },
     { L"Reboot to Fastboot", MondrianBootActionFastboot },
