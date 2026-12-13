@@ -10,8 +10,9 @@
 `ACPI\K60G0730`。这是项目给 Adreno 730v3 取的设备 ID。设备管理器中的黄色感叹号
 表示设备仍有问题。仅凭名称无法确定具体问题码。本轮没有写手机、PE 或 U 盘。
 
-**2026-12-13 更新**　[首次命令提交与复现步骤](FIRST-SUBMIT.md)记录新版
-`k60-first-submit.lib`、两套可选 UEFI 配置和 48 组 ARM64 模拟测试。
+**2026-12-13 更新**　[上电和首次写回](POWER.md)已接入 0.2.0.0 的 KMDF D0 入口。
+[独立构建](PE-SETUP.md#构建和复查)通过 50 组内核库、14 组 PnP、56 组签名 SYS
+和 25 组安装器模拟。当前实机模板在资源检查处停止，未触发硬件写入。
 实际 GPU 供电、固件认证和写回尚未验证。下表中的用户态组件仍需可工作的 WDDM 后端。
 
 ## 单文件图形工具
@@ -59,7 +60,7 @@ Windows API、文件系统和检测子进程由测试替代，尚未在手机 PE
 | OpenGL | `k60_zink.dll` | Mesa Zink WGL ICD 的上下文、缓冲交换等入口。只加载同目录的 K60 Turnip。尚未创建硬件上下文 |
 | Direct3D 11、12 | `k60_d3d11umd.dll`、`k60_d3d12umd.dll` | DXVK 和 vkd3d-proton 的 WDDM 桥。未就绪、错误 API 和其他设备的应答会让 `OpenAdapter10_2` 和 `OpenAdapter12` 返回不支持 |
 | 旧版应用 | `compat/` 下的 D3D8、D3D9、D3D10Core、D3D11、DXGI | 独立的 DXVK 应用兼容库。需单独的 Vulkan 加载与设备发现环境。尚未在 PE 加载 |
-| PE 平台初始化 | `K60A730.sys`、`K60A730.inf`、`K60A730.cat` | 单文件安装器内的 System 类 KMDF 驱动。已模拟 PnP、微码校验、GMU 暂存和 HFI 准备，不会给 GPU 上电 |
+| PE 平台初始化 | `K60A730.sys`、`K60A730.inf`、`K60A730.cat` | 单文件安装器内的 System 类 KMDF 驱动。已在模拟环境中验证供电、时钟、GMU 启动和首次写回。真机缺少完整资源及板级提供者 |
 | 内核 | `kernel/k60-a730.lib` | WDK 静态库，含资源检查、固件解析、冷启动内存准备、供电与带宽表生成、HFI 启动消息和部分只读查询。没有可安装的显示微型端口驱动 |
 | 内核冷启动 | `kernel/k60-first-submit.lib` | 新开发包内的 WDK 静态库，覆盖独立页表、GMU 握手、认证调用、CP 首次提交和写回检查。板级服务尚未接入 |
 | 固件 | `acpi/GpuResources.asl` | 只链接到单独的资源实验镜像。它和原 GPU 表互斥。手机仍使用原表 |
@@ -157,7 +158,8 @@ OpenGL 扩展集。本轮只编译原生 ARM64。没有构建 x86、x64 或 ARM6
 和 [StartDevice 接口](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/dispmprt/nc-dispmprt-dxgkddi_start_device)，
 仍需对接设备启动和撤销、实机供电与时钟、SMMU 资源分配、可信 PAS13 服务、
 应用缓冲区和上下文、调度与同步、抢占和超时恢复。新版固定提交只供内核自检。
-内核库没有 `DriverEntry`、`.sys`、驱动 INF 或签名。没有映射实机寄存器或写设备。
+KMDF 初始化驱动有独立的 `DriverEntry`、SYS、INF 及本地测试签名。
+WDDM 显示微型端口仍未注册。没有映射实机寄存器或写设备。
 当前代码不会把测试里的就绪标志传给真实设备。
 
 先在可恢复的实机环境验证离屏提交和读回，再核实 Direct3D、Vulkan、OpenGL 各自的
