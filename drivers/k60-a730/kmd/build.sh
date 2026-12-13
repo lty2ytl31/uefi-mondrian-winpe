@@ -28,4 +28,18 @@ for f in firmware transport gmu hfi wddm; do
         -I"$out" -isystem "$wdk/km" -isystem "$wdk/shared" -isystem "$sdk/shared" \
         -isystem "$wdk/km/crt" -c "$f.c" -o "$out/$f.obj"
 done
-llvm-ar rcs "$lib/k60-a730.lib" "$out"/{wddm,transport,firmware,gmu,hfi}.obj
+objects=("$out"/{wddm,transport,firmware,gmu,hfi}.obj)
+# Clang's MSVC target puts wall-clock time in the unsigned COFF header.
+# Only normalize our own objects, before building the static library.
+python3 - "${objects[@]}" <<'PY'
+import sys
+from pathlib import Path
+for member in sys.argv[1:]:
+    with Path(member).open("r+b") as f:
+        header = f.read(20)
+        if len(header) != 20 or header[:2] != b'\x64\xaa' or header[16:18] != bytes(2):
+            raise ValueError("expected a regular AArch64 COFF object")
+        f.seek(4)
+        f.write(bytes(4))
+PY
+llvm-ar rcsD "$lib/k60-a730.lib" "${objects[@]}"
