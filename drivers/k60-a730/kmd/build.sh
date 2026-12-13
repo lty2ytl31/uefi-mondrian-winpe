@@ -20,15 +20,28 @@ for f in ['a730_sqe.fw','gmu_gen70000.bin','a730_zap.mdt','a730_zap.b00','a730_z
     print('{'+','.join(map(str,pins[f]))+'},')
 print('};')
 PY
-for f in firmware transport gmu hfi power handshake wddm; do
+sources=(firmware.c transport.c gmu.c hfi.c power.c handshake.c wddm.c)
+vendor="$work/dist/sm8475"
+target="$lib/k60-a730.lib"
+if [[ ${2:-} == --first ]]; then
+    python3 first/inputs.py "$vendor"
+    sources+=(first/engine.c first/cp.c "$vendor/PongAdrenoClocks.c" "$vendor/PongAdrenoZap.c")
+    target="$lib/k60-first-submit.lib"
+elif [[ $# != 1 ]]; then
+    echo "usage: bash kmd/build.sh WORK [--first]" >&2
+    exit 2
+fi
+objects=()
+for src in "${sources[@]}"; do
+    f=$(basename "$src" .c)
     clang --target=aarch64-pc-windows-msvc -std=c11 -O2 -ffreestanding -fno-builtin \
         -fms-extensions -fms-compatibility -fms-compatibility-version=19.38 \
         -D_ARM64_ -DARM64 -D_WIN64 -D_KERNEL_MODE -DNTDDI_VERSION=0x0A00000F \
         -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-pragma-pack -Wno-ignored-attributes \
         -I"$out" -isystem "$wdk/km" -isystem "$wdk/shared" -isystem "$sdk/shared" \
-        -isystem "$wdk/km/crt" -c "$f.c" -o "$out/$f.obj"
+        -isystem "$wdk/km/crt" -I"$vendor" -c "$src" -o "$out/$f.obj"
+    objects+=("$out/$f.obj")
 done
-objects=("$out"/{wddm,transport,firmware,gmu,hfi,power,handshake}.obj)
 # Clang's MSVC target puts wall-clock time in the unsigned COFF header.
 # Only normalize our own objects, before building the static library.
 python3 - "${objects[@]}" <<'PY'
@@ -42,4 +55,5 @@ for member in sys.argv[1:]:
         f.seek(4)
         f.write(bytes(4))
 PY
-llvm-ar rcsD "$lib/k60-a730.lib" "${objects[@]}"
+llvm-ar rcsD "$target.new" "${objects[@]}"
+mv "$target.new" "$target"
