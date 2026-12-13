@@ -14,8 +14,9 @@ import hashlib,sys,tarfile,urllib.request
 from pathlib import Path
 here,work = map(Path,sys.argv[1:3])
 loader = sys.argv[3]=='loader'
-for line in (here/('runtime.lock' if loader else 'd3d.lock')).read_text().splitlines():
+for line in ((here/'d3d.lock').read_text()+(here/'runtime.lock').read_text()).splitlines():
     name,sha,repo,rev = line.split()
+    if loader and not name.startswith('vk'): continue
     if not loader and not name.startswith('dxvk'): continue
     arc = work/'dist'/(name.replace('/','_')+'.tar.gz')
     if not arc.exists():
