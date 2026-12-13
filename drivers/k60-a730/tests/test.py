@@ -89,6 +89,15 @@ k = Arm64(work/'checks/fixture.dll')
 for i, mask in enumerate([0x2f8, 0, 1, 0x3ff, 0x200]):
     assert k.call('fixture_resources', i) == mask
 print('WDK translated descriptors passed. Current ACPI missing mask 0x2f8')
+if '--acpi' in sys.argv:
+    for name,expected in [('WinPeGpu',0x2f8),('GpuResources',0)]:
+        raw = (work/'checks/acpi'/(name+'.map')).read_bytes()
+        count,irqs = unpack('<II',raw[:8])
+        assert len(raw) == 8 + count*16
+        k.u.mem_write(base,raw[8:])
+        mask = k.call('fixture_map',base,count,irqs)
+        assert mask == expected
+        print(f'{name} compiled AML mask {mask:#x} (range and interrupt count only)')
 for name, ok in [('ACPI\\K60G0730', 1), ('HKLM\\Enum\\acpi\\k60g0730\\0', 1),
                  ('PCI\\K60G0730', 0), ('ACPI\\QCOM0740', 0), ('ACPI\\K60G07300', 0),
                  ('XACPI\\K60G0730', 0), ('', 0)]:

@@ -10,6 +10,11 @@ static NTSTATUS APIENTRY device_info(HANDLE arg, PDXGK_DEVICE_INFO info)
     return STATUS_SUCCESS;
 }
 
+__declspec(dllexport) unsigned fixture_map(const struct a730_span *mem, unsigned count, unsigned interrupts)
+{
+    return a730_missing(mem,count,interrupts);
+}
+
 __declspec(dllexport) unsigned fixture_resources(unsigned mode)
 {
     union { CM_RESOURCE_LIST list; uint8_t buf[1024]; } storage = {0};

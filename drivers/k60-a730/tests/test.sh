@@ -20,4 +20,9 @@ clang --target=aarch64-pc-windows-msvc -std=c11 -O2 -ffreestanding -fno-builtin 
 lld-link /dll /noentry /nodefaultlib /machine:arm64 /out:"$out/fixture.dll" \
     /libpath:"$work/tools/wdk/c/Lib/$kit/km/ARM64" "$out/fixture.obj" \
     "$work/artifacts/kernel/k60-a730.lib" cng.lib ntoskrnl.lib
+for arg in "${@:2}"; do
+    if [[ "$arg" == --acpi ]]; then
+        python3 acpi.py "$work" ${K60_DSDT:+"$K60_DSDT"}
+    fi
+done
 python3 test.py "$work" "${@:2}"
