@@ -21,7 +21,7 @@ int a730_parse_fw(const struct a730_blob in[IMAGE_COUNT], struct a730_fw *out);
 
 enum a730_unit {
     A730_CORE, A730_CX, A730_DEBUG, A730_GMU, A730_RSCC, A730_PDC,
-    A730_GPUCC, A730_SMMU, A730_IRQ, A730_GMU_IRQS, A730_UNITS
+    A730_GPUCC, A730_SMMU, A730_GMU_AO, A730_IRQ, A730_GMU_IRQS, A730_UNITS
 };
 #define UNIT_BIT(i) (1u << (i))
 #define A730_REQUIRED (UNIT_BIT(A730_UNITS) - 1u)

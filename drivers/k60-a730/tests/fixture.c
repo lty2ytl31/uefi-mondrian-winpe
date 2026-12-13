@@ -25,10 +25,10 @@ __declspec(dllexport) unsigned fixture_resources(unsigned mode)
     CM_PARTIAL_RESOURCE_LIST *parts = &storage.list.List[0].PartialResourceList;
     const uint32_t spans[][2] = {
         {0x03d00000, 0x40000}, {0x03d9e000, 0x1000}, {0x03d61000, 0x800},
-        {0x03d6a000, 0x35000}, {0x03d50000, 0x10000}, {0x0b290000, 0x10000},
-        {0x03da0000, 0x40000}
+        {0x03d68000, 0x37000}, {0x03d50000, 0x10000}, {0x0b290000, 0x10000},
+        {0x03da0000, 0x40000}, {0x03d40000, 0x10000}
     };
-    for (unsigned i = 0; i < (mode == 0 ? 3u : 7u); i++) {
+    for (unsigned i = 0; i < (mode == 0 ? 3u : 8u); i++) {
         CM_PARTIAL_RESOURCE_DESCRIPTOR *r = &parts->PartialDescriptors[parts->Count++];
         r->Type = CmResourceTypeMemory;
         r->u.Memory.Start.QuadPart = spans[i][0];
@@ -41,7 +41,12 @@ __declspec(dllexport) unsigned fixture_resources(unsigned mode)
     }
     if (mode == 2) parts->PartialDescriptors[0].u.Memory.Length--;
     if (mode == 3) parts->PartialDescriptors[0].Flags = CM_RESOURCE_MEMORY_READ_ONLY;
-    if (mode == 4) parts->PartialDescriptors[8].Flags = CM_RESOURCE_INTERRUPT_LATCHED;
+    if (mode == 4) parts->PartialDescriptors[9].Flags = CM_RESOURCE_INTERRUPT_LATCHED;
+    if (mode == 5) {
+        parts->PartialDescriptors[3].u.Memory.Start.QuadPart += 0x2000;
+        parts->PartialDescriptors[3].u.Memory.Length -= 0x2000;
+    }
+    if (mode == 6) parts->PartialDescriptors[7].u.Memory.Length--;
     uint32_t missing = 0;
     NTSTATUS st = A730Resources(&dx, &missing);
     return NT_SUCCESS(st) == (missing == 0) ? missing : ~0u;
