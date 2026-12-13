@@ -90,6 +90,8 @@ class Model(Arm64):
         self.set(MMU, 0x402)
         for i in range(6):
             self.set(MMU+0xc00+i*4, 0x20000)
+        if case == 'prior-wdog':
+            self.set(CORE+4*0x23b05,1)
         if case == 'bank':
             self.set(MMU+0x20000, 1)
         if case == 'asid':
@@ -248,6 +250,8 @@ class Model(Arm64):
                                               int(self.case == 'reject'),0xfafafafa))
         self.set(q+116,pos+4)
         self.set(CORE+4*0x1f992,1)
+        if self.case == 'cm3-irq':
+            self.set(CORE+4*0x1f992,0x8001)
         if self.case == 'smmu-fault':
             self.set(MMU+0x21058,2)
         if self.case == 'detach':
@@ -267,6 +271,10 @@ class Model(Arm64):
             assert data == (packet(0x17,1),1<<27,packet(0x48,7),0x94b,3,0x20000000,
                             2,0x301000,0,1<<31)
             assert self.word(self.translate(0,data[7])+12) == 0x11100
+            if self.case == 'gx-drop':
+                self.set(CORE+4*0x1f8d0,2)
+            if self.case == 'link-drop':
+                self.set(CORE+4*0x1f980,0)
             if self.case == 'no-rptr':
                 return
             if self.case == 'cp-fault':
@@ -284,6 +292,8 @@ class Model(Arm64):
                 self.set(self.translate(0,data[1],write=True),data[3])
             if self.case != 'no-fence':
                 self.set(self.translate(0,data[8],write=True),data[10]+int(self.case == 'stale'))
+            if self.case == 'fence-irq':
+                self.set(CORE+4*0x23b05,8)
             if self.case == 'late-tamper':
                 self.set(self.alloc[10][0]+8,3)
         self.set(CORE+4*0x806,wptr)
@@ -296,10 +306,13 @@ class Model(Arm64):
         assert size == 4
         i = (addr-CORE)//4
         if i == 0x1f800 and not val:
+            assert self.reg(0x1f993)==self.reg(0x23b06)==0xffffffff
             self.check_tables()
             cache = self.translate(1,0x4000,execute=True)
             assert self.u.mem_read(cache,56492) == BLOBS[1][16*13+476:16*13+476+56492]
             self.set(CORE+4*0x1f81c,0x200 if self.case == 'cm3' else 0x100)
+            if self.case == 'ahb-irq':
+                self.set(CORE+4*0x23b05,32)
         elif i == 0x1f986:
             self.set(CORE+4*0x1f980,1)
         elif i == 0x1f991:
@@ -311,6 +324,8 @@ class Model(Arm64):
                 if val == 1<<31:
                     assert self.hold and self.doorbells == [10,12,23]
                     self.hold = False
+                    if self.case == 'late-wdog':
+                        self.set(CORE+4*0x23b05,1)
                     return
                 assert val == 1<<30 and len(self.hfi) == 4
                 self.hold = True
@@ -335,6 +350,7 @@ class Model(Arm64):
         assert s == self.report()
         if case in ('ok','pas32'):
             assert not status and s['phase'] == 14 and not s['fault'], s
+            assert not self.hold
             assert s['accepted'] == 5 and s['ready'] and not s['poisoned']
             assert s['wptr'] == s['rptr'] == 23 and s['scratch'] == SEQ^0x07300302
             assert s['fence'] == SEQ and s['active'] and s['retain']

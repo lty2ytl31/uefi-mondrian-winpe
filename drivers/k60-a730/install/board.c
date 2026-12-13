@@ -20,6 +20,10 @@ static int live(void *cookie)
     struct k60_session *s=cookie;
     return s->acquired && !s->reset_requested && s->owner.live(s->owner.header.Context);
 }
+int K60BoardCurrent(struct k60_session *s)
+{
+    return s && live(s);
+}
 static int stopped(void *cookie)
 {
     struct k60_session *s=cookie;
@@ -80,7 +84,6 @@ NTSTATUS K60StopBoard(struct k60_session **slot)
     struct k60_owner *o=&s->owner;
     if (w->power.writes || w->attempt.retain) {
         if (!s->reset_requested) {
-            if (live(s) && w->attempt.phase==COMPLETE) (void)A730DropHold(w);
             s->reset_requested=TRUE;
             s->reset_ok=o->recover(o->header.Context)==STATUS_SUCCESS;
         }

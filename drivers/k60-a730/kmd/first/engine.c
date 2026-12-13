@@ -104,7 +104,15 @@ static int start_cx(struct engine *e)
         !expect(e, GEN7_GMU_GFX_PWR_CLK_STATUS, 1, 1) ||
         !observe(e, RSC_CTRL, GEN7_RSCC_SEQ_BUSY_DRV0, &state) || state)
         return stop(e, BUSY);
-    return 1;
+    // Polling only. Preserve any pre-existing fault for board recovery.
+    // KGSL 9ae3998 adreno_gen7_gmu.c:658-674,1497-1529.
+    if (!gmu_quiet(e) ||
+        !wr(e,GEN7_GMU_GMU2HOST_INTR_MASK,UINT32_MAX) ||
+        !wr(e,GEN7_GMU_AO_HOST_INTERRUPT_MASK,UINT32_MAX)) return 0;
+    flush_io();
+    return expect(e,GEN7_GMU_GMU2HOST_INTR_MASK,UINT32_MAX,UINT32_MAX) &&
+           expect(e,GEN7_GMU_AO_HOST_INTERRUPT_MASK,UINT32_MAX,UINT32_MAX) &&
+           gmu_quiet(e);
 }
 
 static int poll_reg(struct engine *e, uint32_t reg, uint32_t mask, uint32_t expected)
@@ -265,7 +273,12 @@ enum a730_failure a730_run(struct a730_attempt *a, const struct a730_io *ops,
     a->phase = CM3;
     if (!start_cm3(e)) return a->fault;
     a->phase = VOTES;
-    if (!handshake(e) || !a730_first_cp(e)) return a->fault;
+    if (!handshake(e) || !a730_first_cp(e) || !alive(e)) return a->fault;
+    // KGSL adreno_gen7_gmu.c:618-635,2349-2355. Release oob_gpu as
+    // soon as the first fence drains. No indefinite boost until D0Exit.
+    if (!wr(e,GEN7_GMU_HOST2GMU_INTR_SET,1u<<31)) return a->fault;
+    flush_io();
+    if (!gmu_quiet(e)) return a->fault;
     a->phase = COMPLETE;
     return PASS;
 }

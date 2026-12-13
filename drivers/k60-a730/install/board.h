@@ -8,3 +8,4 @@ int A730ExactResources(const struct a730_span *,unsigned);
 NTSTATUS K60StartBoard(WDFDEVICE,struct k60_session **,struct k60_status *,
                        const struct a730_blob *);
 NTSTATUS K60StopBoard(struct k60_session **);
+int K60BoardCurrent(struct k60_session *);

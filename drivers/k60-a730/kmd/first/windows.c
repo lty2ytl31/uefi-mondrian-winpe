@@ -5,7 +5,6 @@
 // exact resource check and never fabricates a Dxgkrnl handle or vtable.
 #include "windows.h"
 #include "power_table.h"
-#include "PongAdrenoCpProfile.h"
 
 enum { CORE_REG, GMU_REG, RSCC_REG, PDC_REG, SMMU_REG, WINDOWS };
 static const struct a730_span spaces[WINDOWS] = {
@@ -301,14 +300,4 @@ NTSTATUS A730ColdStart(struct a730_windows *w, const struct a730_board *board,
     const struct k60_supply *supply, const struct a730_blob images[IMAGE_COUNT], uint32_t seq)
 {
     return start(w,NULL,supply,board,images,seq);
-}
-
-// KGSL 9ae3998 adreno_gen7_gmu.c:618-635. Only release a confirmed
-// hold on a healthy running GMU. The reset barrier remains mandatory.
-int A730DropHold(struct a730_windows *w)
-{
-    if (!w || w->released || w->attempt.phase != COMPLETE || !check(w)) return 0;
-    if (!write_word(w,ADRENO,4*GEN7_GMU_HOST2GMU_INTR_SET,1u<<31)) return 0;
-    __asm__ volatile("dsb sy" ::: "memory");
-    return 1;
 }

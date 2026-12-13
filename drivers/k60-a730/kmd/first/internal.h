@@ -17,11 +17,6 @@ static inline int stop(struct engine *e, enum a730_failure f)
     if (e->a->fault == PASS) e->a->fault = f;
     return 0;
 }
-static inline int alive(struct engine *e)
-{
-    if (e->a->fault) return 0;
-    return e->io->healthy(e->io->cookie) || stop(e, HW_FAULT);
-}
 static inline int tick(struct engine *e)
 {
     uint64_t t;
@@ -68,6 +63,31 @@ static inline int expect(struct engine *e, uint32_t index, uint32_t mask, uint32
 {
     uint32_t value;
     return rd(e,index,&value) && ((value & mask) == wanted || stop(e, BUSY));
+}
+// KGSL 9ae3998 kgsl_gmu_core.h:132-140 and adreno_hfi.h:42-48.
+// Poll the raw status with host delivery masked. Do not acknowledge a
+// watchdog, AHB/fence error or CM3 fault as an ordinary HFI reply.
+static inline int gmu_quiet(struct engine *e)
+{
+    uint32_t ao, hfi;
+    if (!rd(e,GEN7_GMU_AO_HOST_INTERRUPT_STATUS,&ao) ||
+        !rd(e,GEN7_GMU_GMU2HOST_INTR_INFO,&hfi)) return 0;
+    return (!(ao & 0x29) && !(hfi & (1u<<15))) || stop(e,HW_FAULT);
+}
+static inline int alive(struct engine *e)
+{
+    if (e->a->fault) return 0;
+    if (!e->io->healthy(e->io->cookie)) return stop(e,HW_FAULT);
+    if (!gmu_quiet(e)) return 0;
+    if (e->a->phase >= CONFIG) {
+        // Loss of GX or the firmware link makes CP reads unreliable.
+        uint32_t fw, hfi, gx;
+        if (!rd(e,GEN7_GMU_CM3_FW_INIT_RESULT,&fw) ||
+            !rd(e,GEN7_GMU_HFI_CTRL_STATUS,&hfi) ||
+            !rd(e,GEN7_GMU_GFX_PWR_CLK_STATUS,&gx)) return 0;
+        if ((fw&0xfff)!=0x100 || !(hfi&1) || (gx&3)) return stop(e,HW_FAULT);
+    }
+    return 1;
 }
 #define LENGTH(a) (sizeof(a)/sizeof((a)[0]))
 int a730_first_cp(struct engine *e);
