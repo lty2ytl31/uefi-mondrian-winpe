@@ -10,13 +10,14 @@
 
 - 用户在设备管理器确认“未知设备”的硬件 ID 含 `K60G0730`，对应
   `\_SB.GPU0` 的 Adreno 730v3。照片中有八个处理器条目。
-  [图形移植](drivers/k60-a730/README.md)在 `feat/k60-a730-winpe-port` 分支。
-  Direct3D、Vulkan、OpenGL 的 ARM64 组件和部分内核静态库已离线构建，
-  仍缺完整的 WDDM 内核驱动。没有验证真机渲染或桌面加速。
-  此次没有改动已刷入的固件、PE 和 U 盘。
+  [用户态图形组件](drivers/k60-a730/README.md)的首版在 `feat/k60-a730-winpe-port`。
+  后续分支 `feat/k60-a730-first-submit` 增加了[首次提交的内核库和实验固件](drivers/k60-a730/FIRST-SUBMIT.md)。
+  48 组 ARM64 模拟场景已验证，实机尚缺板级电源、SMMU、PAS13 与复位服务。
+  没有可安装的 WDDM 驱动或实机图形加速结果。用户指定仅做电脑端移植，
+  本轮没有启动手机或改动已刷入的固件、PE 和 U 盘。
 - 当前 `boot_b` 为八核 [16 GB 预留区兼容修订版](docs/K60-WINPE.md#k60-预留区兼容修订版)
   `e449815`。发送、写入和一次正常重启均返回 `OKAY`。写入前后均为 B 槽，
-  重试次数从 5 恢复到 7，成功标志仍为 `no`。7 是重启前的值，后续需重新查询。
+  重试次数从 5 恢复到 7，成功标志仍为 `no`。7 是重启前的值，后续只读查询为 6。
   实机显示 `DDR 16 GiB, 15078 MiB mapped, ABL 6, code 1` 和
   `DDR markers: trust-ui 1, ramoops 1`，6 个 UFS LUN 的 GPT 校验均通过。
   [原版 PE 已进入桌面](docs/K60-WINPE.md#修订版在原版-pe-中的内存读数)。

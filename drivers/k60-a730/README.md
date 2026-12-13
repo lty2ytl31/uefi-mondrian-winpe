@@ -4,6 +4,10 @@
 `ACPI\K60G0730`。这是项目给 Adreno 730v3 取的设备 ID。设备管理器中的黄色感叹号
 表示设备仍有问题。仅凭名称无法确定具体问题码。本轮没有写手机、PE 或 U 盘。
 
+**2026-12-13 更新**　[首次命令提交与复现步骤](FIRST-SUBMIT.md)记录新版
+`k60-first-submit.lib`、两套可选 UEFI 配置和 48 组 ARM64 模拟测试。
+实际 GPU 供电、固件认证和写回尚未验证。下表中的用户态组件仍需可工作的 WDDM 后端。
+
 ## 各条路径能做到哪一步
 
 | 路径 | 已构建的 ARM64 文件 | 当前可验证的范围 |
@@ -13,7 +17,8 @@
 | Direct3D 11、12 | `k60_d3d11umd.dll`、`k60_d3d12umd.dll` | DXVK 和 vkd3d-proton 的 WDDM 桥。未就绪、错误 API 和其他设备的应答会让 `OpenAdapter10_2` 和 `OpenAdapter12` 返回不支持 |
 | 旧版应用 | `compat/` 下的 D3D8、D3D9、D3D10Core、D3D11、DXGI | 独立的 DXVK 应用兼容库。需单独的 Vulkan 加载与设备发现环境。尚未在 PE 加载 |
 | 内核 | `kernel/k60-a730.lib` | WDK 静态库，含资源检查、固件解析、冷启动内存准备、供电与带宽表生成、HFI 启动消息和部分只读查询。没有可安装的显示微型端口驱动 |
-| 固件 | `acpi/GpuResources.asl` | 独立候选表，仅离线编译和求值。没有链接到启动镜像，不能与原 GPU 表一起加载 |
+| 内核冷启动 | `kernel/k60-first-submit.lib` | 新开发包内的 WDK 静态库，覆盖独立页表、GMU 握手、认证调用、CP 首次提交和写回检查。板级服务尚未接入 |
+| 固件 | `acpi/GpuResources.asl` | 只链接到单独的资源实验镜像。它和原 GPU 表互斥。手机仍使用原表 |
 
 版本号来自源码和清单。它们不能证明支持某个 Vulkan 版本、Direct3D 功能级别或
 OpenGL 扩展集。本轮只编译原生 ARM64。没有构建 x86、x64 或 ARM64X 版本。
@@ -99,16 +104,16 @@ OpenGL 扩展集。本轮只编译原生 ARM64。没有构建 x86、x64 或 ARM6
 
 `a730_prepare_boot` 要求冷启动和空队列。`a730_advance_boot` 在收到平台的 HFI
 就绪事件后逐条排队。每次仅允许一条待确认命令，检查回显头、序号、错误码和时间。
-最后一条 START 还要求平台确认已经获得 GPU 控制权。实机的中断、通知、控制权
-请求和故障恢复未接入。收到五次模拟应答也不会设置 WDDM 设备就绪标志。
+最后一条 START 还要求平台确认已经获得 GPU 控制权。新版加入寄存器轮询与控制权请求，
+中断和故障恢复仍待实现。收到五次模拟应答也不会设置 WDDM 设备就绪标志。
 
 ## 内核尚缺的部分
 
 按 [微软 WDDM 架构](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/windows-vista-and-later-display-driver-model-architecture)
 和 [StartDevice 接口](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/dispmprt/nc-dispmprt-dxgkddi_start_device)，
-仍需实现设备启动和撤销、时钟与供电、SMMU 隔离和故障处理、受信任的 ZAP 加载、
-GMU 启动与握手、缓冲区和上下文、命令提交、同步、抢占与超时恢复。
-内核库没有 `DriverEntry`、`.sys`、INF 或签名。没有映射物理寄存器或写设备。
+仍需对接设备启动和撤销、实机供电与时钟、SMMU 资源分配、可信 PAS13 服务、
+应用缓冲区和上下文、调度与同步、抢占和超时恢复。新版固定提交只供内核自检。
+内核库没有 `DriverEntry`、`.sys`、驱动 INF 或签名。没有映射实机寄存器或写设备。
 当前代码不会把测试里的就绪标志传给真实设备。
 
 先在可恢复的实机环境验证离屏提交和读回，再核实 Direct3D、Vulkan、OpenGL 各自的
@@ -165,7 +170,7 @@ python3 "$d/tests/imports.py" "$work" --graphics --compat | tee "$work/logs/impo
 可选变量 `K60_DSDT` 指向已编译的八核 DSDT。完整仓库中可用
 `python3 "$d/bundle.py" "$work"` 打包已验证的产物和源码。
 
-## 本轮记录
+## 首版组件的离线验证
 
 - 使用原版 WIM 和单独的应用兼容目录，11 个 ARM64 程序或动态库共 1,960 个导入项
   都找到目标导出，另核对 14 个通过名称查询的 D3DKMT 函数。API 集按该版系统的

@@ -1108,3 +1108,19 @@ DDR markers: trust-ui 1, ramoops 1
 没有安装驱动、重新打包 PE、写入手机分区或更新 U 盘。
 本地产物位于 `out/winpe-performance/k60-a730/`，上游源代码、第三方微码和
 Windows 组件均未提交到 Git。
+
+## Adreno 730 首次命令提交的电脑端验证
+
+2026-12-13，分支 `feat/k60-a730-first-submit` 继续移植 ARM64 内核代码。
+[设计、源码依据及复现步骤](../drivers/k60-a730/FIRST-SUBMIT.md)包括高通 KGSL、
+社区 Adreno 740 WDDM 驱动和 SM8475 冷启动资料。开发包位于
+`out/winpe-performance/k60-a730/bringup/K60-A730-first-submit-development.zip`。
+
+实验库在电脑上走通了固件检查、GMU 握手、两套页表、认证调用及三次命令提交。
+48 组模拟测试包含 2 条成功路径和 46 条异常路径。原版 PE 的内核文件可解析
+12 项静态导入。实际认证和写回由模拟器代答，未验证实机 GPU。
+
+两套单独构建的固件各通过 35 组 DDR 检查。只读预检版沿用原表，
+资源版只替换静态 GPU SSDT，并在完整内存布局和两个保留区检查通过后，
+按需发布 7 条供电记录。6 种模拟采集异常均未发布电源表。两版均未上机。
+现有 `boot_b` 和 PE 保持原样。实机仍需板级服务、完整 WDDM 接入和图形输出验证。
