@@ -20,20 +20,21 @@ for f in ['a730_sqe.fw','gmu_gen70000.bin','a730_zap.mdt','a730_zap.b00','a730_z
     print('{'+','.join(map(str,pins[f]))+'},')
 print('};')
 PY
-sources=(firmware.c transport.c gmu.c hfi.c handshake.c wddm.c)
+power=power.c
+sources=()
 vendor="$work/dist/sm8475"
 target="$lib/k60-a730.lib"
 if [[ ${2:-} == --first ]]; then
     python3 first/inputs.py "$vendor" "$out"
+    power=first/power_table.c
     sources+=(first/engine.c first/cp.c "$out/PongAdrenoClocks.c" "$out/PongAdrenoZap.c")
-    sources+=(first/power_table.c first/windows.c first/smmu.c "$out"/ArmSmmu4K{,Context,Program,Audit,Streams}.c)
+    sources+=(first/windows.c first/smmu.c "$out"/ArmSmmu4K{,Context,Program,Audit,Streams}.c)
     target="$lib/k60-first-submit.lib"
 elif [[ $# != 1 ]]; then
     echo "usage: bash kmd/build.sh WORK [--first]" >&2
     exit 2
-else
-    sources=(firmware.c transport.c gmu.c hfi.c power.c handshake.c wddm.c)
 fi
+sources=(firmware.c transport.c gmu.c hfi.c "$power" handshake.c wddm.c "${sources[@]}")
 objects=()
 for src in "${sources[@]}"; do
     f=$(basename "$src" .c)
