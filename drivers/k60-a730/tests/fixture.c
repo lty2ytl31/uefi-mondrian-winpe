@@ -2,7 +2,27 @@
 // Test-only WDK and D3DKMT fixtures. Linked only into the offline emulator.
 #include "../kmd/wddm.h"
 #include "../kmd/gmu.h"
+#include "../kmd/power.h"
 #include "../adapter.h"
+
+_Static_assert(sizeof(struct a730_boot) <= 4096, "test page holds boot state");
+__declspec(dllexport) unsigned fixture_boot(struct a730_boot *b, uint32_t *page,
+                                            uint32_t chip, const uint8_t *db, size_t size)
+{
+    struct a730_hfi q;
+    if (!a730_hfi_init(&q, page, A730_HFI_BYTES, 0x60002000)) return 0;
+    return a730_prepare_boot(b, &q, chip, db, size);
+}
+
+__declspec(dllexport) unsigned fixture_step(struct a730_boot *b, unsigned ev, uint64_t now)
+{
+    return a730_advance_boot(b, (enum a730_event)ev, now);
+}
+
+__declspec(dllexport) unsigned fixture_reason(const struct a730_boot *b)
+{
+    return b->reason;
+}
 
 static NTSTATUS APIENTRY device_info(HANDLE arg, PDXGK_DEVICE_INFO info)
 {
