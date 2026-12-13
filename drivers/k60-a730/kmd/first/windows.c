@@ -1,15 +1,33 @@
 // SPDX-License-Identifier: MIT
 // WDK 10.0.28000.0 dispmprt.h:1850-1861,1907-1914. SharkyWoA Adreno740-KMD
 // 81469ff ddi.c:247-279 and hw.c:2917-2959 inspire the adapter lifetime.
-// Only DxgkCbMapMemory of verified translated GPU resources is allowed here.
+// Map only translated GPU resources. The KMDF entry runs after a separate
+// exact resource check and never fabricates a Dxgkrnl handle or vtable.
 #include "windows.h"
 #include "power_table.h"
+#include "PongAdrenoCpProfile.h"
 
 enum { CORE_REG, GMU_REG, RSCC_REG, PDC_REG, SMMU_REG, WINDOWS };
 static const struct a730_span spaces[WINDOWS] = {
     {0x03d00000,0x40000}, {0x03d68000,0x37000}, {0x03d50000,0x10000},
     {0x0b290000,0x10000}, {0x03da0000,0x40000}
 };
+// GpuResources.asl. The AO and CX debug reservations are required but
+// unused. The Gen7 GMU register offsets accessed here lie inside GMU_REG.
+int A730ExactResources(const struct a730_span *mem,unsigned count)
+{
+    static const struct a730_span other[] = {{0x03d40000,0x10000},{0x03d61000,0x800}};
+    if (!mem || count != WINDOWS + RTL_NUMBER_OF(other)) return 0;
+    for (unsigned j=0;j<count;j++) {
+        const struct a730_span *s = j < WINDOWS ? &spaces[j] : &other[j-WINDOWS];
+        unsigned hits = 0;
+        for (unsigned i=0;i<count;i++)
+            hits += s->start == mem[i].start && s->size == mem[i].size;
+        if (hits != 1) return 0;
+    }
+    return 1;
+}
+static int exclusive(void *cookie);
 static int gcc_offset(uint32_t at)
 {
     return at == 0x62000 || at == 0x81004 || at == 0x81010 || at == 0x81018;
@@ -29,6 +47,7 @@ static volatile ULONG *location(struct a730_windows *w, enum a730_window area, u
 static int read_word(void *cookie, enum a730_window area, uint32_t off, uint32_t *v)
 {
     struct a730_windows *w = cookie;
+    if (!exclusive(w)) return 0;
     if (area == GCC_CTRL) return gcc_offset(off) && w->board->gcc_read(w->board->cookie,off,v);
     volatile ULONG *addr = location(w,area,off);
     if (!addr) return 0;
@@ -38,6 +57,7 @@ static int read_word(void *cookie, enum a730_window area, uint32_t off, uint32_t
 static int write_word(void *cookie, enum a730_window area, uint32_t off, uint32_t value)
 {
     struct a730_windows *w = cookie;
+    if (!exclusive(w)) return 0;
     if (area == GCC_CTRL) return gcc_offset(off) && w->board->gcc_write(w->board->cookie,off,value);
     volatile ULONG *addr = location(w,area,off);
     if (!addr) return 0;
@@ -49,28 +69,28 @@ static int write_word(void *cookie, enum a730_window area, uint32_t off, uint32_
 static int read_s(void *cookie, size_t at, uint32_t *v)
 {
     struct a730_windows *w = cookie;
-    if ((at & 3) || at > 0x3fffc) return 1;
+    if (!exclusive(w) || (at & 3) || at > 0x3fffc) return 1;
     *v = READ_REGISTER_ULONG((volatile ULONG *)((UCHAR *)w->map[SMMU_REG]+at));
     return 0;
 }
 static int read64_s(void *cookie, size_t at, uint64_t *v)
 {
     struct a730_windows *w = cookie;
-    if ((at & 7) || at > 0x3fff8) return 1;
+    if (!exclusive(w) || (at & 7) || at > 0x3fff8) return 1;
     *v = READ_REGISTER_ULONG64((volatile ULONG64 *)((UCHAR *)w->map[SMMU_REG]+at));
     return 0;
 }
 static int write_s(void *cookie, size_t at, uint32_t value)
 {
     struct a730_windows *w = cookie;
-    if ((at & 3) || at < 0x800 || at > 0x3fffc) return 1;
+    if (!exclusive(w) || (at & 3) || at < 0x800 || at > 0x3fffc) return 1;
     WRITE_REGISTER_ULONG((volatile ULONG *)((UCHAR *)w->map[SMMU_REG]+at),value);
     return 0;
 }
 static int write64_s(void *cookie, size_t at, uint64_t value)
 {
     struct a730_windows *w = cookie;
-    if ((at & 7) || at < 0x2000 || at > 0x3fff8) return 1;
+    if (!exclusive(w) || (at & 7) || at < 0x2000 || at > 0x3fff8) return 1;
     WRITE_REGISTER_ULONG64((volatile ULONG64 *)((UCHAR *)w->map[SMMU_REG]+at),value);
     return 0;
 }
@@ -150,12 +170,14 @@ static void release_nc(void *p, size_t n)
 NTSTATUS A730FirstRelease(struct a730_windows *w)
 {
     if (!w || !w->used || w->released) return STATUS_INVALID_DEVICE_STATE;
-    if (w->attempt.retain && !w->board->stopped(w->board->cookie))
+    if ((w->attempt.retain || w->power.writes) && !w->board->stopped(w->board->cookie))
         return STATUS_DEVICE_BUSY;
     for (unsigned i = WINDOWS; i-- > 0;) {
         if (!w->map[i]) continue;
-        NTSTATUS status = w->unmap(w->device,w->map[i]);
-        if (!NT_SUCCESS(status)) return status;
+        if (w->unmap) {
+            NTSTATUS status = w->unmap(w->device,w->map[i]);
+            if (!NT_SUCCESS(status)) return status;
+        } else MmUnmapIoSpace(w->map[i],spaces[i].size);
         w->map[i] = NULL;
     }
     release_nc((void *)w->config.metadata.cpu,4096);
@@ -171,9 +193,13 @@ static NTSTATUS prepare(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
         PHYSICAL_ADDRESS translated;
         translated.QuadPart = spaces[i].start;
         PVOID v = NULL;
-        NTSTATUS st = dx->DxgkCbMapMemory(dx->DeviceHandle,translated,(ULONG)spaces[i].size,
-                                         FALSE,FALSE,MmNonCached,&v);
-        if (!NT_SUCCESS(st)) return st;
+        if (dx) {
+            NTSTATUS st = dx->DxgkCbMapMemory(dx->DeviceHandle,translated,(ULONG)spaces[i].size,
+                                             FALSE,FALSE,MmNonCached,&v);
+            if (!NT_SUCCESS(st)) return st;
+        } else {
+            v = MmMapIoSpaceEx(translated,spaces[i].size,PAGE_READWRITE | PAGE_NOCACHE);
+        }
         if (!v) return STATUS_INVALID_ADDRESS;
         w->map[i] = v;
     }
@@ -202,24 +228,30 @@ static NTSTATUS prepare(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
 }
 #include "read_power.inc"
 
-NTSTATUS A730FirstStart(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
+static NTSTATUS start(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
+    const struct k60_supply *supply,
     const struct a730_board *board, const struct a730_blob images[IMAGE_COUNT],
     uint32_t seq)
 {
-    if (!w || w->used || !dx || !dx->DxgkCbMapMemory || !dx->DxgkCbUnmapMemory ||
+    if (!w || w->used || !images || !seq || seq == 0x07300302u || seq == ~0x07300302u ||
+        (dx ? (!dx->DxgkCbMapMemory || !dx->DxgkCbUnmapMemory) :
+              (!supply || !supply->read || !supply->write)) ||
         !board || !board->exclusive || !board->stopped || !board->gcc_read || !board->gcc_write ||
         !board->pas.platform_ready || !board->pas.publish || !board->pas.scm ||
         (board->pas.smccc_width != 32 && board->pas.smccc_width != 64) ||
         !board->reserved.cpu || board->reserved.bytes != 0x2000 ||
         board->reserved.physical != PongZapReservedPhysical ||
-        ((uintptr_t)board->reserved.cpu & 4095) || !seq) return STATUS_INVALID_PARAMETER;
+        ((uintptr_t)board->reserved.cpu & 4095)) return STATUS_INVALID_PARAMETER;
     RtlZeroMemory(w,sizeof(*w));
     w->used = 1;
     w->board = board;
-    w->device = dx->DeviceHandle;
-    w->unmap = dx->DxgkCbUnmapMemory;
-    NTSTATUS st = A730Resources(dx,&w->missing);
-    if (!NT_SUCCESS(st)) return st;
+    NTSTATUS st;
+    if (dx) {
+        w->device = dx->DeviceHandle;
+        w->unmap = dx->DxgkCbUnmapMemory;
+        st = A730Resources(dx,&w->missing);
+        if (!NT_SUCCESS(st)) return st;
+    }
     struct a730_fw fw;
     st = A730Firmware(images,&fw);
     if (!NT_SUCCESS(st)) return st;
@@ -229,6 +261,14 @@ NTSTATUS A730FirstStart(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
     if (!snap) return STATUS_INSUFFICIENT_RESOURCES;
     st = read_power(snap);
     if (NT_SUCCESS(st)) st = prepare(w,dx,images);
+    if (NT_SUCCESS(st) && supply) {
+        const struct k60_access bus = {board->cookie,board->exclusive,supply->read,
+                                       supply->write,time_us,delay_us};
+        enum k60_power_error rc = k60_power_on(&w->power,&bus,supply->limits,
+                                                snap->db,sizeof(snap->db));
+        if (rc != RAIL_OK)
+            st = rc == RAIL_TIMEOUT ? STATUS_IO_TIMEOUT : STATUS_DEVICE_HARDWARE_ERROR;
+    }
     if (NT_SUCCESS(st)) {
         const struct a730_io ops = {w,read_word,write_word,time_us,delay_us,
                                     exclusive,attach,check,authenticate};
@@ -243,9 +283,32 @@ NTSTATUS A730FirstStart(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
         }
     }
     ExFreePoolWithTag(snap,0x30333741);
-    if (!w->attempt.retain) {
+    if (!w->attempt.retain && !w->power.writes) {
         NTSTATUS release = A730FirstRelease(w);
         if (!NT_SUCCESS(release)) return release;
     }
     return st;
+}
+
+NTSTATUS A730FirstStart(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
+    const struct a730_board *board, const struct a730_blob images[IMAGE_COUNT], uint32_t seq)
+{
+    if (!dx) return STATUS_INVALID_PARAMETER;
+    return start(w,dx,NULL,board,images,seq);
+}
+
+NTSTATUS A730ColdStart(struct a730_windows *w, const struct a730_board *board,
+    const struct k60_supply *supply, const struct a730_blob images[IMAGE_COUNT], uint32_t seq)
+{
+    return start(w,NULL,supply,board,images,seq);
+}
+
+// KGSL 9ae3998 adreno_gen7_gmu.c:618-635. Only release a confirmed
+// hold on a healthy running GMU. The reset barrier remains mandatory.
+int A730DropHold(struct a730_windows *w)
+{
+    if (!w || w->released || w->attempt.phase != COMPLETE || !check(w)) return 0;
+    if (!write_word(w,ADRENO,4*GEN7_GMU_HOST2GMU_INTR_SET,1u<<31)) return 0;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 1;
 }
