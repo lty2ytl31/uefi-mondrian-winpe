@@ -4,7 +4,35 @@
 // Preserve just the seven validated AOP records, without other AOP data,
 // pointers, or a Windows mapping of the firmware-owned 128 KiB reservation.
 #include "power_table.h"
+#include "rails.h"
 #include "../power.c"
+
+// KGSL's fastest GMU entry is 500 MHz. Its vote pairs the CX index with
+// the matching MX index. Preserve existing clients without voting the
+// maximum of every rail. The RPMh owner also authenticates both addresses.
+int k60_plan_votes(const uint8_t *db, size_t n, const struct k60_limit *limits,
+                   struct k60_vote *out)
+{
+    struct a730_tables t;
+    struct resource_data r[COUNT];
+    if (!out || !limits || !a730_power_tables(0x07030002,db,n,&t) ||
+        !decode(db,r) || !trim(&r[MX]) || !trim(&r[CX])) return 0;
+    const uint32_t gmuvote = t.perf[54];
+    struct k60_vote pair[2];
+    for (unsigned i = 0; i < K60_RAILS; ++i) {
+        const struct resource_data *rail = &r[i == K60_MX ? MX : CX];
+        const struct k60_limit *limit = &limits[i];
+        unsigned index = (gmuvote >> (i == K60_MX ? 8 : 0)) & 255;
+        if (index < limit->floor) index = limit->floor;
+        if (!index || index > limit->ceiling || limit->ceiling >= 16 ||
+            limit->ceiling >= rail->len/2 || rail->address != limit->address ||
+            u16(rail->data + index*2) < (gmuvote >> 16)) return 0;
+        pair[i] = (struct k60_vote){rail->address,index};
+    }
+    out[0] = pair[0];
+    out[1] = pair[1];
+    return 1;
+}
 
 enum { BODY = 48, RECORDS = 144, AUX = 144+24*7 };
 static const uint8_t identity[36] = {
