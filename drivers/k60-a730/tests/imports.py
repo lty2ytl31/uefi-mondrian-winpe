@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Audit static imports and the WDDM dispatch names against extracted WinPE files."""
+from functools import cache
+from pathlib import Path
+import re
+import struct
+import sys
+import pefile
+
+work = Path(sys.argv[1])
+libs = {p.name.lower():p for p in (work/'pe').glob('*') if p.is_file()}
+
+def read(p):
+    pe = pefile.PE(str(p), fast_load=True)
+    if pe.FILE_HEADER.Machine != 0xaa64:
+        raise ValueError(f'{p.name} is not ARM64')
+    return pe
+
+def schema():
+    pe = read(libs['apisetschema.dll'])
+    data = next(s for s in pe.sections if s.Name.startswith(b'.apiset')).get_data()
+    version, size, _, n, start, _, _ = struct.unpack_from('<7I', data)
+    if version != 6 or size > len(data):
+        raise ValueError('unsupported API set schema')
+    def text(pos,length):
+        return data[pos:pos+length].decode('utf-16-le').lower()
+    result = {}
+    for i in range(n):
+        _, p, l, hashed, vp, count = struct.unpack_from('<6I', data, start + 24*i)
+        for j in range(count):
+            _, _, alias, v, length = struct.unpack_from('<5I', data, vp+20*j)
+            if not alias and length:
+                result[text(p,l)+'.dll'] = text(v,length)
+    return result
+
+api = schema()
+
+@cache
+def exports(dll):
+    f = read(libs[dll])
+    f.parse_data_directories(directories=[0])
+    table = {}
+    for s in f.DIRECTORY_ENTRY_EXPORT.symbols:
+        if not s.address: continue
+        table['#'+str(s.ordinal)] = s.forwarder
+        if s.name: table[s.name.decode()] = s.forwarder
+    return table
+
+def resolve(dll, name):
+    for _ in range(12):
+        dll = dll.lower()
+        if not dll.endswith('.dll'): dll += '.dll'
+        dll = api.get(dll, dll)
+        if dll not in libs: return dll+' (need DLL)'
+        if name not in exports(dll): return dll+'!'+name+' (missing)'
+        target = exports(dll)[name]
+        if not target: return None
+        dll, name = target.decode().rsplit('.',1)
+    return 'forwarder loop'
+
+bad = set()
+for filename in ('vulkan_freedreno.dll','k60-check.exe'):
+    pe = read(work/'artifacts'/filename)
+    pe.parse_data_directories(directories=[1,13])
+    imports = [(imp.dll.decode(), s.name.decode() if s.name else '#'+str(s.ordinal))
+               for kind in ['DIRECTORY_ENTRY_IMPORT','DIRECTORY_ENTRY_DELAY_IMPORT']
+               for imp in getattr(pe,kind,[]) for s in imp.imports]
+    errors = [resolve(dll,name) for dll,name in imports]
+    print(filename, 'resolved', errors.count(None), 'of', len(errors), 'static/delay imports')
+    bad.update(filter(bool,errors))
+source = work/'src/mesa/src/freedreno/drm/wddm'
+calls = set(re.findall(r'"(D3DKMT\w+)"', (source/'fd_wddm.c').read_text() +
+                       (source/'query.inc').read_text()))
+if not calls: raise ValueError('D3DKMT call sites not found')
+functions = [resolve('gdi32.dll', name) for name in calls]
+print('GDI32 D3DKMT resolved', functions.count(None), 'of',len(calls))
+bad.update(filter(bool,functions))
+if bad: sys.exit('\n'.join(sorted(bad)))
+print('Import check only. Runtime behavior depends on WinPE and the active WDDM driver.')
