@@ -12,6 +12,8 @@
   `\_SB.GPU0` 的 Adreno 730v3。照片中有八个处理器条目。
   [用户态图形组件](drivers/k60-a730/README.md)的首版在 `feat/k60-a730-winpe-port`。
   后续分支 `feat/k60-a730-first-submit` 增加了[首次提交的内核库和实验固件](drivers/k60-a730/FIRST-SUBMIT.md)。
+  `feat/k60-a730-portable` 将检测、校验和组件导出封装为[单个 ARM64 EXE](drivers/k60-a730/README.md#单文件图形工具)，
+  位置为 `out/winpe-performance/k60-a730/K60-Adreno730-ARM64.exe`，仅在电脑端测试。
   48 组 ARM64 模拟场景已验证，实机尚缺板级电源、SMMU、PAS13 与复位服务。
   没有可安装的 WDDM 驱动或实机图形加速结果。用户指定仅做电脑端移植，
   本轮没有启动手机或改动已刷入的固件、PE 和 U 盘。
