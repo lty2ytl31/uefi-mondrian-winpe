@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: MIT
+// Offline WDK callbacks. Never linked into either kernel library.
+#include "../kmd/first/windows.h"
+
+struct fixture {
+    unsigned mode, stopped, maps, unmaps, published, calls, gcc[4];
+    struct a730_windows w;
+    struct a730_board board;
+    DXGKRNL_INTERFACE dx;
+    union { CM_RESOURCE_LIST list; unsigned char buf[1024]; } resources;
+};
+_Static_assert(sizeof(struct fixture) <= 65536, "fixture storage");
+
+static NTSTATUS APIENTRY info(HANDLE h, PDXGK_DEVICE_INFO i)
+{
+    i->TranslatedResourceList = &((struct fixture *)h)->resources.list;
+    return STATUS_SUCCESS;
+}
+
+static const unsigned maps[][2] = {
+    {0x3d00000,0x40000}, {0x3d68000,0x37000}, {0x3d50000,0x10000},
+    {0xb290000,0x10000}, {0x3da0000,0x40000}
+};
+static NTSTATUS APIENTRY map(HANDLE h, PHYSICAL_ADDRESS a, ULONG n, BOOLEAN io,
+                            BOOLEAN user, MEMORY_CACHING_TYPE cache, PVOID *out)
+{
+    struct fixture *f = h;
+    if (io || user || cache != MmNonCached || f->maps >= 5 ||
+        a.QuadPart != maps[f->maps][0] || n != maps[f->maps][1] ||
+        (f->mode == 4 && f->maps == 3)) return STATUS_INVALID_PARAMETER;
+    *out = (void *)(uintptr_t)a.QuadPart;
+    f->maps++;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY unmap(HANDLE h, PVOID ptr)
+{
+    struct fixture *f = h;
+    if (f->unmaps >= f->maps ||
+        (uintptr_t)ptr != maps[f->maps - f->unmaps - 1][0]) return STATUS_INVALID_PARAMETER;
+    f->unmaps++;
+    return STATUS_SUCCESS;
+}
+static int exclusive(void *h) { return ((struct fixture *)h)->mode != 2; }
+static int stopped(void *h) { return ((struct fixture *)h)->stopped; }
+static int ready(void *h) { return ((struct fixture *)h)->mode == 3; }
+static int publish(void *h, const PongZapMemory *mem, size_t len)
+{
+    struct fixture *f = h;
+    if (!len || len > mem->bytes) return 1;
+    if (!f->published && mem->cpu != f->w.config.metadata.cpu) return 1;
+    if (f->published && (mem->cpu != f->board.reserved.cpu ||
+                         f->calls != 2 || len < 2236)) return 1;
+    f->published++;
+    return 0;
+}
+static int scm(void *h, uint32_t fn, uint32_t info, const uint64_t a[3],
+               int32_t *transport, int64_t *status)
+{
+    struct fixture *f = h;
+    const uint32_t width = f->board.pas.smccc_width == 64 ? 0x40000000 : 0;
+    if (a[0] != 13 || f->w.attempt.wptr != 10 || f->w.attempt.rptr != 10) return 1;
+    if (!f->calls && (fn != (width|0x2000201) || info != 130 || f->published != 1 ||
+                      a[1] != f->w.config.metadata.physical || a[2])) return 1;
+    if (f->calls == 1 && (fn != (width|0x2000202) || info != 3 ||
+                          a[1] != 0x8b91a000ULL || a[2] != 4096)) return 1;
+    if (f->calls == 2 && (fn != (width|0x2000205) || info != 1 ||
+                          f->published != 2 || a[1] || a[2])) return 1;
+    if (f->calls >= 3) return 1;
+    f->calls++;
+    *transport = f->mode == 7 ? -1 : 0;
+    *status = f->mode == 6 && f->calls == 3 ? -1 : 0;
+    return 0;
+}
+static uint32_t *gcc(void *h, uint32_t off)
+{
+    const unsigned reg[] = {0x62000,0x81004,0x81010,0x81018};
+    for (unsigned i = 0; i < 4; i++)
+        if (off == reg[i]) return &((struct fixture *)h)->gcc[i];
+    return NULL;
+}
+static int get(void *h, uint32_t off, uint32_t *v)
+{
+    uint32_t *p = gcc(h,off);
+    if (!p) return 0;
+    *v = *p;
+    return 1;
+}
+static int put(void *h, uint32_t off, uint32_t v)
+{
+    uint32_t *p = gcc(h,off);
+    if (!p) return 0;
+    *p = v;
+    return 1;
+}
+
+__declspec(dllexport) NTSTATUS start(struct fixture *f, unsigned mode,
+    const struct a730_blob *blobs, const uint8_t *db, uint8_t *zap, unsigned seq)
+{
+    f->mode = mode;
+    f->gcc[1] = 1;
+    f->board = (struct a730_board){
+        f,exclusive,stopped,get,put,{0,1,2,3,4,5},1,
+        {f,mode == 8 ? 32 : 64,ready,publish,scm},{zap,0x8b91a000ULL,8192}
+    };
+    if (mode == 5) f->board.slots[5] = 0;
+    f->dx.DeviceHandle = f;
+    f->dx.DxgkCbGetDeviceInformation = info;
+    f->dx.DxgkCbMapMemory = map;
+    f->dx.DxgkCbUnmapMemory = unmap;
+    f->resources.list.Count = 1;
+    CM_PARTIAL_RESOURCE_LIST *p = &f->resources.list.List[0].PartialResourceList;
+    const unsigned spans[][2] = {
+        {0x03d00000,0x40000}, {0x03d9e000,0x1000}, {0x03d61000,0x800},
+        {0x03d68000,0x37000}, {0x03d50000,0x10000}, {0x0b290000,0x10000},
+        {0x03da0000,0x40000}, {0x03d40000,0x10000}
+    };
+    for (unsigned i = 0; i < (mode == 1 ? 3u : 8u); ++i) {
+        CM_PARTIAL_RESOURCE_DESCRIPTOR *r = &p->PartialDescriptors[p->Count++];
+        r->Type = CmResourceTypeMemory;
+        r->u.Memory.Start.QuadPart = spans[i][0];
+        r->u.Memory.Length = spans[i][1];
+    }
+    for (unsigned i = 0; i < (mode == 1 ? 1u : 3u); ++i) {
+        CM_PARTIAL_RESOURCE_DESCRIPTOR *r = &p->PartialDescriptors[p->Count++];
+        r->Type = CmResourceTypeInterrupt;
+        r->u.Interrupt.Vector = 80+i;
+    }
+    return A730FirstStart(&f->w,&f->dx,&f->board,blobs,db,A730_DB_BYTES,seq);
+}
+
+__declspec(dllexport) NTSTATUS repeat(struct fixture *f, const struct a730_blob *blobs,
+                                     const uint8_t *db)
+{
+    return A730FirstStart(&f->w,&f->dx,&f->board,blobs,db,A730_DB_BYTES,2);
+}
+__declspec(dllexport) NTSTATUS release(struct fixture *f, unsigned reset)
+{
+    f->stopped = reset;
+    return A730FirstRelease(&f->w);
+}
+__declspec(dllexport) void report(const struct fixture *f, unsigned *dst)
+{
+    const struct a730_attempt *a = &f->w.attempt;
+    const unsigned values[] = {
+        a->phase,a->fault,a->retain,a->writes,a->reg,a->observed,a->clock_phase,
+        a->accepted,a->wptr,a->rptr,a->scratch,a->fence,f->w.missing,
+        f->w.mmu.last,f->w.mmu.active,f->w.auth.ready,f->w.auth.poisoned,
+        f->w.zap.phase,f->maps,f->unmaps,f->published,f->calls,f->w.released
+    };
+    RtlCopyMemory(dst,values,sizeof(values));
+}

@@ -6,69 +6,11 @@ from boot import check_boot
 from pathlib import Path
 from struct import pack, unpack
 import sys
-import pefile
-from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE
-from unicorn.arm64_const import UC_ARM64_REG_X0 as X0, UC_ARM64_REG_LR as LR
-from unicorn.arm64_const import UC_ARM64_REG_PC as PC, UC_ARM64_REG_SP as SP
+from arm64 import Arm64, X0, base, UC_HOOK_CODE
 
 work = Path(sys.argv[1])
 if not __debug__:
     sys.exit("assertions must be enabled")
-base = 0x2000000
-stop = base + 0x1fff00
-
-class Arm64:
-    def __init__(self, file):
-        image = pefile.PE(str(file), fast_load=True)
-        image.parse_data_directories(directories=[0, 1])
-        assert image.FILE_HEADER.Machine == 0xaa64
-        self.exports = {i.name.decode(): image.OPTIONAL_HEADER.ImageBase + i.address
-                        for i in image.DIRECTORY_ENTRY_EXPORT.symbols}
-        u = self.u = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
-        u.mem_map(image.OPTIONAL_HEADER.ImageBase, image.OPTIONAL_HEADER.SizeOfImage)
-        u.mem_write(image.OPTIONAL_HEADER.ImageBase, bytes(image.get_memory_mapped_image()))
-        u.mem_map(base, 0x200000)
-        self.calls = {}
-        for dll in image.DIRECTORY_ENTRY_IMPORT:
-            for f in dll.imports:
-                addr = base + 0x100000 + 4 * len(self.calls)
-                self.calls[addr] = f.name.decode()
-                u.mem_write(f.address, pack('<Q', addr))
-                u.mem_write(addr, pack('<I', 0xd65f03c0))  # ret
-        u.hook_add(UC_HOOK_CODE, self.external, begin=base+0x100000, end=base+0x110000)
-
-    def external(self, u, addr, size, _):
-        name = self.calls[addr]
-        a, b, n, d, e, f, g = [u.reg_read(X0+i) for i in range(7)]
-        if name == "memset":
-            u.mem_write(a, bytes([b & 255])*n)
-            ret = a
-        elif name == "memcpy":
-            u.mem_write(a, bytes(u.mem_read(b, n)))
-            ret = a
-        elif name == "BCryptHash":
-            assert not b and not n and g == 32 and e <= 1024*1024
-            u.mem_write(f, hashlib.sha256(u.mem_read(d, e)).digest())
-            ret = 0
-        elif name == "RtlCompareMemory":
-            ret = n if u.mem_read(a, n) == u.mem_read(b, n) else 0
-        elif name == "strcmp":
-            def string(p):
-                return bytes(u.mem_read(p, 128)).split(b'\0', 1)[0]
-            ret = (string(a) > string(b)) - (string(a) < string(b))
-        else:
-            raise RuntimeError(f"unimplemented OS call {name}")
-        u.reg_write(X0, ret)
-
-    def call(self, name, *args):
-        u = self.u
-        for i, v in enumerate(args):
-            u.reg_write(X0 + i, v)
-        u.reg_write(SP, stop - 4096)
-        u.reg_write(LR, stop)
-        u.emu_start(self.exports[name], stop, count=4000000)
-        assert u.reg_read(PC) == stop
-        return u.reg_read(X0)
 
 icd = Arm64(work/'artifacts/vulkan_freedreno.dll')
 negotiate = 'vk_icdNegotiateLoaderICDInterfaceVersion'
