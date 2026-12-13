@@ -17,6 +17,7 @@ pins = {
 }
 if __name__ == '__main__':
     dest = Path(sys.argv[1])
+    out = Path(sys.argv[2])
     dest.mkdir(parents=True, exist_ok=True)
     for name, expected in pins.items():
         target = dest / name
@@ -29,3 +30,14 @@ if __name__ == '__main__':
             sys.exit(f'Unexpected content for {name}')
         if not target.is_file():
             target.write_bytes(data)
+        if name == 'PongAdrenoZap.h':
+            # The MS ABI gives a plain enum a signed int type. Comparing
+            # 0x8b91a000 with uint64_t would sign-extend the board address.
+            enum = b'PongZapReservedPhysical=0x8b91a000,'
+            if data.count(enum) != 1:
+                sys.exit('unexpected PAS header')
+            data = data.replace(enum, b'')
+            data = data.replace(b'#include <stdint.h>', b'#include <stdint.h>\n'
+                b'/* ARM64 Windows: use a physical address, not a signed enum. */\n'
+                b'#define PongZapReservedPhysical UINT64_C(0x8b91a000)')
+        (out / name).write_bytes(data)
