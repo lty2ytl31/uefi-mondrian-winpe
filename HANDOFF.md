@@ -2,16 +2,21 @@
 
 本仓库维护 Redmi K60（`mondrian`，SM8475）的 EDK II / Mu-Silicium 固件与 BootShim。
 当前工作是完善 ARM64 WinPE 的设备支持，之后再进行 Windows 11 安装。已安装的八核固件
-源码见 [feat/k60-winpe-16gb](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/feat/k60-winpe-16gb)。
+源码见 [fix/k60-ddr-reservations](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/fix/k60-ddr-reservations)。
 [WinPE 仓库](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/main) ·
 [原项目](https://github.com/Emilelu/uefi-mondrian)
 
 ## 实机状态（2026-12-13）
 
-- 本次只将 `c793019` 八核 [16 GB 版固件](docs/K60-WINPE.md#16-gb-版写入记录)写入
+- 当前 `boot_b` 为八核 [16 GB 预留区兼容修订版](docs/K60-WINPE.md#k60-预留区兼容修订版)
+  `e449815`。发送、写入和一次正常重启均返回 `OKAY`。写入前后均为 B 槽，
+  重试次数从 5 恢复到 7，成功标志仍为 `no`。7 是重启前的值，后续需重新查询。
+  实机显示 `DDR 16 GiB, 15078 MiB mapped, ABL 6, code 1` 和
+  `DDR markers: trust-ui 1, ramoops 1`，6 个 UFS LUN 的 GPT 校验均通过。
+- 此前将 `c793019` 八核 [16 GB 版固件](docs/K60-WINPE.md#16-gb-版写入记录)写入
   `boot_b`，随后正常重启一次。Fastboot 发送、写入和重启均返回 `OKAY`。写入前后
   均为 B 槽，剩余重试次数从 3 恢复到 7，成功标志仍为 `no`。7 是重启前的值。
-- 首次启动的 UFS 诊断通过，6 个 LUN 的 GPT 校验均成功。屏幕显示
+- `c793019` 首次启动的 UFS 诊断通过，6 个 LUN 的 GPT 校验均成功。屏幕显示
   `DDR fallback, 5518 MiB mapped, ABL 6, code 4`。6 段 DDR 通过了物理布局检查，
   预留区解析失败，固件实际只映射约 5.39 GiB。
 - `userdata` 保留 12 月 12 日恢复的 **BYDJ PE V4.0.3 原版**。PE 基于 Windows 11
@@ -86,7 +91,7 @@
 
 ## 下一轮验证
 
-- 核对 16 GB 版诊断页的 `DDR` 行和 PE 任务管理器的内存总量、硬件保留量及核心数。
+- 16 GB 版已通过 UEFI 诊断，需单独核对 PE 的内存总量、硬件保留量及核心数。
   `ACPI\K60G0730` 仅用于 GPU 枚举。不能用设备节点推断硬件加速已启用。
 - OTG 排查暂缓。若继续，记录 `K60-CHECK2` 的 PnPUtil 返回码、根 P1 和鼠标是否恢复。
   调整 UCSI 通知和参考时钟均未稳定恢复整头重插。此前 `d778215` 在转接头始终
@@ -100,10 +105,12 @@
 
 ## 构建与本地镜像
 
-- 当前固件为 `out/winpe-performance/full-ddr/k60-winpe-hw-8cpu-ddr16.img`。
+- 当前固件为 `out/winpe-performance/ddr16-reservations/k60-winpe-hw-8cpu-ddr16-r2.img`，
+  校验值与镜像同目录，离线检查和两次对照在 `checks/`，写入和重启日志在 `install-boot-b/`。
+- 第一版为 `out/winpe-performance/full-ddr/k60-winpe-hw-8cpu-ddr16.img`。
   SHA-256 文件与镜像同目录，模拟结果在 `checks/results.txt`，写入和重启日志在
   `install-boot-b/`。
-- 上一版固件位于 `out/winpe-performance/usb-refclk/k60-winpe-8cpu.img`，固件写入日志在
+- 时钟版固件位于 `out/winpe-performance/usb-refclk/k60-winpe-8cpu.img`，固件写入日志在
   同目录的 `install-boot-b/`。当前 PE 镜像为 `out/bydj-pe-v4.0.3/bydj-pe-v4.0.3-userdata.fat`。
   原版 PE 恢复和重启日志在 `out/winpe-performance/hw-acpi/original-userdata/`。
   常亮版保存在 `out/winpe-performance/display-on/k60-bydj-pe-v4.0.3-display-on-userdata.fat`。
