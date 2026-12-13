@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Cross-check the two static GPU templates using ACPICA and the ARM64 KMD."""
 from pathlib import Path
 import subprocess

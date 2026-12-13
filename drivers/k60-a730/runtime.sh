@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 # Build a native Vulkan loader and separate per-application legacy Direct3D DLLs.
 set -euo pipefail
 work=$(realpath "${1:?usage: bash runtime.sh WORK loader|compat}")

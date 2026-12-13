@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 #define MAIN_UI 10
 #define BRAND 11
 #define INSTALL_BUTTON 20

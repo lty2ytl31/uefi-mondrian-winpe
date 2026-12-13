@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Cold HFI tests against the linked ARM64 library. All AOP and GMU inputs here are synthetic."""
 from struct import pack, pack_into, unpack
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 #ifndef MONDRIAN_A730_H
 #define MONDRIAN_A730_H
 #include <stdint.h>

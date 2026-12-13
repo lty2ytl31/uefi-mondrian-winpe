@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 # Build a WGL ICD, restricted to the sibling Turnip Vulkan module.
 set -euo pipefail
 work=$(realpath "${1:?usage: bash opengl.sh WORK}")

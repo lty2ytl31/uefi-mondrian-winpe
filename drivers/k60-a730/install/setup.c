@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winioctl.h>

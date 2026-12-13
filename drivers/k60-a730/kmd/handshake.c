@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // KGSL 9ae3998 adreno_gen7_hfi.c:236-256,310-386,737-779,
 // adreno_gen7_gmu.c:1276-1314. OOB gate: UniXNU-mondrian 76552b8,
 // drivers/PongAdreno/PongAdrenoGmu.c:188-274. No register access here.

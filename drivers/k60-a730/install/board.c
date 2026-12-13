@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // WDK 1.15 wdffdo.h:448-491. Mondrian DT 3e34760:719-725,5312-5321.
 // No Windows board provider was found in the SM8475 reference ports.
 #include "owner.h"

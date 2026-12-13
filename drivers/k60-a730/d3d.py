@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Prepare pinned DXVK and vkd3d-proton WDDM bridges in a separate build tree."""
 from pathlib import Path
 import hashlib

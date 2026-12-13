@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // WDK 10.0.28000 wdm.h:29599-29617. Provider 'ACPI', little-endian
 // table ID '7MEO'. Refuse ambiguous OEM signatures on a foreign platform.
 struct snapshot {

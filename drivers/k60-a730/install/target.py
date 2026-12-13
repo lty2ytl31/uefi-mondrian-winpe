@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Read only local BYDJ media and a local K60 boot image, never a live device."""
 from hashlib import file_digest
 from pathlib import Path

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 struct entry {
     const WCHAR *name;
     DWORD id, packed, size;

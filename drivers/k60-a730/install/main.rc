@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 #pragma code_page(65001)
 #include <windows.h>
 #include "ui.h"

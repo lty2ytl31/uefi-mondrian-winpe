@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Audit static imports and the WDDM dispatch names against extracted WinPE files."""
 from functools import cache
 from pathlib import Path

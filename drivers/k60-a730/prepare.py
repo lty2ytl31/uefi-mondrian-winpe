@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Populate a private build directory. No system installation or device access."""
 from pathlib import Path
 import hashlib

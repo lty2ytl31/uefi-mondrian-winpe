@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // mondrian.dts 3e34760:5312-5321. Linux rpmh-rsc.c 5655859:41-46,
 // 72-93,157-195,394-404,998-1005,1088-1097. Compare UniXNU-mondrian
 // 76552b8 PongAdrenoPlatform.cpp:92-181,342-347. All offsets are bytes.

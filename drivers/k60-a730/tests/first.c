@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Offline WDK callbacks. Never linked into either kernel library.
 #include "../kmd/first/windows.h"
 #include "../kmd/first/power_table.h"

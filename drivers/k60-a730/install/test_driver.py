@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Execute the signed ARM64 driver's real PnP callbacks. WDF and hardware are mocks."""
 from pathlib import Path
 from struct import pack, unpack, iter_unpack

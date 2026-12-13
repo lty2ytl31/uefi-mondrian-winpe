@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Local test PKCS#7 catalog for the K60 SYS and INF. No private key handling."""
 from asn1crypto import core
 from hashlib import sha256

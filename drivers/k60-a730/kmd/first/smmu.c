@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // K60 DT 3e34760 mondrian.dts:17282-17301,17766-17804 (skip-init).
 // UniXNU-mondrian 76552b8 PongAdrenoPlatform.cpp:196-294, PongAdrenoCp.cpp:274-340.
 // Do not reset this SMMU or change any foreign, masked, live or secure route.

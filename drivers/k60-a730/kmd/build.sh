@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 work=$(realpath "${1:?usage: bash kmd/build.sh WORK}")
 here=$(cd "$(dirname "$0")" && pwd)

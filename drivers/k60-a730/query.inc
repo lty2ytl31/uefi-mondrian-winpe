@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Included in Mesa's fd_wddm.c after its Windows and DRM headers.
 #include "adapter.h"
 

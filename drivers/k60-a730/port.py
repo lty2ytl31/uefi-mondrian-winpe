@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Prepare a standalone ARM64 Turnip build. Never modify the system's driver store."""
 import hashlib
 from pathlib import Path

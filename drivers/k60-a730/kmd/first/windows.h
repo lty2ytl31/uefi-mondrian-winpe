@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "../wddm.h"
 #include "smmu.h"

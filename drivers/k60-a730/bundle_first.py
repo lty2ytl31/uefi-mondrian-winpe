@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 """Bundle only the offline first-submit library, rebuild inputs and reports."""
 from pathlib import Path
 import hashlib
@@ -29,7 +29,7 @@ rev = git('rev-parse','HEAD').strip().decode()
 base = 'drivers/k60-a730/'
 platform = 'Platforms/Xiaomi/'
 code = [base+'kmd',base+'acpi',base+'caps.h',base+'prepare.py',base+'README.md',
-        base+'FIRST-SUBMIT.md',base+'bundle_first.py','LICENSE',
+        base+'FIRST-SUBMIT.md',base+'bundle_first.py',base+'LICENSE','LICENSE',
         'scripts/test-winpe-ddr16.py','scripts/verify-winpe-hw.py',
         platform+'mondrianPkg/Library/WinPeDdrAcpiLib',
         platform+'mondrianPkg/Application/MondrianBootActions/GpuPreflight.h']
@@ -42,7 +42,8 @@ for path in git('ls-files','--',*code).decode().splitlines():
     files['source/'+path] = git('show',rev+':'+path)
 files['README.md'] = files['source/'+base+'FIRST-SUBMIT.md']
 files['REVISION'] = (rev+'\n').encode()
-files['licenses/GPL-2.0-only.txt'] = Path('/usr/share/common-licenses/GPL-2').read_bytes()
+files['LICENSE'] = files['source/'+base+'LICENSE']
+files['licenses/GPL-2.0-only.txt'] = files['LICENSE']
 files['licenses/BSD-2-Clause-Patent.txt'] = (root/'Mu_Basecore/License.txt').read_bytes()
 
 external = runpy.run_path(str(here/'kmd/first/inputs.py'))

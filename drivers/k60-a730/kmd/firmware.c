@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-2.0-only
 // Qualcomm KGSL 9ae3998 adreno_gen7_gmu.c:27-56,489-542,1054-1080
 // and adreno.c:117-128,268-276. Pinned Mondrian GMU 4.0.7 only.
 #include "a730.h"
