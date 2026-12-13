@@ -83,9 +83,15 @@ if '--graphics' in sys.argv:
                    'vulkan-1.dll':['vkCreateInstance','vkGetInstanceProcAddr','vkCreateDevice']})
 if '--compat' in sys.argv:
     checks.update({'compat/d3d8.dll':['Direct3DCreate8'],
-                   'compat/d3d9.dll':['Direct3DCreate9','Direct3DCreate9Ex']})
-    libs['d3d9.dll'] = work/'artifacts/compat/d3d9.dll'
+                   'compat/d3d9.dll':['Direct3DCreate9','Direct3DCreate9Ex'],
+                   'compat/d3d10core.dll':['D3D10CoreCreateDevice'],
+                   'compat/d3d11.dll':['D3D11CreateDevice'],
+                   'compat/dxgi.dll':['CreateDXGIFactory1']})
 for filename, required in checks.items():
+    if filename == 'compat/d3d8.dll':
+        # Only this separate group may link against app-local DXVK DLLs.
+        libs.update({f.name.lower():f for f in (work/'artifacts/compat').glob('*.dll')})
+        exports.cache_clear()
     pe = read(work/'artifacts'/filename)
     pe.parse_data_directories(directories=[0,1,13])
     if required:
