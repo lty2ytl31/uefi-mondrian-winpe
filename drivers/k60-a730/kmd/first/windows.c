@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: MIT
+// WDK 10.0.28000.0 dispmprt.h:1850-1861,1907-1914. SharkyWoA Adreno740-KMD
+// 81469ff ddi.c:247-279 and hw.c:2917-2959 inspire the adapter lifetime.
+// Only DxgkCbMapMemory of verified translated GPU resources is allowed here.
+#include "windows.h"
+
+enum { CORE_REG, GMU_REG, RSCC_REG, PDC_REG, SMMU_REG, WINDOWS };
+static const struct a730_span spaces[WINDOWS] = {
+    {0x03d00000,0x40000}, {0x03d68000,0x37000}, {0x03d50000,0x10000},
+    {0x0b290000,0x10000}, {0x03da0000,0x40000}
+};
+static int gcc_offset(uint32_t at)
+{
+    return at == 0x62000 || at == 0x81004 || at == 0x81010 || at == 0x81018;
+}
+static volatile ULONG *location(struct a730_windows *w, enum a730_window area, uint32_t off)
+{
+    unsigned n;
+    if (area == ADRENO) {
+        n = CORE_REG;
+        if (off >= 0x68000) { n = GMU_REG; off -= 0x68000; }
+    } else if (area == RSC_CTRL) n = RSCC_REG;
+    else if (area == PDC_CTRL) n = PDC_REG;
+    else return NULL;
+    if (!w->map[n] || (off & 3) || off > spaces[n].size-4) return NULL;
+    return (volatile ULONG *)((UCHAR *)w->map[n]+off);
+}
+static int read_word(void *cookie, enum a730_window area, uint32_t off, uint32_t *v)
+{
+    struct a730_windows *w = cookie;
+    if (area == GCC_CTRL) return gcc_offset(off) && w->board->gcc_read(w->board->cookie,off,v);
+    volatile ULONG *addr = location(w,area,off);
+    if (!addr) return 0;
+    *v = READ_REGISTER_ULONG(addr);
+    return 1;
+}
+static int write_word(void *cookie, enum a730_window area, uint32_t off, uint32_t value)
+{
+    struct a730_windows *w = cookie;
+    if (area == GCC_CTRL) return gcc_offset(off) && w->board->gcc_write(w->board->cookie,off,value);
+    volatile ULONG *addr = location(w,area,off);
+    if (!addr) return 0;
+    WRITE_REGISTER_ULONG(addr,value);
+    return 1;
+}
+
+// QSMMU V500 callbacks (zero success). Never expose an address to an escape.
+static int read_s(void *cookie, size_t at, uint32_t *v)
+{
+    struct a730_windows *w = cookie;
+    if ((at & 3) || at > 0x3fffc) return 1;
+    *v = READ_REGISTER_ULONG((volatile ULONG *)((UCHAR *)w->map[SMMU_REG]+at));
+    return 0;
+}
+static int read64_s(void *cookie, size_t at, uint64_t *v)
+{
+    struct a730_windows *w = cookie;
+    if ((at & 7) || at > 0x3fff8) return 1;
+    *v = READ_REGISTER_ULONG64((volatile ULONG64 *)((UCHAR *)w->map[SMMU_REG]+at));
+    return 0;
+}
+static int write_s(void *cookie, size_t at, uint32_t value)
+{
+    struct a730_windows *w = cookie;
+    if ((at & 3) || at < 0x800 || at > 0x3fffc) return 1;
+    WRITE_REGISTER_ULONG((volatile ULONG *)((UCHAR *)w->map[SMMU_REG]+at),value);
+    return 0;
+}
+static int write64_s(void *cookie, size_t at, uint64_t value)
+{
+    struct a730_windows *w = cookie;
+    if ((at & 7) || at < 0x2000 || at > 0x3fff8) return 1;
+    WRITE_REGISTER_ULONG64((volatile ULONG64 *)((UCHAR *)w->map[SMMU_REG]+at),value);
+    return 0;
+}
+static int barrier_s(void *cookie)
+{
+    (void)cookie;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 0;
+}
+static int time_us(void *cookie, uint64_t *value)
+{
+    (void)cookie;
+    ULONG64 counter;
+    *value = KeQueryInterruptTimePrecise(&counter) / 10;
+    return 1;
+}
+static int delay_us(void *cookie, uint32_t us)
+{
+    (void)cookie;
+    if (us <= 50) {
+        KeStallExecutionProcessor(us);
+        return 1;
+    }
+    LARGE_INTEGER t;
+    t.QuadPart = -(LONGLONG)us * 10;
+    return KeDelayExecutionThread(KernelMode,FALSE,&t) == STATUS_SUCCESS;
+}
+static int exclusive(void *cookie)
+{
+    struct a730_windows *w = cookie;
+    return w->board->exclusive(w->board->cookie);
+}
+static int attach(void *cookie, const struct a730_memory *mem)
+{
+    struct a730_windows *w = cookie;
+    if (!exclusive(w) || mem != &w->mem) return 0;
+    w->mmu.io = (ArmSmmu4KIo){w,0x40000,read_s,read64_s,write_s,write64_s,barrier_s,1};
+    return k60_smmu_begin(&w->mmu,&w->lease);
+}
+static int check(void *cookie)
+{
+    struct a730_windows *w = cookie;
+    return exclusive(w) && k60_smmu_observe(&w->mmu,0);
+}
+static int authenticate(void *cookie, const struct a730_fw *fw)
+{
+    struct a730_windows *w = cookie;
+    if (!exclusive(w) || !k60_smmu_observe(&w->mmu,1)) return 0;
+    w->config.mdt = fw->metadata.p;
+    w->config.mdt_bytes = fw->metadata.len;
+    w->config.segment = fw->zap.p;
+    w->config.segment_bytes = fw->zap.len;
+    w->config.segment_file_index = 1;
+    w->config.signature_file_index = 2;
+    return PongAdrenoStartZap(&w->board->pas,&w->config,&w->auth,&w->zap) == PongZapSuccess &&
+           w->auth.ready && !w->auth.poisoned && check(w);
+}
+
+static void *alloc_nc(size_t n, uint64_t *pa)
+{
+    PHYSICAL_ADDRESS zero = {0}, high;
+    high.QuadPart = (1LL<<36) - 1;
+    void *m = MmAllocateContiguousMemorySpecifyCache(n,zero,high,zero,MmNonCached);
+    if (m) *pa = (uint64_t)MmGetPhysicalAddress(m).QuadPart;
+    return m;
+}
+static void release_nc(void *p, size_t n)
+{
+    if (p) {
+        RtlSecureZeroMemory(p,n);
+        MmFreeContiguousMemorySpecifyCache(p,n,MmNonCached);
+    }
+}
+NTSTATUS A730FirstRelease(struct a730_windows *w)
+{
+    if (!w || !w->used || w->released) return STATUS_INVALID_DEVICE_STATE;
+    if (w->attempt.retain && !w->board->stopped(w->board->cookie))
+        return STATUS_DEVICE_BUSY;
+    for (unsigned i = WINDOWS; i-- > 0;) {
+        if (!w->map[i]) continue;
+        NTSTATUS status = w->unmap(w->device,w->map[i]);
+        if (!NT_SUCCESS(status)) return status;
+        w->map[i] = NULL;
+    }
+    release_nc((void *)w->config.metadata.cpu,4096);
+    for (unsigned i = 0; i < 2; i++) release_nc(w->lease.tables[i],K60_TABLE_PAGES*4096);
+    for (unsigned i = 0; i < NBUF; i++) release_nc(w->mem.buf[i].cpu,w->mem.buf[i].bytes);
+    w->released = 1;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS prepare(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
+                        const struct a730_blob *images)
+{
+    for (unsigned i = 0; i < WINDOWS; i++) {
+        PHYSICAL_ADDRESS translated;
+        translated.QuadPart = spaces[i].start;
+        PVOID v = NULL;
+        NTSTATUS st = dx->DxgkCbMapMemory(dx->DeviceHandle,translated,(ULONG)spaces[i].size,
+                                         FALSE,FALSE,MmNonCached,&v);
+        if (!NT_SUCCESS(st)) return st;
+        if (!v) return STATUS_INVALID_ADDRESS;
+        w->map[i] = v;
+    }
+    for (unsigned i = 0; i < NBUF; i++) {
+        w->mem.buf[i].bytes = a730_layout[i].size;
+        w->mem.buf[i].cpu = alloc_nc(a730_layout[i].size,&w->lease.data_pa[i]);
+        if (!w->mem.buf[i].cpu) return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    for (unsigned i = 0; i < 2; i++) {
+        w->lease.tables[i] = alloc_nc(K60_TABLE_PAGES*4096,&w->lease.table_pa[i]);
+        if (!w->lease.tables[i]) return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    RtlCopyMemory(w->lease.slots,w->board->slots,sizeof(w->lease.slots));
+    w->lease.gmu_bank = w->board->gmu_bank;
+    w->config.reserved = w->board->reserved;
+    w->config.metadata.cpu = alloc_nc(4096,&w->config.metadata.physical);
+    if (!w->config.metadata.cpu) return STATUS_INSUFFICIENT_RESOURCES;
+    w->config.metadata.bytes = 4096;
+    w->config.signature = images[B02].p;
+    w->config.signature_bytes = images[B02].len;
+    return STATUS_SUCCESS;
+}
+NTSTATUS A730FirstStart(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
+    const struct a730_board *board, const struct a730_blob images[IMAGE_COUNT],
+    const uint8_t *db, size_t bytes, uint32_t seq)
+{
+    if (!w || w->used || !dx || !dx->DxgkCbMapMemory || !dx->DxgkCbUnmapMemory ||
+        !board || !board->exclusive || !board->stopped || !board->gcc_read || !board->gcc_write ||
+        !board->pas.platform_ready || !board->pas.publish || !board->pas.scm ||
+        (board->pas.smccc_width != 32 && board->pas.smccc_width != 64) ||
+        !board->reserved.cpu || board->reserved.bytes != 0x2000 ||
+        board->reserved.physical != PongZapReservedPhysical || !db ||
+        bytes != A730_DB_BYTES || !seq) return STATUS_INVALID_PARAMETER;
+    RtlZeroMemory(w,sizeof(*w));
+    w->used = 1;
+    w->board = board;
+    w->device = dx->DeviceHandle;
+    w->unmap = dx->DxgkCbUnmapMemory;
+    NTSTATUS st = A730Resources(dx,&w->missing);
+    if (!NT_SUCCESS(st)) return st;
+    struct a730_fw fw;
+    st = A730Firmware(images,&fw);
+    if (!NT_SUCCESS(st)) return st;
+    if (!exclusive(w) || board->pas.platform_ready(board->pas.cookie))
+        return STATUS_DEVICE_NOT_READY;
+    st = prepare(w,dx,images);
+    if (NT_SUCCESS(st)) {
+        const struct a730_io ops = {w,read_word,write_word,time_us,delay_us,
+                                    exclusive,attach,check,authenticate};
+        enum a730_failure rc = a730_run(&w->attempt,&ops,&w->mem,&fw,db,bytes,seq);
+        if (rc == PASS && w->attempt.phase == COMPLETE && check(w) &&
+            k60_smmu_observe(&w->mmu,1)) return STATUS_SUCCESS;
+        if (rc == PASS) w->attempt.fault = HW_FAULT;
+        st = rc == TIMEOUT ? STATUS_IO_TIMEOUT : STATUS_DEVICE_HARDWARE_ERROR;
+    }
+    if (!w->attempt.retain) {
+        NTSTATUS release = A730FirstRelease(w);
+        if (!NT_SUCCESS(release)) return release;
+    }
+    return st;
+}
