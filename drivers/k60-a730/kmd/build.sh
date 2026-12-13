@@ -20,7 +20,7 @@ for f in ['a730_sqe.fw','gmu_gen70000.bin','a730_zap.mdt','a730_zap.b00','a730_z
     print('{'+','.join(map(str,pins[f]))+'},')
 print('};')
 PY
-for f in firmware transport wddm; do
+for f in firmware transport gmu hfi wddm; do
     clang --target=aarch64-pc-windows-msvc -std=c11 -O2 -ffreestanding -fno-builtin \
         -fms-extensions -fms-compatibility -fms-compatibility-version=19.38 \
         -D_ARM64_ -DARM64 -D_WIN64 -D_KERNEL_MODE -DNTDDI_VERSION=0x0A00000F \
@@ -28,4 +28,4 @@ for f in firmware transport wddm; do
         -I"$out" -isystem "$wdk/km" -isystem "$wdk/shared" -isystem "$sdk/shared" \
         -isystem "$wdk/km/crt" -c "$f.c" -o "$out/$f.obj"
 done
-llvm-ar rcs "$lib/k60-a730.lib" "$out"/{wddm,transport,firmware}.obj
+llvm-ar rcs "$lib/k60-a730.lib" "$out"/{wddm,transport,firmware,gmu,hfi}.obj
