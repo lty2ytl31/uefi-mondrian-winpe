@@ -185,9 +185,105 @@ Exclude (DDR_LIST *List, UINT64 Base, UINT64 Size)
   return TRUE;
 }
 
+// The two addressless vendor nodes are present in mondrian.dts
+// (sm8450-mainline/fdt 3e34760, lines 198-200 and 348-352). Neither
+// describes a pool. Match their complete shape, allowing optional handles.
+// Keep the full SM8450 trust UI span and K60 ramoops out of usable memory
+// even if the vendor tree does not repeat their fixed reservations.
 STATIC
 BOOLEAN
-ExcludeReservations (CONST VOID *Fdt, DDR_LIST *List)
+ExcludeMarker (
+  CONST VOID *Fdt, INT32 Node, CONST CHAR8 *Name, DDR_LIST *List, MONDRIAN_DDR_MAP *Map
+  )
+{
+  INT32  Offset, Size;
+  UINT32 Marker;
+  UINT32 Seen = 0;
+
+  if (Name == NULL || FdtFirstSubnode (Fdt, Node) != -FDT_ERR_NOTFOUND) {
+    return FALSE;
+  }
+  if (AsciiStrCmp (Name, "trust_ui_vm_region@e0b00000") == 0) {
+    Marker = DDR_MARKER_TRUST_UI;
+  } else if (AsciiStrCmp (Name, "ramoops_region") == 0) {
+    Marker = DDR_MARKER_RAMOOPS;
+  } else {
+    return FALSE;
+  }
+
+  if ((Map->Markers & Marker) != 0) {
+    return FALSE;
+  }
+  for (Offset = FdtFirstPropertyOffset (Fdt, Node); Offset >= 0;
+       Offset = FdtNextPropertyOffset (Fdt, Offset)) {
+    CONST FDT_PROPERTY *Prop = FdtGetPropertyByOffset (Fdt, Offset, &Size);
+    CONST CHAR8        *Key;
+    CONST UINT32       *Cells;
+    UINT32              Bit;
+
+    if (Prop == NULL) {
+      return FALSE;
+    }
+    Key = FdtGetString (Fdt, Fdt32ToCpu (Prop->NameOffset), NULL);
+    if (Key == NULL) {
+      return FALSE;
+    }
+    Cells = (CONST UINT32 *)Prop->Data;
+    if (Size == 4 && (AsciiStrCmp (Key, "phandle") == 0 || AsciiStrCmp (Key, "linux,phandle") == 0)) {
+      continue;
+    }
+    if (Marker == DDR_MARKER_TRUST_UI) {
+      if (Size != 0 || AsciiStrCmp (Key, "no-map") != 0) {
+        return FALSE;
+      }
+      Bit = BIT0;
+    } else if (AsciiStrCmp (Key, "compatible") == 0 && Size == sizeof ("ramoops") &&
+               CompareMem (Prop->Data, "ramoops", sizeof ("ramoops")) == 0) {
+      Bit = BIT0;
+    } else if (AsciiStrCmp (Key, "alloc-ranges") == 0 && Size == 16 &&
+               ReadPair (Cells) == 0 && ReadPair (Cells + 2) == MAX_UINT64) {
+      Bit = BIT1;
+    } else if (AsciiStrCmp (Key, "mem-type") == 0 && Size == 4 && Fdt32ToCpu (*Cells) == 2) {
+      Bit = BIT2;
+    } else {
+      return FALSE;
+    }
+    if ((Seen & Bit) != 0) {
+      return FALSE;
+    }
+    Seen |= Bit;
+  }
+
+  if (Offset != -FDT_ERR_NOTFOUND) {
+    return FALSE;
+  }
+  if (Marker == DDR_MARKER_TRUST_UI) {
+    if (Seen != BIT0 || !Exclude (List, 0xE0B00000, 0x4AF3000)) {
+      return FALSE;
+    }
+  } else if (Seen != (BIT0 | BIT1 | BIT2) || !Exclude (List, 0xA7000000, 0x400000)) {
+    return FALSE;
+  }
+  Map->Markers |= Marker;
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+RejectReservation (MONDRIAN_DDR_MAP *Map, CONST CHAR8 *Name)
+{
+  if (Name == NULL || *Name == '\0') {
+    Name = "unnamed node";
+  }
+  for (UINTN I = 0; I + 1 < sizeof (Map->Rejected) && Name[I] != '\0'; ++I) {
+    Map->Rejected[I] = (Name[I] >= ' ' && Name[I] <= '~') ? Name[I] : '?';
+  }
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+ExcludeReservations (CONST VOID *Fdt, DDR_LIST *List, MONDRIAN_DDR_MAP *Map)
 {
   INTN          Count = FdtGetNumberOfReserveMapEntries (Fdt);
   INT32         Root, Node, Size;
@@ -195,54 +291,62 @@ ExcludeReservations (CONST VOID *Fdt, DDR_LIST *List)
   UINT64        Base, Length;
 
   if (Count < 0 || Count > 256) {
-    return FALSE;
+    return RejectReservation (Map, "reserve map count");
   }
 
   for (INTN I = 0; I < Count; ++I) {
     if (FdtGetReserveMapEntry (Fdt, I, &Base, &Length) != 0 || !Exclude (List, Base, Length)) {
-      return FALSE;
+      return RejectReservation (Map, "reserve map entry");
     }
   }
 
   // A restricted boot range is not a complete map.
   Node = FdtPathOffset (Fdt, "/chosen");
   if (Node >= 0 && FdtGetProp (Fdt, Node, "linux,usable-memory-range", &Size) != NULL) {
-    return FALSE;
+    return RejectReservation (Map, "linux,usable-memory-range");
   }
 
   Root = FdtPathOffset (Fdt, "/reserved-memory");
   if (Root < 0) {
-    return Root == -FDT_ERR_NOTFOUND; // Normal for the small boot DTB
+    return Root == -FDT_ERR_NOTFOUND || RejectReservation (Map, "reserved-memory path");
   }
 
   if (!TwoCells (Fdt, Root, "#address-cells") || !TwoCells (Fdt, Root, "#size-cells") ||
       FdtGetProp (Fdt, Root, "ranges", &Size) == NULL || Size != 0) {
-    return FALSE;
+    return RejectReservation (Map, "reserved-memory cells/ranges");
   }
 
   for (Node = FdtFirstSubnode (Fdt, Root); Node >= 0; Node = FdtNextSubnode (Fdt, Node)) {
+    CONST CHAR8 *Name = FdtGetName (Fdt, Node, NULL);
+
     Cells = FdtGetProp (Fdt, Node, "reg", &Size);
     if (Cells == NULL) {
-      // A size-only, unplaced Linux pool has no fixed address. Do not
-      // assume that an unknown or truncated reservation is such a pool.
-      if (FdtGetProp (Fdt, Node, "size", &Size) == NULL || Size != 8) {
-        return FALSE;
+      if (Size != -FDT_ERR_NOTFOUND) {
+        return RejectReservation (Map, Name);
+      }
+      // A size-only, unplaced Linux pool has no fixed address.
+      Cells = FdtGetProp (Fdt, Node, "size", &Size);
+      if (Cells != NULL && Size == 8 && ReadPair (Cells) != 0) {
+        continue;
+      }
+      if (Size != -FDT_ERR_NOTFOUND || !ExcludeMarker (Fdt, Node, Name, List, Map)) {
+        return RejectReservation (Map, Name);
       }
       continue;
     }
 
     if (Size <= 0 || Size % 16 != 0) {
-      return FALSE;
+      return RejectReservation (Map, Name);
     }
 
     for (; Size > 0; Size -= 16, Cells += 4) {
       if (!Exclude (List, ReadPair (Cells), ReadPair (Cells + 2))) {
-        return FALSE;
+        return RejectReservation (Map, Name);
       }
     }
   }
 
-  return Node == -FDT_ERR_NOTFOUND;
+  return Node == -FDT_ERR_NOTFOUND || RejectReservation (Map, "reserved-memory child");
 }
 
 UINT32
@@ -285,7 +389,7 @@ MondrianReadBanks (
     Extra->Ranges[Extra->Count++] = mBanks[I];
   }
 
-  if (!ExcludeReservations (Fdt, Extra)) {
+  if (!ExcludeReservations (Fdt, Extra, Map)) {
     return DdrBadReservations;
   }
 
