@@ -40,9 +40,7 @@ merged = banks[:4] + [(0x840000000, 0x340000000)]
 
 
 def tree(banks, reserved="", header="", size=16, extra=""):
-    regs = " ".join(
-        "%d 0x%x %d 0x%x" % (a >> 32, a & 0xFFFFFFFF, b >> 32, b & 0xFFFFFFFF) for a, b in banks
-    )
+    regs = " ".join("%d 0x%x %d 0x%x" % (a >> 32, a & 0xFFFFFFFF, b >> 32, b & 0xFFFFFFFF) for a, b in banks)
     dts = """/dts-v1/;
     %s
     / {
@@ -87,7 +85,8 @@ class Arm:
         for i, v in enumerate(args):
             self.uc.reg_write(UC_ARM64_REG_X0 + i, v)
         try:
-            self.uc.emu_start(start, stop, count=2000000)
+            # Vendor trees contain dozens of reservation siblings and phandles.
+            self.uc.emu_start(start, stop, count=10_000_000)
         finally:
             pc = self.uc.reg_read(UC_ARM64_REG_PC)
             if pc != stop:
@@ -232,9 +231,19 @@ def run_tests():
         (0x840000000, 0xB80000000),
     ]
 
-    def test(name, dt, code, wanted, addr=FDT):
+    def test(name, dt, code, wanted, addr=FDT, markers=0, rejected=None):
         h, spans, rows = init(dt, addr)
         assert h[0] == code and spans == wanted, (name, h[:8], spans)
+        flags, hint = struct.unpack_from("<I44s", h, 96 + 40 * 16)
+        assert flags == markers, (name, flags)
+        assert hint[-1] == 0
+        hint = hint.split(b"\0", 1)[0].decode("ascii")
+        assert bool(hint) == (code == 4), (name, hint)
+        if rejected is not None:
+            assert hint == rejected, (name, hint)
+        for start, end in spans:
+            assert end <= 0xA7000000 or start >= 0xA7400000
+            assert end <= 0xE0B00000 or start >= 0xE55F3000
         assert len(rows) < 128
         eligible = []
         for label, a, sz, hob, res, caps, kind, attr in rows:
@@ -252,7 +261,7 @@ def run_tests():
         # Compare the fixed CPU, ITS and topology fields to the earlier profile.
         if name in ("six", "template"):
             v["affinity"](tables | {b"SRAT": t}, spans)
-        if args.save and name in ("six", "template", "reserve"):
+        if args.save and name in ("six", "template", "reserve", "mondrian"):
             args.save.mkdir(exist_ok=True, parents=True)
             (args.save / f"{name}.srat").write_bytes(t)
         print(f"{name:16} code {code}, {len(spans)} spans, {sum(b-a for a,b in spans)/2**20:.3f} MiB")
@@ -288,6 +297,65 @@ def run_tests():
     carve = expected[:-1] + [(0x840001000, 0xA69B78000), (0xA69B7B000, 0xB80000000)]
     test("reserve", tree(banks, reserved, header), 1, carve)
     test("bad reserve", tree(banks, reserved.replace("0 0x3000", "0")), 4, fallback)
+
+    # These addressless placeholders independently triggered the code 4
+    # fallback in the original image (sm8450-mainline/fdt 3e34760).
+    def vendor(children):
+        return tree(
+            banks, "reserved-memory { #address-cells=<2>; #size-cells=<2>; ranges; " + children + " };"
+        )
+
+    trust_name = "trust_ui_vm_region@e0b00000"
+    trust = trust_name + " { no-map; };"
+    log = """ramoops_region {
+        compatible = "ramoops"; alloc-ranges = <0 0 0xffffffff 0xffffffff>; mem-type = <2>;
+    };"""
+    fixed = "ramoops@0xa7000000 { reg = <0 0xa7000000 0 0x400000>; };"
+    test("trust", vendor(trust), 1, expected, markers=1)
+    test("ramoops", vendor(log), 1, expected, markers=2)
+    test("mondrian", vendor(trust + log + fixed), 1, expected, markers=3)
+    tagged = (log + trust).replace("};", "phandle=<8>; };", 1).replace("no-map;", "no-map; phandle=<9>;")
+    test("handles", vendor(tagged), 1, expected, markers=3)
+    test("pool", vendor("pool { size = <0 0x1000000>; };"), 1, expected)
+    test("empty pool", vendor("pool { size = <0 0>; };"), 4, fallback, rejected="pool")
+    test(
+        "wrong name",
+        vendor(trust.replace("e0b0", "e0c0")),
+        4,
+        fallback,
+        rejected=trust_name.replace("e0b0", "e0c0"),
+    )
+    test("no flag", vendor(trust.replace("no-map;", "")), 4, fallback, rejected=trust_name)
+    test("extra field", vendor(trust.replace("no-map;", "no-map; foo;")), 4, fallback, rejected=trust_name)
+    test(
+        "bad size",
+        vendor(trust.replace("no-map;", "no-map; size=<8>;")),
+        4,
+        fallback,
+        rejected=trust_name,
+    )
+    test(
+        "bad reg",
+        vendor(log.replace("mem-type", "reg=<0 0>; mem-type")),
+        4,
+        fallback,
+        rejected="ramoops_region",
+    )
+    test("bad range", vendor(log.replace("0xffffffff", "0x1000")), 4, fallback, rejected="ramoops_region")
+    test("bad type", vendor(log.replace("<2>", "<1>")), 4, fallback, rejected="ramoops_region")
+    test(
+        "unknown",
+        vendor(trust + log + "unknown { no-map; };"),
+        4,
+        fallback,
+        markers=3,
+        rejected="unknown",
+    )
+    test("long name", vendor("z" * 60 + " { no-map; };"), 4, fallback, rejected="z" * 43)
+    # A reg still takes precedence. Carve it out even on a known name.
+    placed = log.replace("mem-type", "reg=<0xa 0x69b78000 0 0x3000>; mem-type")
+    hole = expected[:-1] + [(0x840000000, 0xA69B78000), (0xA69B7B000, 0xB80000000)]
+    test("placed log", vendor(trust + placed), 1, hole, markers=1)
     test(
         "map too big",
         tree(banks, header="".join(f"/memreserve/ {0x850000000+i*8192} 4096;\n" for i in range(45))),
