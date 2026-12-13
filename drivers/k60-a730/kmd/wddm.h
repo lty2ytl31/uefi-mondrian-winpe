@@ -5,6 +5,10 @@
 #include <dispmprt.h>
 #include <d3dkmddi.h>
 #include "a730.h"
+#include "../caps.h"
+
+NTSTATUS A730AdapterCaps(const struct a730_state *backend, const struct k60_caps *caps,
+                         const DXGKARG_QUERYADAPTERINFO *query);
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS A730Resources(const DXGKRNL_INTERFACE *dx, uint32_t *missing);

@@ -5,6 +5,22 @@
 #include <bcrypt.h>
 #include "digests.inc"
 
+NTSTATUS A730AdapterCaps(const struct a730_state *backend, const struct k60_caps *caps,
+                         const DXGKARG_QUERYADAPTERINFO *query)
+{
+    if (!query || query->Type != DXGKQAITYPE_UMDRIVERPRIVATE)
+        return STATUS_NOT_SUPPORTED;
+    if (!query->pOutputData || query->OutputDataSize != sizeof(*caps))
+        return STATUS_INVALID_PARAMETER;
+    if (!backend || !backend->ready || backend->missing || backend->msm_minor < 6 ||
+        !caps || !caps->api || (caps->api & ~(K60_CAP_D3D11 | K60_CAP_D3D12)) ||
+        !k60_has_caps(caps, caps->api) || caps->gmem != backend->gmem ||
+        (backend->chip != caps->chip && backend->chip != (0xffff00000000ULL | caps->chip)))
+        return STATUS_DEVICE_NOT_READY;
+    RtlCopyMemory(query->pOutputData, caps, sizeof(*caps));
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS A730Resources(const DXGKRNL_INTERFACE *dx, uint32_t *missing)
 {
     if (!missing) return STATUS_INVALID_PARAMETER;
