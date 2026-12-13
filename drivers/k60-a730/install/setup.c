@@ -16,12 +16,24 @@ struct result {
     struct k60_status status;
 };
 
-static BOOL in_pe(void)
+static BOOL has_key(const WCHAR *path)
 {
     HKEY key;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"SYSTEM\\CurrentControlSet\\Control\\MiniNT",
-                      0,KEY_QUERY_VALUE,&key) != ERROR_SUCCESS) return FALSE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,path,0,KEY_QUERY_VALUE,&key) != ERROR_SUCCESS)
+        return FALSE;
     RegCloseKey(key);
+    return TRUE;
+}
+
+static BOOL in_pe(void)
+{
+    // BYDJ 4.0.3 has InstallationType=Client. Its offline SYSTEM does
+    // not contain the volatile MiniNT key. Require both WinPE markers
+    // when the loader has not published MiniNT.
+    if (!has_key(L"SYSTEM\\CurrentControlSet\\Control\\MiniNT") &&
+        !(has_key(L"SYSTEM\\CurrentControlSet\\Control\\WinPE") &&
+          has_key(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\WinPE")))
+        return FALSE;
     SYSTEM_INFO info;
     GetNativeSystemInfo(&info);
     return info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64;
@@ -177,7 +189,8 @@ __declspec(noinline) DWORD install_driver(struct result *r)
         if (i) Sleep(250);
         err = service(id,&ours,&r->problem);
         if (!err) err = ours ? query(id,&r->status) : ERROR_NOT_READY;
-        if (!err || err == ERROR_BUSY || r->problem == 52 || r->loader) break;
+        if (!err || err == ERROR_BUSY || err == ERROR_INVALID_DATA ||
+            r->problem == 52 || r->loader) break;
     }
     return err ? (r->loader ? r->loader : err) : 0;
 }
