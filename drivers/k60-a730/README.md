@@ -1,5 +1,9 @@
 # Redmi K60 的 Windows ARM64 图形移植
 
+本项目自有的驱动、安装器、工具和测试按 [GNU GPL 第 2 版](LICENSE)
+（`GPL-2.0-only`）发布。ACPI 固件模板保留 `BSD-2-Clause-Patent`，
+外部依赖、微软开发工具及高通微码各自适用原许可。驱动源码仓库不包含微码和签名密钥。
+
 **[ARM64 PE 单文件驱动安装器](PE-SETUP.md)已构建，尚未实机加载或启用硬件加速。**
 使用 `K60-Adreno730-PE-Setup-ARM64.exe` 安装测试签名的 KMDF 平台初始化驱动。
 系统可能拒绝测试签名。旧检测工具另行保留。本机在 BYDJ PE V4.0.3 中已枚举
