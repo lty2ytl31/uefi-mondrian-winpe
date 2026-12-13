@@ -925,7 +925,7 @@ boot v4 固件，不含 PE 或 ramdisk。构建时间会影响哈希。
 
 2026-12-12，`feat/k60-winpe-16gb` 的固件版本为 `c793019`。本地文件在
 `out/winpe-performance/full-ddr/k60-winpe-hw-8cpu-ddr16.img`，500 KiB。
-按用户选择只保留镜像，**未上机**。这是 Android boot v4 格式的八核 UEFI，
+这是 Android boot v4 格式的八核 UEFI，
 不含 PE 或 ramdisk，保留 GPU 枚举和原有的 USB、UFS 逻辑。没有新增设备驱动。
 
 | 指标 | 测试结果 |
@@ -955,7 +955,7 @@ boot v4 固件，不含 PE 或 ramdisk。构建时间会影响哈希。
 1. `Silicon/Silicium/SiliciumPkg/Sec/AArch64/ModuleEntryPoint.S` 第 16–18 行保留 ABL
    传入的 x0。参考 [BootLib 第 519–542 行](https://github.com/arter97/android_bootable_bootloader_edk2/blob/fd752ab1b6d81ffaec0a9e86ed2b74e7eac9f4fe/QcomModulePkg/Library/BootLib/UpdateDeviceTree.c#L519-L542)
    和[第 614–632 行](https://github.com/arter97/android_bootable_bootloader_edk2/blob/fd752ab1b6d81ffaec0a9e86ed2b74e7eac9f4fe/QcomModulePkg/Library/BootLib/UpdateDeviceTree.c#L614-L632)，
-   启动加载器可按 RAM 分区重写 `/memory/reg`。该源码仅作参考。本机 ABL 是否重写仍待实测。
+   启动加载器可按 RAM 分区重写 `/memory/reg`。该源码仅作参考。本机启动时读到 6 个元组。
    原封不动的打包 DTB 只描述 5 GiB，不能触发扩容。
 2. [Banks.c](../Platforms/Xiaomi/mondrianPkg/Library/MemoryMapLib/Banks.c#L47)
    核对每个元组的边界、对齐、互斥、总覆盖和可选的 `ddr_size`。从新增区域按页扣除
@@ -996,6 +996,24 @@ python3 scripts/test-winpe-ddr16.py "$dir/k60-winpe-hw-8cpu-ddr16.img" --save "$
 原有高地址 5 和 8 GiB 配置均重新编译并通过原校验。构建仍有
 `HwResetSystemLib` 库类别警告。
 
-若以后启动此镜像，可在 `UFS diagnostics (read-only)` 返回页查看 `DDR` 行。
+在 `UFS diagnostics (read-only)` 返回页查看
+[`DDR` 行](../Platforms/Xiaomi/mondrianPkg/Application/MondrianBootActions/MondrianBootActions.c#L476-L498)。
 代码 1 表示匹配 16 GB 布局，2 表示设备树无效，3 表示内存段不匹配，
 4 表示预留信息或范围限制不支持，5 表示描述符冲突或数量越界。代码 2–5 采用原布局。
+
+#### 16 GB 版写入记录
+
+2026-12-13，经用户授权，将上表中的 500 KiB 镜像写入 `boot_b`，随后正常重启一次。
+设备为 `mondrian`，处于 bootloader Fastboot。发送、写入和重启均返回 `OKAY`。
+写入前后均为 B 槽，剩余重试次数从 3 恢复为 7，重启前成功标志为 `no`。
+未切槽，未写入 `boot_a` 或 `userdata`，保留原版 BYDJ PE V4.0.3。
+
+写入前后已核对本地镜像 SHA-256。此机 Fastboot 不支持 `fetch`，没有对分区回读比对。
+检查和操作日志在 `out/winpe-performance/full-ddr/install-boot-b/`。
+上版 `04eb919` 镜像和校验值见[参考时钟对照](#eusb2-phy-参考时钟对照)。
+
+首次从 B 槽重启进入 UEFI。用户提供的诊断页照片显示 6 个 UFS LUN 的主备 GPT
+均通过 CRC，末行为 `DDR fallback, 5518 MiB mapped, ABL 6, code 4`。
+这说明 [6 元组通过物理布局校验](../Platforms/Xiaomi/mondrianPkg/Library/MemoryMapLib/Banks.c#L47)，
+随后预留区检查拒绝扩容。该版本没有报告具体节点，无法据照片确定哪个检查失败。
+此处记录的是 UEFI 映射量，未取得本次启动的 PE 内存读数。
