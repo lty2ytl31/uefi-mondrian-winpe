@@ -173,6 +173,7 @@ static int cfg_ahb(struct seq *s)
     const struct k60_access *io=s->io;
     uint32_t v;
     if (!valid(s) || !io->read(io->cookie,K60_GCC,CFG_AHB,&v)) return fail(s,RAIL_IO);
+    if (v==UINT32_MAX) return fail(s,RAIL_IO);
     if (!(v&1)) {
         if (!valid(s)) return 0;
         ++s->p->writes;
@@ -183,6 +184,7 @@ static int cfg_ahb(struct seq *s)
     for (unsigned i=0;i<200;i++) {
         if (!valid(s) || !io->read(io->cookie,K60_GCC,CFG_AHB,&v)) return fail(s,RAIL_IO);
         s->p->cfg=v;
+        if (v==UINT32_MAX) return fail(s,RAIL_IO);
         if ((v&1) && ((v&2) || !(v&0x80000000) || (v>>28)==2)) return 1;
         if (!delay(s,1)) return 0;
     }

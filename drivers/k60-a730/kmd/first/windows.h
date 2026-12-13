@@ -58,5 +58,3 @@ int A730ExactResources(const struct a730_span *,unsigned);
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS A730ColdStart(struct a730_windows *, const struct a730_board *,
     const struct k60_supply *, const struct a730_blob images[IMAGE_COUNT], uint32_t);
-_IRQL_requires_(PASSIVE_LEVEL)
-int A730DropHold(struct a730_windows *);

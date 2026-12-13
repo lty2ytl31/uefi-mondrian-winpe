@@ -21,9 +21,11 @@ BEFORE = {'revision','denied','revoked','bad-rsc','no-pas','bad-reserved','model
           'map','oom','alias','slots','invalid-seq','bad-gcc'}
 RAILS = {'bad-address':2,'cap':2,'pll':3,'alpha':3,'version':4,'capacity':4,
          'busy':5,'armed':5,'irq-owned':5,'overlap':6,'stale':8,'lost':1,
-         'partial':8,'ahb':8,'clock-back':9,'unlock':3}
+         'partial':8,'ahb':8,'clock-back':9,'unlock':3,'bus-off':7}
 CORE_FAIL = {'gx-running':5,'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
-             'smmu-fault':8,'no-fence':10,'no-write':15,'bad-ack':12,'foreign':6}
+             'smmu-fault':8,'no-fence':10,'no-write':15,'bad-ack':12,'foreign':6,
+             'prior-wdog':8,'cm3-irq':8,'ahb-irq':8,'gx-drop':8,'link-drop':8,
+             'fence-irq':8,'late-wdog':8}
 
 
 class Power(Device):
@@ -47,7 +49,7 @@ class Power(Device):
         m.set(GCC,0 if case=='pll' else 1<<31)
         m.set(GCC+16,31)
         m.set(GCC+20,0x4001 if case=='alpha' else 0x4000)
-        m.set(GCC+0x81004,1<<31 if case=='ahb' else 0)
+        m.set(GCC+0x81004,{'ahb':1<<31,'bus-off':0xffffffff}.get(case,0))
         m.set(RSC,{'v3':0x30000,'version':0x20600}.get(case,0x20700))
         m.set(RSC+12,(16<<27) | ((7 if case=='capacity' else 8)<<12))
         m.set(self.idle,int(case!='busy'))
@@ -244,7 +246,7 @@ class Power(Device):
         if mode in GOOD:
             assert state==6 and step==11 and not rail and writes and phase==14 and not fault
             assert accepted==5 and engine and m.hfi==[4,3,14,30,10] and m.doorbells==[10,12,23]
-            assert self.scm==3 and self.published==2 and self.hashes==12
+            assert not m.hold and self.scm==3 and self.published==2 and self.hashes==12
             assert len(m.alloc)==12 and not m.freed and self.events==['query','acquire']
             assert m.word(self.idle)==1 and m.word(IRQ)==0 and not m.word(self.wait+12)
         elif mode in BEFORE:
@@ -254,16 +256,26 @@ class Power(Device):
         elif mode in RAILS:
             assert state==5 and rail==RAILS[mode] and not phase and not engine
             assert not m.smmu and not m.hfi and not self.scm
-            assert bool(writes)==(mode in ('lost','stale','partial','ahb','clock-back','unlock'))
+            assert bool(writes)==(mode in ('lost','stale','partial','ahb','clock-back','unlock','bus-off'))
             if mode in ('lost','stale','partial'):
                 assert self.triggered and not self.ready
             assert all(at>=GCC for at,_ in self.writes)
         else:
             assert state==5 and step==11 and writes and not rail and fault==CORE_FAIL[mode]
+            if mode=='prior-wdog':
+                assert not m.smmu
+            if mode in ('prior-wdog','ahb-irq','cm3-irq'):
+                assert not self.scm and not m.doorbells
+            if mode in ('gx-drop','link-drop'):
+                assert not self.scm and m.doorbells==[10]
+            if mode in ('fence-irq','late-wdog'):
+                assert self.scm==3 and m.doorbells==[10,12,23] and not fence
         if mode in ('ok','stale'):
             (j/'checks'/('initialized.status' if mode=='ok' else 'failed.status')).write_bytes(wire)
         if mode=='removal':
             self.lost=True
+            self.call('K60Request',10,11,80,0,IOCTL)
+            assert self.reply==(0xc00000a3,0)
         rc=self.call('K60D0Exit',123,3)
         if mode in ('drain','reset'):
             assert rc&0x80000000 and self.maps and not m.freed

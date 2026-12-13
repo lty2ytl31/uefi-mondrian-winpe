@@ -195,7 +195,8 @@ VOID K60Request(WDFQUEUE queue, WDFREQUEST request, size_t out, size_t in, ULONG
     if (code == K60_STATUS_IOCTL && !in && out == sizeof(struct k60_status)) {
         K60_CONTEXT *c = ContextFor(WdfIoQueueGetDevice(queue));
         PVOID buffer;
-        st = c->ram && c->entered && c->status.state != K60_QUARANTINE ?
+        st = c->ram && c->entered && c->status.state != K60_QUARANTINE &&
+             (c->status.state != K60_INITIALIZED || K60BoardCurrent(c->session)) ?
              WdfRequestRetrieveOutputBuffer(request,out,&buffer,NULL) : STATUS_DEVICE_NOT_READY;
         if (NT_SUCCESS(st)) {
             RtlCopyMemory(buffer,&c->status,sizeof(c->status));
