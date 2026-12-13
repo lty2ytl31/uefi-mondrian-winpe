@@ -27,6 +27,14 @@
   DEFINE MONDRIAN_WINPE_HIGH_GIB = 5
   DEFINE MONDRIAN_WINPE_DDR16    = 0
   DEFINE MONDRIAN_A730_PROBE     = 0
+  DEFINE MONDRIAN_A730_RESOURCES = 0
+!if $(MONDRIAN_A730_RESOURCES) == 1
+!if $(MONDRIAN_WINPE_DDR16) != 1 || $(MONDRIAN_A730_PROBE) != 0
+  !error MONDRIAN_A730_RESOURCES requires the separate 16 GiB profile without the probe
+!endif
+!elseif $(MONDRIAN_A730_RESOURCES) != 0
+  !error MONDRIAN_A730_RESOURCES must be 0 or 1
+!endif
 !if $(MONDRIAN_A730_PROBE) == 1
 !if $(MONDRIAN_WINPE_DDR16) != 1
   !error MONDRIAN_A730_PROBE requires the K60 16 GiB profile
@@ -64,7 +72,9 @@
 !if $(MONDRIAN_WINPE) != 1 || $(MONDRIAN_UEFI_UFS) != 1
   !error MONDRIAN_WINPE_USB requires the BYDJ PE profile (MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1)
 !endif
-!if $(MONDRIAN_A730_PROBE) == 1
+!if $(MONDRIAN_A730_RESOURCES) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianA730ResourcesPkg
+!elseif $(MONDRIAN_A730_PROBE) == 1
   OUTPUT_DIRECTORY               = Build/mondrianA730ProbePkg
 !elseif $(MONDRIAN_WINPE_DDR16) == 1
   OUTPUT_DIRECTORY               = Build/mondrianWinPeDdr16Pkg
@@ -104,6 +114,9 @@
 !if $(MONDRIAN_A730_PROBE) == 1
 [BuildOptions]
   *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_PROBE=1
+!elseif $(MONDRIAN_A730_RESOURCES) == 1
+[BuildOptions]
+  *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_RESOURCES=1
 !endif
 
 [PcdsFixedAtBuild]
@@ -282,6 +295,11 @@
 [PcdsFeatureFlag]
 !if $(MONDRIAN_WINPE_HW) == 1
   gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi|TRUE
+!if $(MONDRIAN_A730_RESOURCES) == 1
+  gMondrianPkgTokenSpaceGuid.PcdA730Resources|TRUE
+!else
+  gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration|TRUE
+!endif
 !if $(MONDRIAN_WINPE_DDR16) != 1
   gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat|TRUE
 !else

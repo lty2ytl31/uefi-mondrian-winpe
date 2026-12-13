@@ -12,7 +12,8 @@
   WinPeMadt.aslc
   WinPeSrat.aslc| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat
   WinPePptt.aslc| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi
-  WinPeGpu.asl| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi
+  WinPeGpu.asl| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration
+  WinPeGpuResources.asl| | | |gMondrianPkgTokenSpaceGuid.PcdA730Resources
   WinPeUfs.asl| | | |gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
 
 [Packages]
@@ -23,6 +24,8 @@
   mondrianPkg/mondrian.dec
 
 [FeaturePcd]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration
+  gMondrianPkgTokenSpaceGuid.PcdA730Resources
   gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat
   gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi
   gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
