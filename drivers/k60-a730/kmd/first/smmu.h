@@ -30,9 +30,10 @@ struct k60_smmu {
 // All backing allocations are contiguous and exclusive. 'slots' comes from
 // the owner of the stream table, never a search for apparently unused slots.
 struct a730_lease {
-    uint64_t data_pa[NBUF], table_pa[2];
+    uint64_t data_pa[NBUF], table_pa[2], metadata_pa;
     uint64_t *tables[2];
-    unsigned slots[6], gmu_bank;
+    unsigned slots[6], gmu_bank, smccc_width;
 };
+int k60_validate_lease(const struct a730_lease *);
 int k60_smmu_begin(struct k60_smmu *, const struct a730_lease *);
 int k60_smmu_observe(struct k60_smmu *, int audit);

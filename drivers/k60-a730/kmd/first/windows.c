@@ -128,10 +128,10 @@ static int authenticate(void *cookie, const struct a730_fw *fw)
            w->auth.ready && !w->auth.poisoned && check(w);
 }
 
-static void *alloc_nc(size_t n, uint64_t *pa)
+static void *alloc_nc(size_t n, uint64_t *pa, unsigned bits)
 {
     PHYSICAL_ADDRESS zero = {0}, high;
-    high.QuadPart = (1LL<<36) - 1;
+    high.QuadPart = (1LL<<bits) - 1;
     void *m = MmAllocateContiguousMemorySpecifyCache(n,zero,high,zero,MmNonCached);
     if (m) *pa = (uint64_t)MmGetPhysicalAddress(m).QuadPart;
     return m;
@@ -139,7 +139,10 @@ static void *alloc_nc(size_t n, uint64_t *pa)
 static void release_nc(void *p, size_t n)
 {
     if (p) {
-        RtlSecureZeroMemory(p,n);
+        // Private full-page, uncached allocations. Only aligned writes.
+        volatile uint64_t *q = p;
+        for (size_t i = 0; i < n/8; ++i) q[i] = 0;
+        __asm__ volatile ("dsb sy" ::: "memory");
         MmFreeContiguousMemorySpecifyCache(p,n,MmNonCached);
     }
 }
@@ -175,19 +178,23 @@ static NTSTATUS prepare(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
     }
     for (unsigned i = 0; i < NBUF; i++) {
         w->mem.buf[i].bytes = a730_layout[i].size;
-        w->mem.buf[i].cpu = alloc_nc(a730_layout[i].size,&w->lease.data_pa[i]);
+        w->mem.buf[i].cpu = alloc_nc(a730_layout[i].size,&w->lease.data_pa[i],36);
         if (!w->mem.buf[i].cpu) return STATUS_INSUFFICIENT_RESOURCES;
     }
     for (unsigned i = 0; i < 2; i++) {
-        w->lease.tables[i] = alloc_nc(K60_TABLE_PAGES*4096,&w->lease.table_pa[i]);
+        w->lease.tables[i] = alloc_nc(K60_TABLE_PAGES*4096,&w->lease.table_pa[i],36);
         if (!w->lease.tables[i]) return STATUS_INSUFFICIENT_RESOURCES;
     }
     RtlCopyMemory(w->lease.slots,w->board->slots,sizeof(w->lease.slots));
     w->lease.gmu_bank = w->board->gmu_bank;
     w->config.reserved = w->board->reserved;
-    w->config.metadata.cpu = alloc_nc(4096,&w->config.metadata.physical);
+    w->lease.smccc_width = w->board->pas.smccc_width;
+    w->config.metadata.cpu = alloc_nc(4096,&w->config.metadata.physical,
+                                      w->lease.smccc_width == 32 ? 32 : 36);
     if (!w->config.metadata.cpu) return STATUS_INSUFFICIENT_RESOURCES;
     w->config.metadata.bytes = 4096;
+    w->lease.metadata_pa = w->config.metadata.physical;
+    if (!k60_validate_lease(&w->lease)) return STATUS_INVALID_ADDRESS;
     w->config.signature = images[B02].p;
     w->config.signature_bytes = images[B02].len;
     return STATUS_SUCCESS;
@@ -201,7 +208,8 @@ NTSTATUS A730FirstStart(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
         !board->pas.platform_ready || !board->pas.publish || !board->pas.scm ||
         (board->pas.smccc_width != 32 && board->pas.smccc_width != 64) ||
         !board->reserved.cpu || board->reserved.bytes != 0x2000 ||
-        board->reserved.physical != PongZapReservedPhysical || !db ||
+        board->reserved.physical != PongZapReservedPhysical ||
+        ((uintptr_t)board->reserved.cpu & 4095) || !db ||
         bytes != A730_DB_BYTES || !seq) return STATUS_INVALID_PARAMETER;
     RtlZeroMemory(w,sizeof(*w));
     w->used = 1;
@@ -222,7 +230,10 @@ NTSTATUS A730FirstStart(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
         enum a730_failure rc = a730_run(&w->attempt,&ops,&w->mem,&fw,db,bytes,seq);
         if (rc == PASS && w->attempt.phase == COMPLETE && check(w) &&
             k60_smmu_observe(&w->mmu,1)) return STATUS_SUCCESS;
-        if (rc == PASS) w->attempt.fault = HW_FAULT;
+        if (rc == PASS) {
+            w->attempt.phase = WRITE_FENCE;
+            w->attempt.fault = HW_FAULT;
+        }
         st = rc == TIMEOUT ? STATUS_IO_TIMEOUT : STATUS_DEVICE_HARDWARE_ERROR;
     }
     if (!w->attempt.retain) {

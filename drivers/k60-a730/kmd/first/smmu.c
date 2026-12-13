@@ -13,19 +13,27 @@ static int descriptor(void *cookie, uint64_t pa, uint64_t *v)
     return 0;
 }
 
-static int exclusive(const struct a730_lease *l)
+int k60_validate_lease(const struct a730_lease *l)
 {
-    if (!l || !l->gmu_bank || l->gmu_bank >= 21) return 0;
+    if (!l || !l->gmu_bank || l->gmu_bank >= 21 ||
+        (l->smccc_width != 32 && l->smccc_width != 64) ||
+        (l->smccc_width == 32 && l->metadata_pa > 0xfffff000ULL)) return 0;
     for (unsigned i = 0; i < 6; i++) {
         if (l->slots[i] >= 24) return 0;
         for (unsigned j = 0; j < i; j++) if (l->slots[i] == l->slots[j]) return 0;
     }
-    uint64_t begin[NBUF+2], end[NBUF+2];
-    for (unsigned i = 0; i < NBUF+2; i++) {
-        uint64_t n = i < NBUF ? a730_layout[i].size : K60_TABLE_PAGES * 4096;
-        begin[i] = i < NBUF ? l->data_pa[i] : l->table_pa[i-NBUF];
+    // The metadata page stays CPU/PAS-only. The board command DB and ZAP
+    // reservation are never valid backing for a page table or client mapping.
+    uint64_t begin[NBUF+3], end[NBUF+3];
+    for (unsigned i = 0; i < NBUF+3; i++) {
+        uint64_t n = i < NBUF ? a730_layout[i].size :
+                     i < NBUF+2 ? K60_TABLE_PAGES * 4096 : 4096;
+        begin[i] = i < NBUF ? l->data_pa[i] :
+                   i < NBUF+2 ? l->table_pa[i-NBUF] : l->metadata_pa;
         if (!begin[i] || (begin[i] & 4095) || begin[i] > (1ULL<<36)-n) return 0;
         end[i] = begin[i] + n;
+        if ((begin[i] < 0x80880000ULL && end[i] > 0x80860000ULL) ||
+            (begin[i] < 0x8b91c000ULL && end[i] > 0x8b91a000ULL)) return 0;
         for (unsigned j = 0; j < i; j++)
             if (begin[i] < end[j] && begin[j] < end[i]) return 0;
     }
@@ -62,7 +70,7 @@ static int tables(struct k60_smmu *s, struct k60_domain *d, const struct a730_le
 
 int k60_smmu_begin(struct k60_smmu *s, const struct a730_lease *l)
 {
-    if (!s || s->attempted || !exclusive(l)) return 0;
+    if (!s || s->attempted || !k60_validate_lease(l)) return 0;
     s->attempted = 1;
     ArmSmmu4KIo *io = &s->io;
     uint32_t id0,id1,id2,v;
