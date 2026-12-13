@@ -86,11 +86,11 @@ for proc in ['vkCreateInstance', 'vkEnumerateInstanceExtensionProperties', negot
         assert result == icd.exports[proc]
 print('ICD global procedure resolution passed')
 k = Arm64(work/'checks/fixture.dll')
-for i, mask in enumerate([0x2f8, 0, 1, 0x3ff, 0x200]):
+for i, mask in enumerate([0x5f8, 0, 1, 0x7ff, 0x400, 8, 0x100]):
     assert k.call('fixture_resources', i) == mask
-print('WDK translated descriptors passed. Current ACPI missing mask 0x2f8')
+print('WDK translated descriptors passed. Current ACPI missing mask 0x5f8')
 if '--acpi' in sys.argv:
-    for name,expected in [('WinPeGpu',0x2f8),('GpuResources',0)]:
+    for name,expected in [('WinPeGpu',0x5f8),('GpuResources',0)]:
         raw = (work/'checks/acpi'/(name+'.map')).read_bytes()
         count,irqs = unpack('<II',raw[:8])
         assert len(raw) == 8 + count*16

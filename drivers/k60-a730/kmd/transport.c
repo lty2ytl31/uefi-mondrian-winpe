@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Linux sm8450.dtsi:2427-2444,2517-2531,2569-2584. The GMU range
+// Mondrian 3e34760 mondrian.dts:17560-17565,17766-17802. The GMU range
 // overlaps GPUCC and CX. This is a coverage test, not an ownership grant.
 #include "a730.h"
 
 static const struct a730_span expected[A730_IRQ] = {
     {0x03d00000, 0x40000}, {0x03d9e000, 0x1000}, {0x03d61000, 0x800},
-    {0x03d6a000, 0x35000}, {0x03d50000, 0x10000}, {0x0b290000, 0x10000},
-    {0x03d90000, 0xa000}, {0x03da0000, 0x40000}
+    {0x03d68000, 0x37000}, {0x03d50000, 0x10000}, {0x0b290000, 0x10000},
+    {0x03d90000, 0xa000}, {0x03da0000, 0x40000}, {0x03d40000, 0x10000}
 };
 
 uint32_t a730_missing(const struct a730_span *mem, size_t count, unsigned irqs)
