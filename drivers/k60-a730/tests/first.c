@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Offline WDK callbacks. Never linked into either kernel library.
 #include "../kmd/first/windows.h"
+#include "../kmd/first/power_table.h"
 
 struct fixture {
     unsigned mode, stopped, maps, unmaps, published, calls, gcc[4];
@@ -93,8 +94,16 @@ static int put(void *h, uint32_t off, uint32_t v)
     return 1;
 }
 
+__declspec(dllexport) int export_power(const uint8_t *db, uint8_t *out)
+{
+    return a730_export_power(db,A730_DB_BYTES,out,A730_OEM_BYTES);
+}
+struct crs {
+    uint32_t ranges, irqs;
+    struct a730_span spans[7];
+};
 __declspec(dllexport) NTSTATUS start(struct fixture *f, unsigned mode,
-    const struct a730_blob *blobs, const uint8_t *db, uint8_t *zap, unsigned seq)
+    const struct a730_blob *blobs, const struct crs *resources, uint8_t *zap, unsigned seq)
 {
     f->mode = mode;
     f->gcc[1] = 1;
@@ -109,29 +118,24 @@ __declspec(dllexport) NTSTATUS start(struct fixture *f, unsigned mode,
     f->dx.DxgkCbUnmapMemory = unmap;
     f->resources.list.Count = 1;
     CM_PARTIAL_RESOURCE_LIST *p = &f->resources.list.List[0].PartialResourceList;
-    const unsigned spans[][2] = {
-        {0x03d00000,0x40000}, {0x03d9e000,0x1000}, {0x03d61000,0x800},
-        {0x03d68000,0x37000}, {0x03d50000,0x10000}, {0x0b290000,0x10000},
-        {0x03da0000,0x40000}, {0x03d40000,0x10000}
-    };
-    for (unsigned i = 0; i < (mode == 1 ? 3u : 8u); ++i) {
+    if (resources->ranges > 7 || resources->irqs > 3) return STATUS_INVALID_PARAMETER;
+    for (unsigned i = 0; i < resources->ranges; ++i) {
         CM_PARTIAL_RESOURCE_DESCRIPTOR *r = &p->PartialDescriptors[p->Count++];
         r->Type = CmResourceTypeMemory;
-        r->u.Memory.Start.QuadPart = spans[i][0];
-        r->u.Memory.Length = spans[i][1];
+        r->u.Memory.Start.QuadPart = resources->spans[i].start;
+        r->u.Memory.Length = (ULONG)resources->spans[i].size;
     }
-    for (unsigned i = 0; i < (mode == 1 ? 1u : 3u); ++i) {
+    for (unsigned i = 0; i < resources->irqs; ++i) {
         CM_PARTIAL_RESOURCE_DESCRIPTOR *r = &p->PartialDescriptors[p->Count++];
         r->Type = CmResourceTypeInterrupt;
         r->u.Interrupt.Vector = 80+i;
     }
-    return A730FirstStart(&f->w,&f->dx,&f->board,blobs,db,A730_DB_BYTES,seq);
+    return A730FirstStart(&f->w,&f->dx,&f->board,blobs,seq);
 }
 
-__declspec(dllexport) NTSTATUS repeat(struct fixture *f, const struct a730_blob *blobs,
-                                     const uint8_t *db)
+__declspec(dllexport) NTSTATUS repeat(struct fixture *f, const struct a730_blob *blobs)
 {
-    return A730FirstStart(&f->w,&f->dx,&f->board,blobs,db,A730_DB_BYTES,2);
+    return A730FirstStart(&f->w,&f->dx,&f->board,blobs,2);
 }
 __declspec(dllexport) NTSTATUS release(struct fixture *f, unsigned reset)
 {
