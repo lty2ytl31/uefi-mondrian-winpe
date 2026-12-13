@@ -130,7 +130,7 @@ static NTSTATUS connect(WDFDEVICE dev,struct k60_session *s,struct k60_status *o
 }
 
 NTSTATUS K60StartBoard(WDFDEVICE dev,struct k60_session **slot,struct k60_status *out,
-                       const struct a730_blob *images)
+                       const struct a730_blob *images,const uint8_t *oem7)
 {
     if (*slot) return STATUS_INVALID_DEVICE_STATE;
     out->state=K60_NO_OWNER;
@@ -145,6 +145,7 @@ NTSTATUS K60StartBoard(WDFDEVICE dev,struct k60_session **slot,struct k60_status
     if (st==STATUS_SUCCESS) {
         out->state=K60_FAILED;
         struct a730_windows *w=&s->w;
+        s->supply.oem7=oem7;
         st=A730ColdStart(w,&s->board,&s->supply,images,s->grant.sequence);
         out->rail_step=w->power.step;
         out->rail_fault=w->power.fault;

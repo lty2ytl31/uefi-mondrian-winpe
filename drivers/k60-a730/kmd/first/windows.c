@@ -234,7 +234,7 @@ static NTSTATUS start(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
 {
     if (!w || w->used || !images || !seq || seq == 0x07300302u || seq == ~0x07300302u ||
         (dx ? (!dx->DxgkCbMapMemory || !dx->DxgkCbUnmapMemory) :
-              (!supply || !supply->read || !supply->write)) ||
+              (!supply || !supply->oem7 || !supply->read || !supply->write)) ||
         !board || !board->exclusive || !board->stopped || !board->gcc_read || !board->gcc_write ||
         !board->pas.platform_ready || !board->pas.publish || !board->pas.scm ||
         (board->pas.smccc_width != 32 && board->pas.smccc_width != 64) ||
@@ -259,6 +259,11 @@ static NTSTATUS start(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
     struct snapshot *snap = ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(*snap),0x30333741);
     if (!snap) return STATUS_INSUFFICIENT_RESOURCES;
     st = read_power(snap);
+    // D0 may have been delayed. An individually valid replacement is
+    // not the firmware snapshot from which we prepared the HFI plan.
+    if (NT_SUCCESS(st) && supply &&
+        RtlCompareMemory(supply->oem7,snap->data.table,A730_OEM_BYTES)!=A730_OEM_BYTES)
+        st = STATUS_DEVICE_CONFIGURATION_ERROR;
     if (NT_SUCCESS(st)) st = prepare(w,dx,images);
     if (NT_SUCCESS(st) && supply) {
         const struct k60_access bus = {board->cookie,board->exclusive,supply->read,
