@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#define DXGKDDI_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_7
+#include <ntifs.h>
+#include <dispmprt.h>
+#include <d3dkmddi.h>
+#include "a730.h"
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS A730Resources(const DXGKRNL_INTERFACE *dx, uint32_t *missing);
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS A730Firmware(const struct a730_blob *pinned, struct a730_fw *fw);
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS A730Escape(const struct a730_state *backend, const DXGKARG_ESCAPE *args);
