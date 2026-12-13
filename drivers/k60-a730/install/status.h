@@ -6,13 +6,19 @@
 static const GUID K60_INTERFACE =
     {0x16b8fa0e,0xf857,0x4a85,{0x90,0x60,0x46,0xa9,0x25,0xd7,0xec,0x56}};
 #define K60_STATUS_IOCTL CTL_CODE(FILE_DEVICE_UNKNOWN,0x730+0x100,METHOD_BUFFERED,FILE_READ_ACCESS)
-#define K60_ABI 0x07300001u
+#define K60_ABI 0x07300002u
 #define K60_MODEL 0x07030002u /* board target, not a live GPU register */
 #define K60_BYTES (51u * 4096u)
 #define K60_HWID L"ACPI\\K60G0730"
 #define K60_SERVICE L"K60A730"
+enum k60_state {
+    K60_STAGED, K60_RESOURCES, K60_TABLE, K60_NO_OWNER,
+    K60_REFUSED, K60_FAILED, K60_INITIALIZED, K60_QUARANTINE
+};
 struct k60_status {
     uint32_t abi, model, missing, memory_count, irq_count;
     uint32_t sqe_version, gmu_version, staged_bytes, power_status, prepared;
+    uint32_t state, start_status, rail_step, rail_fault, rail_writes;
+    uint32_t phase, fault, accepted, engine_writes, passed_fence;
 };
-_Static_assert(sizeof(struct k60_status) == 40, "wire layout");
+_Static_assert(sizeof(struct k60_status) == 80, "wire layout");

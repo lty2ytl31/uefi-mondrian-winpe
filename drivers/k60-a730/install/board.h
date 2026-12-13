@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "status.h"
+#include "../kmd/a730.h"
+
+struct k60_session;
+int A730ExactResources(const struct a730_span *,unsigned);
+NTSTATUS K60StartBoard(WDFDEVICE,struct k60_session **,struct k60_status *,
+                       const struct a730_blob *);
+NTSTATUS K60StopBoard(struct k60_session **);

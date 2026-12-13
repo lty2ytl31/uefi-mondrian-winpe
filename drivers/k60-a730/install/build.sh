@@ -25,7 +25,7 @@ emit({n:(build.parent/'package'/n).read_bytes() for n in names},build)
 PY
 cd "$bin"
 cp "$here"/{main.rc,ui.h} .
-sed 's/730.Portable/730.PESetup/;s/0.1.0.0/0.1.0.1/' "$here/../portable/app.manifest" > app.manifest
+sed 's/730.Portable/730.PESetup/;s/0.1.0.0/0.2.0.0/' "$here/../portable/app.manifest" > app.manifest
 aarch64-w64-mingw32-windres -c 65001 -I . main.rc -O coff -o app.res.o
 aarch64-w64-mingw32-clang -std=c11 -O2 -Wall -Wextra -Werror -municode -mwindows \
     -D_WIN32_WINNT=0x0a00 -I. -I"$work/src/zlib" "$here/setup.c" app.res.o \

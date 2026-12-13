@@ -58,7 +58,7 @@ class Device:
         u.mem_write(symbols['WdfFunctions_01015'],pack('<Q',WDF))
         u.mem_write(symbols['WdfDriverGlobals'],pack('<Q',42))
         # WDK 1.15 wdffuncenum.h. Match indices independently of driver code.
-        for i in (55,66,75,77,116,126,152,157,202,265,270,304,305):
+        for i in (55,66,75,77,116,126,131,152,157,202,265,270,304,305):
             self.hook(WDF+8*i,i)
         u.hook_add(UC_HOOK_CODE,self.fn,begin=STUB,end=STUB+0x1000)
         legacy = mode == 'installed'
@@ -68,9 +68,12 @@ class Device:
         for i,(start,size) in enumerate(iter_unpack('<QQ',data[8:])):
             if mode == 'bad-base' and start == 0x3d00000:
                 start += 4
-            u.mem_write(RES+32*i,pack('<BBHQI',3,1,0,start,size))
+            if mode == 'overbroad' and start == 0x3d00000:
+                size += 4096
+            u.mem_write(RES+32*i,pack('<BBHQI',3,2 if mode=='shared' else 1,0,start,size))
         for i in range(irq):
-            u.mem_write(RES+32*(i+n),pack('<BBH',2,1,int(mode == 'bad-irq')))
+            u.mem_write(RES+32*(i+n),pack('<BBHII',2,1,int(mode == 'bad-irq'),0,
+                332 if mode == 'wrong-gsi' else [332,336,337][i]))
         if mode == 'bad-image':
             where = symbols['img0']+1024
             u.mem_write(where,bytes([u.mem_read(where,1)[0]^1]))
@@ -97,7 +100,7 @@ class Device:
             u.mem_write(e,raw)
             u.mem_write(f,pack('<I',len(raw)))
         elif name == 55:
-            for cb in ['K60Prepare','K60Release']:
+            for cb in ['K60Prepare','K60Release','K60D0Entry','K60D0Exit']:
                 assert pack('<Q',symbols[cb]) in u.mem_read(c,128)
         elif name == 66:
             assert c == 0x22
@@ -105,6 +108,9 @@ class Device:
             u.mem_write(d,pack('<Q',123))
         elif name == 77:
             assert b == 123 and not d
+        elif name == 131:
+            assert mode=='candidate' and b==123 and e==72 and f==1 and not g
+            ret = 0xc00000bb
         elif name == 152:
             assert pack('<Q',symbols['K60Request']) in u.mem_read(c,96)
         elif name == 157:
@@ -115,7 +121,7 @@ class Device:
         elif name == 265:
             self.reply = (c & 0xffffffff,d)
         elif name == 270:
-            assert c == 40
+            assert c == 80
             u.mem_write(d,pack('<Q',OUTPUT))
         elif name == 304:
             ret = self.count
@@ -159,7 +165,7 @@ class Device:
         u.reg_write(LR,STOP)
         for i,v in enumerate(args):
             u.reg_write(X0+i,v)
-        u.emu_start(symbols[key],STOP,count=8000000)
+        u.emu_start(symbols[key],STOP,count=150000000)
         assert u.reg_read(PC)==STOP
         return u.reg_read(X0)&0xffffffff
 
@@ -171,31 +177,37 @@ class Device:
             assert rc == 0xc000000e
             return
         assert not rc
-        rc = self.call('K60Prepare',123,0,1)
+        rc = self.call('K60Prepare',123,0 if mode=='no-raw' else 2,1)
         if mode in ('pool1','pool2','bad-image','bad-base','bad-irq'):
             expected = {'pool1':0xc000009a,'pool2':0xc000009a,'bad-image':0xc0000428}
             assert rc == expected.get(mode,0xc0000182),hex(rc)
         else:
             assert not rc and self.hashes == 6 and len(self.alloc) == 1
-            self.call('K60Request',10,11,40,0,IOCTL)
-            assert self.reply == (0,40)
-            data = bytes(self.u.mem_read(OUTPUT,40))
-            fields = unpack('<10I',data)
+            assert not self.call('K60D0Entry',123,0)
+            assert self.call('K60D0Entry',123,0) == 0xc0000184
+            self.call('K60Request',10,11,80,0,IOCTL)
+            assert self.reply == (0,80)
+            data = bytes(self.u.mem_read(OUTPUT,80))
+            fields = unpack('<20I',data)
             resources = (0x5f8,3,1) if mode == 'installed' else (0,7,3)
-            assert fields[:8] == (0x07300001,0x07030002,*resources,0x1730158,0x40000007,208896), fields
-            assert (fields[8]==0) == (fields[9]==1) == (mode=='candidate')
+            assert fields[:8] == (0x07300002,0x07030002,*resources,0x1730158,0x40000007,208896), fields
+            assert (fields[8]==0) == (fields[9]==1) == (mode not in ('installed','duplicate','bad-table'))
+            assert fields[10] == {'candidate':3,'duplicate':2,'bad-table':2}.get(mode,1), fields
+            assert fields[11] and not any(fields[12:]) and len(self.alloc)==1
             if mode in ('installed','candidate'):
                 print(mode,'missing',hex(fields[2]),'staged',fields[7],'HFI plan',fields[9])
                 (j/'checks'/(mode+'.status')).write_bytes(data)
-            for args in [(39,0,IOCTL),(40,4,IOCTL),(40,0,IOCTL+4)]:
+            for args in [(40,0,IOCTL),(80,4,IOCTL),(80,0,IOCTL+4)]:
                 self.call('K60Request',10,11,*args)
                 assert self.reply == (0xc0000010,0)
+            assert not self.call('K60D0Exit',123,3)
         assert not self.call('K60Release',123,1) and not self.alloc
-        self.call('K60Request',10,11,40,0,IOCTL)
+        self.call('K60Request',10,11,80,0,IOCTL)
         assert self.reply == (0xc00000a3,0)
 
 cases = ('installed','candidate','wrong','pool1','pool2','bad-image','bad-base','bad-irq',
-         'duplicate','bad-table')
-for case in cases:
-    Device(case).test()
-print(len(cases),'ARM64 driver cases passed with simulated WDF, OS services and OEM7.')
+         'duplicate','bad-table','no-raw','wrong-gsi','overbroad','shared')
+if __name__ == '__main__':
+    for case in cases:
+        Device(case).test()
+    print(len(cases),'ARM64 driver cases passed with simulated WDF, OS services and OEM7.')

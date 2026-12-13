@@ -129,11 +129,11 @@ class Setup(w.Machine):
             ret = 66
             self.handles[66] = INTERFACE
         elif name == 'DeviceIoControl':
-            assert a == 66 and b == 0x2260c0 and not c and not d and f == 40
+            assert a == 66 and b == 0x2260c0 and not c and not d and f == 80
             self.reads += 1
             data = READY if mode == 'candidate' else NORMAL
-            u.mem_write(e,bytes(40) if mode=='invalid' else data)
-            store(g,40)
+            u.mem_write(e,bytes(80) if mode=='invalid' else data)
+            store(g,80)
             ret = 1
         else:
             return super().win32(u,pc,size,ctx)
@@ -168,6 +168,8 @@ class Setup(w.Machine):
             if not expected:
                 assert self.reads == 1 and '204 KiB' in text
                 assert ('5F8' in text) == (mode != 'candidate')
+                assert ('板级服务' in text) == (mode == 'candidate')
+                assert '未上电' in text and '暂无图形加速' in text
             if mode == 'signed-refused':
                 assert '52' in text and '签名' in text
         assert self.launched == launches and not self.handles
