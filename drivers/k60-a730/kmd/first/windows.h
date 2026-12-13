@@ -6,7 +6,7 @@
 
 // Kernel-only board services. The signed platform driver owns the shared
 // resources and must retain their leases until explicit reset. No defaults.
-// Use driver-owned, immutable resident copies of the database and firmware.
+// Use driver-owned immutable resident firmware. Power data comes from ACPI.
 struct a730_board {
     void *cookie;
     int (*exclusive)(void *);  // PnP identity, rails, clocks and stream ownership
@@ -40,7 +40,7 @@ struct a730_windows {
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS A730FirstStart(struct a730_windows *, const DXGKRNL_INTERFACE *,
     const struct a730_board *, const struct a730_blob images[IMAGE_COUNT],
-    const uint8_t *db, size_t db_bytes, uint32_t sequence);
+    uint32_t sequence);
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS A730FirstRelease(struct a730_windows *);

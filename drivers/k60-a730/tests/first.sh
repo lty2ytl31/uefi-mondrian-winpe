@@ -20,4 +20,5 @@ clang --target=aarch64-pc-windows-msvc -std=c11 -O2 -ffreestanding -fno-builtin 
 lld-link /dll /noentry /nodefaultlib /machine:arm64 /out:"$out/first.dll" \
     /libpath:"$work/tools/wdk/c/Lib/$kit/km/ARM64" "$out/first.obj" \
     "$work/artifacts/kernel/k60-first-submit.lib" cng.lib ntoskrnl.lib hal.lib
+python3 acpi.py "$work" ${K60_DSDT:+"$K60_DSDT"}
 python3 first.py "$work"

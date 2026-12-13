@@ -4,6 +4,7 @@
 from pathlib import Path
 from struct import pack, unpack
 import sys
+import zlib
 from unicorn import UC_HOOK_MEM_WRITE, UC_HOOK_MEM_READ
 from arm64 import Arm64, base, X0
 from boot import db
@@ -14,6 +15,9 @@ work = Path(sys.argv[1])
 CORE, CC, MMU, PDC = 0x3d00000, 0x3d90000, 0x3da0000, 0xb290000
 DATA, HIGH, STATE, DB, ZAP = 0x10000000, 0x800000000, base+0xc0000, base+0xd0000, base+0xf0000
 SEQ = 0x1a2b3c4d
+CRS, OEM, POOL = base+0x400, base+0xf2000, 0x4000000
+TABLE_ERRORS = ['no-table','duplicate','bad-acpi','bad-crc','bad-oem','short-table',
+                'bad-format','wrong-chip','hidden','db','pool']
 FILES = ('a730_sqe.fw','gmu_gen70000.bin','a730_zap.mdt','a730_zap.b00','a730_zap.b01','a730_zap.b02')
 BLOBS = [(work/'firmware'/f).read_bytes() for f in FILES]
 CASES = ['ok','current-acpi','denied','no-pas','map','slots','auth','transport','pas32','high32']
@@ -65,7 +69,34 @@ class Model(Arm64):
         if case == 'hash':
             # The real leading SQE word is already zero.
             self.set(base+0x1000, self.word(base+0x1000) ^ 1)
-        self.u.mem_write(DB, bytes(0x20000) if case == 'db' else db())
+        self.pool = False
+        self.u.mem_map(POOL,0x21000)
+        source = 'WinPeGpu' if case == 'current-acpi' else 'GpuResources'
+        self.u.mem_write(CRS,(work/'checks/acpi'/(source+'.map')).read_bytes())
+        snapshot = bytearray(db())
+        snapshot[-16:] = b'never-export-me!'
+        self.u.mem_write(DB,bytes(snapshot))
+        assert self.call('export_power',DB,OEM) == 1
+        table = self.u.mem_read(OEM,2048)
+        assert table[:4] == b'OEM7' and table[16:24] == b'K60A730 '
+        assert not sum(table)%256 and self.word(OEM+40) == zlib.crc32(table[48:])
+        assert b'never-export-me!' not in table
+        for key in (b'gfx.lvl',b'mx.lvl',b'cx.lvl',b'SH0',b'MC0',b'ACV',b'CN0'):
+            assert table.count(key) == 1
+        if case == 'ok':
+            (work/'checks/synthetic-oem7.bin').write_bytes(table)
+        if case == 'db':
+            self.set(DB+4,0)
+            assert not self.call('export_power',DB,OEM)
+        offset = {'bad-acpi':9,'bad-crc':40,'bad-oem':16,'wrong-chip':36,'bad-format':44,
+                  'db':52,'hidden':2047}.get(case)
+        if offset is not None:
+            table[offset] ^= 1
+            if case in ('db','hidden'):
+                table[40:44] = pack('<I',zlib.crc32(table[48:]))
+            if case != 'bad-acpi':
+                table[9] = (table[9]-sum(table)) & 255
+        self.table = bytes(table[:-1] if case == 'short-table' else table)
         self.u.hook_add(UC_HOOK_MEM_WRITE, self.on_write, begin=CORE, end=CORE+0xdffff)
         for addr in (CC+0x9318, CC+0x93ec, CC+0x9010, MMU+0x20058, MMU+0x21058):
             self.u.hook_add(UC_HOOK_MEM_READ, self.on_read, begin=addr, end=addr)
@@ -86,7 +117,27 @@ class Model(Arm64):
         name = self.calls[addr]
         a,b,c,d,e = [u.reg_read(X0+i) for i in range(5)]
         ret = 0
-        if name == 'KeQueryInterruptTimePrecise':
+        if name == 'ExAllocatePool2':
+            assert not self.pool and a == 64 and b == 0x20800 and c == 0x30333741
+            if self.case != 'pool':
+                self.pool = True
+                ret = POOL
+        elif name == 'ExFreePoolWithTag':
+            assert self.pool and a == POOL and b == 0x30333741
+            self.pool = False
+            u.mem_write(POOL,b'\xcc'*0x20800)
+        elif name == 'ExEnumerateSystemFirmwareTables':
+            assert self.pool and a == 0x41435049 and c == 2048
+            count = {'no-table':0,'duplicate':2}.get(self.case,1)
+            ids = b'FACPDSDT' + b'OEM7'*count
+            u.mem_write(b,ids)
+            self.set(d,len(ids))
+        elif name == 'ExGetSystemFirmwareTable':
+            assert self.pool and a == 0x41435049 and b == 0x374d454f and d == 2048
+            assert self.case not in ('duplicate','no-table')
+            u.mem_write(c,self.table)
+            self.set(e,len(self.table))
+        elif name == 'KeQueryInterruptTimePrecise':
             self.time += 1
             ret = self.time*10
             u.mem_write(a, pack('<Q', ret))
@@ -265,11 +316,12 @@ class Model(Arm64):
     def run(self):
         case = self.case
         status = self.call('start',STATE,CASES.index(case) if case in CASES else 0,
-                           base,DB,ZAP,SEQ) & 0xffffffff
+                           base,CRS,ZAP,SEQ) & 0xffffffff
+        assert not self.pool
         s = self.report()
         print(f"{case:14} status={status:08x} phase={s['phase']:2} fault={s['fault']:2} "
               f"mmu={s['mmu']} HFI={self.hfi} WPTR={self.doorbells} PAS={s['calls']}",flush=True)
-        assert self.call('repeat',STATE,base,DB) & 0x80000000
+        assert self.call('repeat',STATE,base) & 0x80000000
         assert s == self.report()
         if case in ('ok','pas32'):
             assert not status and s['phase'] == 14 and not s['fault'], s
@@ -278,7 +330,7 @@ class Model(Arm64):
             assert s['fence'] == SEQ and s['active'] and s['retain']
         else:
             assert status & 0x80000000 and s['phase'] != 14, s
-            if case in ('current-acpi','denied','no-pas','hash'):
+            if case in ('current-acpi','denied','no-pas','hash') or case in TABLE_ERRORS:
                 assert not s['maps'] and not self.alloc
                 assert s['missing'] == (0x5f8 if case == 'current-acpi' else 0)
             if case in ('map','oom','db','slots','alias','high32','zap-overlap',
@@ -287,7 +339,7 @@ class Model(Arm64):
                 assert not self.smmu
             if case in ('bank','asid','foreign','route','fault'):
                 assert not self.smmu and s['fault'] == 6, s
-            failures = {'db':2,'clock':4,'running':5,'cm3':8,'no-reply':10,'bad-ack':12,
+            failures = {'clock':4,'running':5,'cm3':8,'no-reply':10,'bad-ack':12,
                         'reject':12,'smmu-fault':8,'detach':8,'no-hold':10,'cp-fault':8,
                         'no-rptr':10,'auth':13,'transport':13,'tamper':13}
             if case in failures:
@@ -310,7 +362,7 @@ class Model(Arm64):
         assert self.report()['unmaps'] == s['maps'] and sorted(self.freed) == self.alloc
 
 
-cases = CASES + ['hash','oom','db','clock','running','bank','asid','foreign','route','fault',
+cases = CASES + TABLE_ERRORS + ['hash','oom','clock','running','bank','asid','foreign','route','fault',
                  'alias','cm3','no-reply','bad-ack','reject','smmu-fault','detach','no-hold',
                  'cp-fault','no-rptr','tamper','no-write','stale','no-fence','late-tamper',
                  'zap-overlap','db-overlap','meta-overlap']

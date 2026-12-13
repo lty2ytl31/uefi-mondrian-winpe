@@ -3,6 +3,7 @@
 // 81469ff ddi.c:247-279 and hw.c:2917-2959 inspire the adapter lifetime.
 // Only DxgkCbMapMemory of verified translated GPU resources is allowed here.
 #include "windows.h"
+#include "power_table.h"
 
 enum { CORE_REG, GMU_REG, RSCC_REG, PDC_REG, SMMU_REG, WINDOWS };
 static const struct a730_span spaces[WINDOWS] = {
@@ -199,9 +200,32 @@ static NTSTATUS prepare(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
     w->config.signature_bytes = images[B02].len;
     return STATUS_SUCCESS;
 }
+// WDK 10.0.28000 wdm.h:29599-29617. Provider 'ACPI', little-endian
+// table ID '7MEO'. Refuse ambiguous OEM signatures on a foreign platform.
+struct snapshot {
+    union { ULONG ids[A730_OEM_BYTES/4]; uint8_t table[A730_OEM_BYTES]; } data;
+    uint8_t db[A730_DB_BYTES];
+};
+static NTSTATUS read_power(struct snapshot *s)
+{
+    const ULONG provider = 0x41435049;
+    ULONG n = 0, hits = 0;
+    NTSTATUS st = ExEnumerateSystemFirmwareTables(provider,s->data.ids,sizeof(s->data),&n);
+    if (!NT_SUCCESS(st)) return st;
+    if (n > sizeof(s->data) || n % sizeof(ULONG)) return STATUS_DEVICE_CONFIGURATION_ERROR;
+    for (ULONG i = 0; i < n / sizeof(ULONG); i++)
+        if (s->data.ids[i] == A730_OEM_ID) hits++;
+    if (hits != 1) return STATUS_DEVICE_CONFIGURATION_ERROR;
+    n = 0;
+    st = ExGetSystemFirmwareTable(provider,A730_OEM_ID,s->data.table,sizeof(s->data),&n);
+    if (!NT_SUCCESS(st)) return st;
+    return a730_import_power(s->data.table,n,s->db,sizeof(s->db)) ?
+           STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+}
+
 NTSTATUS A730FirstStart(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
     const struct a730_board *board, const struct a730_blob images[IMAGE_COUNT],
-    const uint8_t *db, size_t bytes, uint32_t seq)
+    uint32_t seq)
 {
     if (!w || w->used || !dx || !dx->DxgkCbMapMemory || !dx->DxgkCbUnmapMemory ||
         !board || !board->exclusive || !board->stopped || !board->gcc_read || !board->gcc_write ||
@@ -209,8 +233,7 @@ NTSTATUS A730FirstStart(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
         (board->pas.smccc_width != 32 && board->pas.smccc_width != 64) ||
         !board->reserved.cpu || board->reserved.bytes != 0x2000 ||
         board->reserved.physical != PongZapReservedPhysical ||
-        ((uintptr_t)board->reserved.cpu & 4095) || !db ||
-        bytes != A730_DB_BYTES || !seq) return STATUS_INVALID_PARAMETER;
+        ((uintptr_t)board->reserved.cpu & 4095) || !seq) return STATUS_INVALID_PARAMETER;
     RtlZeroMemory(w,sizeof(*w));
     w->used = 1;
     w->board = board;
@@ -223,19 +246,24 @@ NTSTATUS A730FirstStart(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
     if (!NT_SUCCESS(st)) return st;
     if (!exclusive(w) || board->pas.platform_ready(board->pas.cookie))
         return STATUS_DEVICE_NOT_READY;
-    st = prepare(w,dx,images);
+    struct snapshot *snap = ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(*snap),0x30333741);
+    if (!snap) return STATUS_INSUFFICIENT_RESOURCES;
+    st = read_power(snap);
+    if (NT_SUCCESS(st)) st = prepare(w,dx,images);
     if (NT_SUCCESS(st)) {
         const struct a730_io ops = {w,read_word,write_word,time_us,delay_us,
                                     exclusive,attach,check,authenticate};
-        enum a730_failure rc = a730_run(&w->attempt,&ops,&w->mem,&fw,db,bytes,seq);
-        if (rc == PASS && w->attempt.phase == COMPLETE && check(w) &&
-            k60_smmu_observe(&w->mmu,1)) return STATUS_SUCCESS;
-        if (rc == PASS) {
-            w->attempt.phase = WRITE_FENCE;
-            w->attempt.fault = HW_FAULT;
+        enum a730_failure rc = a730_run(&w->attempt,&ops,&w->mem,&fw,snap->db,sizeof(snap->db),seq);
+        if (rc != PASS || w->attempt.phase != COMPLETE || !check(w) ||
+            !k60_smmu_observe(&w->mmu,1)) {
+            if (rc == PASS) {
+                w->attempt.phase = WRITE_FENCE;
+                w->attempt.fault = HW_FAULT;
+            }
+            st = rc == TIMEOUT ? STATUS_IO_TIMEOUT : STATUS_DEVICE_HARDWARE_ERROR;
         }
-        st = rc == TIMEOUT ? STATUS_IO_TIMEOUT : STATUS_DEVICE_HARDWARE_ERROR;
     }
+    ExFreePoolWithTag(snap,0x30333741);
     if (!w->attempt.retain) {
         NTSTATUS release = A730FirstRelease(w);
         if (!NT_SUCCESS(release)) return release;
