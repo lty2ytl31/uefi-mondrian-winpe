@@ -217,6 +217,16 @@ static int handshake(struct engine *e)
     return stop(e, TIMEOUT);
 }
 
+// DMA destinations are uncached ARM64 mappings. Keep accesses naturally
+// aligned even when the firmware view starts partway into a file.
+static void upload(uint8_t *dst, const uint8_t *src, size_t n)
+{
+    volatile uint32_t *words = (volatile uint32_t *)dst;
+    for (size_t i = 0; i < n; i += 4)
+        words[i/4] = src[i] | (src[i+1] << 8) | (src[i+2] << 16) |
+                     ((uint32_t)src[i+3] << 24);
+}
+
 enum a730_failure a730_run(struct a730_attempt *a, const struct a730_io *ops,
     const struct a730_memory *m, const struct a730_fw *fw, const uint8_t *db,
     size_t bytes, uint32_t seq)
@@ -232,20 +242,23 @@ enum a730_failure a730_run(struct a730_attempt *a, const struct a730_io *ops,
     a->seq = seq;
     if (!a->tag || a->tag == UINT32_MAX) return a->fault = BAD_INPUT;
     if (!a730_power_tables(0x07030002,db,bytes,&a->boot.tables)) return a->fault = BAD_DB;
+    // Finish staging all mappings before making any stream live.
+    for (unsigned j = 0; j < NBUF; j++) {
+        volatile uint64_t *p = (volatile uint64_t *)m->buf[j].cpu;
+        for (size_t i = 0; i < m->buf[j].bytes/8; ++i) p[i] = 0;
+    }
+    upload(m->buf[CACHE].cpu,fw->copy[1].data,fw->copy[1].bytes);
+    upload(m->buf[SQE_CODE].cpu,fw->sqe.p,fw->sqe.len);
+    struct a730_hfi q;
+    if (!a730_hfi_init(&q,(uint32_t *)m->buf[HFI].cpu,m->buf[HFI].bytes,a730_layout[HFI].va) ||
+        a730_prepare_boot(&a->boot,&q,0x07030002,db,bytes) != A730_PREPARED)
+        return a->fault = HFI_FAIL;
+    flush_io();
     a->phase = POWER;
     if (!start_cx(e)) return a->fault;
     a->phase = DMA;
     if (!ops->bind(ops->cookie,m)) return a->fault = DMA_FAIL;
     if (!alive(e)) return a->fault;
-    // Dedicated, private, noncached mappings. Masters are still stopped.
-    for (unsigned j = 0; j < NBUF; j++)
-        __builtin_memset(m->buf[j].cpu,0,m->buf[j].bytes);
-    __builtin_memcpy(m->buf[CACHE].cpu,fw->copy[1].data,fw->copy[1].bytes);
-    __builtin_memcpy(m->buf[SQE_CODE].cpu,fw->sqe.p,fw->sqe.len);
-    struct a730_hfi q;
-    if (!a730_hfi_init(&q,(uint32_t *)m->buf[HFI].cpu,m->buf[HFI].bytes,a730_layout[HFI].va) ||
-        a730_prepare_boot(&a->boot,&q,0x07030002,db,bytes) != A730_PREPARED)
-        return a->fault = HFI_FAIL;
     a->phase = CM3;
     if (!start_cm3(e)) return a->fault;
     a->phase = VOTES;

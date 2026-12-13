@@ -16,7 +16,7 @@ DATA, HIGH, STATE, DB, ZAP = 0x10000000, 0x800000000, base+0xc0000, base+0xd0000
 SEQ = 0x1a2b3c4d
 FILES = ('a730_sqe.fw','gmu_gen70000.bin','a730_zap.mdt','a730_zap.b00','a730_zap.b01','a730_zap.b02')
 BLOBS = [(work/'firmware'/f).read_bytes() for f in FILES]
-CASES = ['ok','current-acpi','denied','no-pas','map','slots','auth','transport','pas32']
+CASES = ['ok','current-acpi','denied','no-pas','map','slots','auth','transport','pas32','high32']
 FIELDS = ('phase fault retain writes reg value clock accepted wptr rptr scratch fence missing '
           'mmu active ready poisoned zap maps unmaps published calls released').split()
 
@@ -63,7 +63,8 @@ class Model(Arm64):
             self.u.mem_write(base+16*i, pack('<QQ', addr, len(blob)))
             self.u.mem_write(addr, blob)
         if case == 'hash':
-            self.set(base+0x1000, 0)
+            # The real leading SQE word is already zero.
+            self.set(base+0x1000, self.word(base+0x1000) ^ 1)
         self.u.mem_write(DB, bytes(0x20000) if case == 'db' else db())
         self.u.hook_add(UC_HOOK_MEM_WRITE, self.on_write, begin=CORE, end=CORE+0xdffff)
         for addr in (CC+0x9318, CC+0x93ec, CC+0x9010, MMU+0x20058, MMU+0x21058):
@@ -100,7 +101,8 @@ class Model(Arm64):
                 self.time += 10000
         elif name == 'MmAllocateContiguousMemorySpecifyCache':
             assert 0 < a <= 0x1000000 and not a%4096 and not b and not d and not e
-            assert c == (1<<36)-1 or (c == 0xffffffff and a == 4096)
+            low = self.case in ('pas32','high32') and len(self.alloc) == 11
+            assert c == (0xffffffff if low else (1<<36)-1)
             if self.case != 'oom' or len(self.alloc) != 5:
                 ret = self.next
                 self.next += a
@@ -113,7 +115,13 @@ class Model(Arm64):
             if self.case == 'alias' and len(self.alloc) == 7:
                 ret = self.alloc[5][0]+HIGH
             if self.case == 'pas32' and len(self.alloc) == 12:
-                ret = a
+                ret = 0xc8000000
+            if self.case == 'zap-overlap' and len(self.alloc) == 5:
+                ret = 0x8b919000
+            if self.case == 'db-overlap' and len(self.alloc) == 10:
+                ret = 0x80860000
+            if self.case == 'meta-overlap' and len(self.alloc) == 12:
+                ret = self.alloc[0][0]+HIGH
         elif name == 'MmFreeContiguousMemorySpecifyCache':
             assert (a,b) in self.alloc and (a,b) not in self.freed and not c
             assert not any(u.mem_read(a,min(b,4096)))
@@ -219,6 +227,8 @@ class Model(Arm64):
                 self.set(self.translate(0,data[1],write=True),data[3])
             if self.case != 'no-fence':
                 self.set(self.translate(0,data[8],write=True),data[10]+int(self.case == 'stale'))
+            if self.case == 'late-tamper':
+                self.set(self.alloc[10][0]+8,3)
         self.set(CORE+4*0x806,wptr)
 
     def on_write(self, u, access, addr, size, val, _):
@@ -271,17 +281,24 @@ class Model(Arm64):
             if case in ('current-acpi','denied','no-pas','hash'):
                 assert not s['maps'] and not self.alloc
                 assert s['missing'] == (0x5f8 if case == 'current-acpi' else 0)
-            if case in ('map','oom','db'):
+            if case in ('map','oom','db','slots','alias','high32','zap-overlap',
+                        'db-overlap','meta-overlap'):
                 assert s['released'] and not s['retain'] and not s['writes']
-            if case in ('slots','bank','asid','foreign','route','fault','alias'):
+                assert not self.smmu
+            if case in ('bank','asid','foreign','route','fault'):
                 assert not self.smmu and s['fault'] == 6, s
+            failures = {'db':2,'clock':4,'running':5,'cm3':8,'no-reply':10,'bad-ack':12,
+                        'reject':12,'smmu-fault':8,'detach':8,'no-hold':10,'cp-fault':8,
+                        'no-rptr':10,'auth':13,'transport':13,'tamper':13}
+            if case in failures:
+                assert s['fault'] == failures[case], s
             if case in ('no-rptr','cp-fault','tamper','auth','transport'):
                 assert self.doorbells == [10]
                 assert s['calls'] == {'auth':3,'transport':1}.get(case,0)
                 assert bool(s['poisoned']) == (case in ('auth','transport'))
-            elif case in ('no-write','stale','no-fence'):
+            elif case in ('no-write','stale','no-fence','late-tamper'):
                 assert self.doorbells == [10,12,23]
-                assert s['fault'] == {'no-write':15,'stale':14,'no-fence':10}[case]
+                assert s['fault'] == {'no-write':15,'stale':14,'no-fence':10,'late-tamper':8}[case]
             else:
                 assert not self.doorbells and not s['calls']
         if s['retain']:
@@ -295,7 +312,8 @@ class Model(Arm64):
 
 cases = CASES + ['hash','oom','db','clock','running','bank','asid','foreign','route','fault',
                  'alias','cm3','no-reply','bad-ack','reject','smmu-fault','detach','no-hold',
-                 'cp-fault','no-rptr','tamper','no-write','stale','no-fence']
+                 'cp-fault','no-rptr','tamper','no-write','stale','no-fence','late-tamper',
+                 'zap-overlap','db-overlap','meta-overlap']
 for case in cases:
     Model(case).run()
 print(f'{len(cases)} offline scenarios passed. No real GPU, PAS authentication or graphics API.')

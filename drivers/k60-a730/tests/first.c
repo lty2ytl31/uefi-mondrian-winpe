@@ -100,7 +100,7 @@ __declspec(dllexport) NTSTATUS start(struct fixture *f, unsigned mode,
     f->gcc[1] = 1;
     f->board = (struct a730_board){
         f,exclusive,stopped,get,put,{0,1,2,3,4,5},1,
-        {f,mode == 8 ? 32 : 64,ready,publish,scm},{zap,0x8b91a000ULL,8192}
+        {f,(mode == 8 || mode == 9) ? 32 : 64,ready,publish,scm},{zap,0x8b91a000ULL,8192}
     };
     if (mode == 5) f->board.slots[5] = 0;
     f->dx.DeviceHandle = f;
