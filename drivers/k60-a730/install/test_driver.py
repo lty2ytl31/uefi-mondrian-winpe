@@ -29,11 +29,21 @@ libs = {i.name.lower():i for p in (b/'pe',j/'pe') for i in p.rglob('*') if i.is_
 count = 0
 for dll in exe.DIRECTORY_ENTRY_IMPORT:
     name = dll.dll.decode().lower()
-    assert name in ('ntoskrnl.exe','cng.sys','wdfldr.sys')
+    assert name in ('ntoskrnl.exe','cng.sys','wdfldr.sys','hal.dll')
     pe = pefile.PE(str(libs[name]),fast_load=True)
     assert pe.FILE_HEADER.Machine == 0xaa64
     pe.parse_data_directories(directories=[0])
     exports = {i.name for i in pe.DIRECTORY_ENTRY_EXPORT.symbols if i.address and not i.forwarder}
+    if name == 'hal.dll':
+        # BYDJ forwards the bounded clock stall to the ARM64 kernel.
+        target = b'KeStallExecutionProcessor'
+        assert [i.name for i in dll.imports] == [target]
+        assert any(i.name == target and i.forwarder == b'ntoskrnl.' + target
+                   for i in pe.DIRECTORY_ENTRY_EXPORT.symbols)
+        kernel = pefile.PE(str(libs['ntoskrnl.exe']),fast_load=True)
+        kernel.parse_data_directories(directories=[0])
+        assert kernel.FILE_HEADER.Machine == 0xaa64
+        exports = {i.name for i in kernel.DIRECTORY_ENTRY_EXPORT.symbols if i.address and not i.forwarder}
     for item in dll.imports:
         assert item.name in exports, (name,item.name)
         count += 1
