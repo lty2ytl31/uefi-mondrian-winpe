@@ -18,6 +18,10 @@
 #define MONDRIAN_SRAT_CAPACITY  MONDRIAN_MAX_RANGES
 #include <MondrianSrat.h>
 
+#if defined (MONDRIAN_A730_RESOURCES) && MONDRIAN_A730_RESOURCES
+#include "GpuPower.h"
+#endif
+
 STATIC
 EFI_STATUS
 PublishSrat (CONST DDR_LIST *List)
@@ -131,5 +135,9 @@ UpdateAcpiTables (VOID)
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "K60 DDR: SMBIOS ranges: %r\n", Status));
     }
+#if defined (MONDRIAN_A730_RESOURCES) && MONDRIAN_A730_RESOURCES
+    Status = PublishGpuPower ();
+    DEBUG ((DEBUG_INFO, "K60 GPU: ACPI power snapshot: %r\n", Status));
+#endif
   }
 }
