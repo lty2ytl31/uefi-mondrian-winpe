@@ -3,7 +3,7 @@
 """Execute AArch64 routines in isolation. No Windows loader, GPU or KMD."""
 import hashlib
 from pathlib import Path
-from struct import pack, unpack, pack_into
+from struct import pack, unpack
 import sys
 import pefile
 from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE
@@ -156,4 +156,37 @@ assert k.u.mem_read(arena+56492, 0x33000-56492) == bytes(0x33000-56492)
 assert k.u.mem_read(arena+0x33000, 4096) == b'\x9f' * 4096
 assert not k.call('fixture_hfi', arena)
 print('GMU cold staging 51 pages, 3 TCM segments and HFI v2 wrap/full/bounds passed.')
+for mode in range(1,8):
+    k.u.mem_write(base, b'!'*48)
+    assert k.call('fixture_caps', base, mode) != 0
+    assert k.u.mem_read(base,48) == b'!'*48
+
+if '--graphics' in sys.argv:
+    for version, entry in [(11,'OpenAdapter10_2'),(12,'OpenAdapter12')]:
+        ddi = Arm64(work/f'artifacts/k60_d3d{version}umd.dll')
+        assert ddi.call(entry, 0) == 0x80070057
+        fields = [1,0,base+0x1000,base+0x2000]
+        if version == 11: fields.insert(2,0)  # D3D10DDI interface and version
+        ddi.u.mem_write(base,pack('<'+'Q'*len(fields),*fields))
+        assert ddi.call(entry,base) == 0x887a0004
+        callback = base+0x3000
+        ddi.u.mem_write(base+0x1000,pack('<Q',callback))
+        ddi.u.mem_write(callback,pack('<I',0xd65f03c0))
+        calls = []
+        def caps(u, address, size, data):
+            assert u.reg_read(X0) == 1
+            dst,n = unpack('<QI',u.mem_read(u.reg_read(X0+1),12))
+            assert n == 48
+            calls.append(n)
+            u.mem_write(dst,reply)
+            u.reg_write(X0,0)
+        ddi.u.hook_add(UC_HOOK_CODE, caps, begin=callback, end=callback)
+        # Valid packet for the other API only. Never create a fictitious GPU.
+        assert k.call('fixture_caps',base,8 if version==11 else 0) == 0
+        wrong_api = bytes(k.u.mem_read(base,48))
+        for reply in [bytes(48), wrong_api, pack('<I',0x55504754)+bytes(44)]:
+            assert ddi.call(entry,base) == 0x887a0004
+            assert ddi.u.mem_read(base+8,8) == bytes(8)
+        assert len(calls) == 3
+        print(entry, 'rejected absent, empty, wrong API and foreign driver responses')
 print('Offline only. WDK system calls substituted. No GPU initialization or rendering.')

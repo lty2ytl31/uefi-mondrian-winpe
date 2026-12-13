@@ -20,4 +20,4 @@ clang --target=aarch64-pc-windows-msvc -std=c11 -O2 -ffreestanding -fno-builtin 
 lld-link /dll /noentry /nodefaultlib /machine:arm64 /out:"$out/fixture.dll" \
     /libpath:"$work/tools/wdk/c/Lib/$kit/km/ARM64" "$out/fixture.obj" \
     "$work/artifacts/kernel/k60-a730.lib" cng.lib ntoskrnl.lib
-python3 test.py "$work"
+python3 test.py "$work" "${@:2}"

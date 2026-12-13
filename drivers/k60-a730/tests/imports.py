@@ -73,9 +73,25 @@ def resolve(dll, name):
     return 'forwarder loop'
 
 bad = set()
-for filename in ('vulkan_freedreno.dll','k60-check.exe'):
+checks = {'vulkan_freedreno.dll':['vk_icdNegotiateLoaderICDInterfaceVersion',
+                                  'vk_icdGetInstanceProcAddr','vk_icdGetPhysicalDeviceProcAddr'],
+          'k60-check.exe':[]}
+if '--graphics' in sys.argv:
+    checks.update({'k60_d3d11umd.dll':['OpenAdapter10_2'],
+                   'k60_d3d12umd.dll':['OpenAdapter12'],
+                   'k60_zink.dll':['DrvCreateContext','DrvSetContext','DrvGetProcAddress','DrvSwapBuffers'],
+                   'vulkan-1.dll':['vkCreateInstance','vkGetInstanceProcAddr','vkCreateDevice']})
+if '--compat' in sys.argv:
+    checks.update({'compat/d3d8.dll':['Direct3DCreate8'],
+                   'compat/d3d9.dll':['Direct3DCreate9','Direct3DCreate9Ex']})
+    libs['d3d9.dll'] = work/'artifacts/compat/d3d9.dll'
+for filename, required in checks.items():
     pe = read(work/'artifacts'/filename)
-    pe.parse_data_directories(directories=[1,13])
+    pe.parse_data_directories(directories=[0,1,13])
+    if required:
+        present = {s.name.decode() for s in pe.DIRECTORY_ENTRY_EXPORT.symbols if s.name and s.address}
+        if set(required)-present:
+            bad.add(f'{filename} missing {set(required)-present}')
     imports = [(imp.dll.decode(), s.name.decode() if s.name else '#'+str(s.ordinal))
                for kind in ['DIRECTORY_ENTRY_IMPORT','DIRECTORY_ENTRY_DELAY_IMPORT']
                for imp in getattr(pe,kind,[]) for s in imp.imports]
