@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""ARM64 host code under Unicorn. The peripheral, SCM, OS and power DB are test doubles."""
+from pathlib import Path
+from struct import pack, unpack
+import sys
+from unicorn import UC_HOOK_MEM_WRITE, UC_HOOK_MEM_READ
+from arm64 import Arm64, base, X0
+from boot import db
+
+if not __debug__:
+    sys.exit("assertions must be enabled")
+work = Path(sys.argv[1])
+CORE, CC, MMU, PDC = 0x3d00000, 0x3d90000, 0x3da0000, 0xb290000
+DATA, HIGH, STATE, DB, ZAP = 0x10000000, 0x800000000, base+0xc0000, base+0xd0000, base+0xf0000
+SEQ = 0x1a2b3c4d
+FILES = ('a730_sqe.fw','gmu_gen70000.bin','a730_zap.mdt','a730_zap.b00','a730_zap.b01','a730_zap.b02')
+BLOBS = [(work/'firmware'/f).read_bytes() for f in FILES]
+CASES = ['ok','current-acpi','denied','no-pas','map','slots','auth','transport','pas32']
+FIELDS = ('phase fault retain writes reg value clock accepted wptr rptr scratch fence missing '
+          'mmu active ready poisoned zap maps unmaps published calls released').split()
+
+
+def packet(op, size):
+    return (7 << 28 | op << 16 | size | ((1 + op.bit_count()) % 2) << 23 |
+            ((1 + size.bit_count()) % 2) << 15)
+
+
+class Model(Arm64):
+    limit = 150000000
+
+    def __init__(self, case):
+        super().__init__(work/'checks/first.dll')
+        self.case = case
+        self.time = 0
+        self.alloc, self.freed, self.hfi, self.doorbells, self.smmu = [], [], [], [], []
+        self.hold = False
+        self.next = DATA
+        self.u.mem_map(CORE, 0xe0000)
+        self.u.mem_map(PDC, 0x10000)
+        self.u.mem_map(DATA, 0x1400000)
+        self.set(CC+0x953c, 0 if case == 'clock' else (1 << 31))
+        self.set(CORE+4*0x1f800, int(case != 'running'))
+        self.set(MMU+0x20, (1<<30) | (1<<27) | (11<<9) | 24)
+        self.set(MMU+0x24, 0x40000015)
+        self.set(MMU+0x28, 0x1220)
+        self.set(MMU, 0x402)
+        for i in range(6):
+            self.set(MMU+0xc00+i*4, 0x20000)
+        if case == 'bank':
+            self.set(MMU+0x20000, 1)
+        if case == 'asid':
+            self.set(MMU+0x22000, 1)
+            self.set(MMU+0x22024, 1<<16)
+        if case == 'foreign':
+            self.set(MMU+0x820, 0x80000401)
+        if case == 'route':
+            self.set(MMU+0xc14, 0x10000)
+        if case == 'fault':
+            self.set(MMU+0x20058, 2)
+        for i, blob in enumerate(BLOBS):
+            addr = base+0x1000+i*0x20000
+            self.u.mem_write(base+16*i, pack('<QQ', addr, len(blob)))
+            self.u.mem_write(addr, blob)
+        if case == 'hash':
+            self.set(base+0x1000, 0)
+        self.u.mem_write(DB, bytes(0x20000) if case == 'db' else db())
+        self.u.hook_add(UC_HOOK_MEM_WRITE, self.on_write, begin=CORE, end=CORE+0xdffff)
+        for addr in (CC+0x9318, CC+0x93ec, CC+0x9010, MMU+0x20058, MMU+0x21058):
+            self.u.hook_add(UC_HOOK_MEM_READ, self.on_read, begin=addr, end=addr)
+
+    def set(self, addr, val):
+        self.u.mem_write(addr, pack('<I', val))
+
+    def word(self, addr):
+        return unpack('<I', self.u.mem_read(addr, 4))[0]
+
+    def wide(self, addr):
+        return unpack('<Q', self.u.mem_read(addr, 8))[0]
+
+    def reg(self, i):
+        return self.word(CORE+4*i)
+
+    def external(self, u, addr, size, _):
+        name = self.calls[addr]
+        a,b,c,d,e = [u.reg_read(X0+i) for i in range(5)]
+        ret = 0
+        if name == 'KeQueryInterruptTimePrecise':
+            self.time += 1
+            ret = self.time*10
+            u.mem_write(a, pack('<Q', ret))
+        elif name == 'KeDelayExecutionThread':
+            assert not a and not b
+            self.time += -unpack('<q', u.mem_read(c, 8))[0]//10
+            if self.case in ('no-fence','no-rptr','no-reply'):
+                self.time += 50000
+        elif name == 'KeStallExecutionProcessor':
+            self.time += a
+            if self.case == 'no-hold' and self.hold:
+                self.time += 10000
+        elif name == 'MmAllocateContiguousMemorySpecifyCache':
+            assert 0 < a <= 0x1000000 and not a%4096 and not b and not d and not e
+            assert c == (1<<36)-1 or (c == 0xffffffff and a == 4096)
+            if self.case != 'oom' or len(self.alloc) != 5:
+                ret = self.next
+                self.next += a
+                assert self.next <= DATA+0x1400000
+                self.alloc.append((ret,a))
+                u.mem_write(ret, b'\xa5'*min(a,4096))
+        elif name == 'MmGetPhysicalAddress':
+            assert a == self.alloc[-1][0]
+            ret = a+HIGH
+            if self.case == 'alias' and len(self.alloc) == 7:
+                ret = self.alloc[5][0]+HIGH
+            if self.case == 'pas32' and len(self.alloc) == 12:
+                ret = a
+        elif name == 'MmFreeContiguousMemorySpecifyCache':
+            assert (a,b) in self.alloc and (a,b) not in self.freed and not c
+            assert not any(u.mem_read(a,min(b,4096)))
+            self.freed.append((a,b))
+        else:
+            return super().external(u, addr, size, _)
+        u.reg_write(X0,ret)
+
+    def on_read(self, u, access, addr, size, val, _):
+        v = self.word(addr)
+        if addr < MMU:
+            self.set(addr, v & ~1)   # clock update self-clears
+        elif v == 0xffffffff:
+            self.set(addr, 0)        # W1C fault status
+
+    def translate(self, bank, va, *, write=False, execute=False):
+        """Walk the installed TTBR0, not the CPU allocation array."""
+        ttbr = self.wide(MMU+0x20020+4096*bank)
+        assert ttbr >> 48 == 2-bank
+        mask = 0xfffffffff000
+        lo = self.alloc[10-bank][0]
+        entry = ttbr
+        for shift in (30,21,12):
+            ptr = (entry & mask)-HIGH
+            assert lo <= ptr < lo+65536
+            entry = self.wide(ptr + 8*((va >> shift) & 511))
+            if not entry:
+                return None
+            assert entry & 3 == 3
+        assert entry & (1 << 10)
+        assert bool(entry & 128) == (not bank and 0x100000 <= va < 0x113000)
+        assert not write or not entry & 128
+        assert not execute or not entry & (3<<53)
+        assert bool(entry & (3<<53)) == (va >= (0x60000000 if bank else 0x200000))
+        return (entry & mask) - HIGH + (va & 4095)
+
+    def check_tables(self):
+        for i, sid in enumerate((5,0x405,0,0x400,1,0x401)):
+            assert self.word(MMU+0x800+4*i) == 0x80000000 | sid
+            assert self.word(MMU+0xc00+4*i) & 0x300ff == int(i < 2)
+        for i, va in enumerate((0x4000,0x60000000,0x60002000,0x60006000,
+                                0x100000,0x200000,0x300000,0x301000,0x302000)):
+            ptr, n = self.alloc[i]
+            for offset in (0, n-1):
+                assert self.translate(int(i < 4), va+offset, execute=i in (0,4)) == ptr+offset
+        for bank, gap in [(1,0),(1,0x1000000),(1,0x6000a000),(0,0x4000),(0,0x113000),
+                          (0,0x208000),(0,0x303000),(0,0x60002000),(0,0x8b91a000)]:
+            assert self.translate(bank,gap) is None
+        assert self.translate(0,0x200000) != self.translate(1,0x200000)
+
+    def command(self):
+        q = self.translate(1,self.reg(0x1f985),write=True)
+        assert self.reg(0x1f985) == 0x60002000 and q == self.alloc[2][0]
+        rd, wr = unpack('<II',self.u.mem_read(q+64,8))
+        i = len(self.hfi)
+        cmd, n = [(4,59),(3,160),(14,2),(30,4),(10,1)][i]
+        h = self.word(q+4*(212+rd))
+        assert h == ((i+1)<<20 | n<<8 | cmd) and wr == (rd+n+3)&~3
+        assert self.hold == (cmd == 10)
+        self.hfi.append(cmd)
+        if self.case == 'no-reply':
+            return
+        self.set(q+64,wr)
+        pos = self.word(q+116)
+        assert pos == i*4
+        self.u.mem_write(q+4*(1236+pos), pack('<4I',0x10300,h ^ int(self.case == 'bad-ack'),
+                                              int(self.case == 'reject'),0xfafafafa))
+        self.set(q+116,pos+4)
+        self.set(CORE+4*0x1f992,1)
+        if self.case == 'smmu-fault':
+            self.set(MMU+0x21058,2)
+        if self.case == 'detach':
+            self.set(MMU+0xc00,0x20000)
+
+    def submit(self, wptr):
+        assert self.hfi == [4,3,14,30,10]
+        assert wptr == [10,12,23][len(self.doorbells)]
+        assert self.reg(0x800) == 0x200000 and self.reg(0x830) == 0x100000
+        ring = self.translate(0,self.reg(0x800))
+        lo = self.reg(0x806)
+        data = unpack('<%dI' % (wptr-lo),self.u.mem_read(ring+4*lo,4*(wptr-lo)))
+        self.doorbells.append(wptr)
+        if wptr == 10:
+            sqe = self.translate(0,self.reg(0x830),execute=True)
+            assert self.u.mem_read(sqe,74672) == BLOBS[0][4:]
+            assert data == (packet(0x17,1),1<<27,packet(0x48,7),0x94b,3,0x20000000,
+                            2,0x301000,0,1<<31)
+            assert self.word(self.translate(0,data[7])+12) == 0x11100
+            if self.case == 'no-rptr':
+                return
+            if self.case == 'cp-fault':
+                self.set(CORE+4*0x821,1)
+            if self.case == 'tamper':
+                self.set(self.alloc[10][0]+8,3)
+        elif wptr == 12:
+            assert self.word(STATE+20) == 3
+            assert self.u.mem_read(ZAP,2236) == BLOBS[4]
+            assert data == (packet(0x66,1),0)
+        else:
+            assert data == (packet(0x3d,3),0x302000,0,SEQ^0x07300302,0x48088501,SEQ,
+                            packet(0x46,4),0x88000031,0x300004,0,SEQ)
+            if self.case != 'no-write':
+                self.set(self.translate(0,data[1],write=True),data[3])
+            if self.case != 'no-fence':
+                self.set(self.translate(0,data[8],write=True),data[10]+int(self.case == 'stale'))
+        self.set(CORE+4*0x806,wptr)
+
+    def on_write(self, u, access, addr, size, val, _):
+        if addr >= MMU:
+            assert addr >= MMU+0x800 and size in (4,8)
+            self.smmu.append(addr)
+            return
+        assert size == 4
+        i = (addr-CORE)//4
+        if i == 0x1f800 and not val:
+            self.check_tables()
+            cache = self.translate(1,0x4000,execute=True)
+            assert self.u.mem_read(cache,56492) == BLOBS[1][16*13+476:16*13+476+56492]
+            self.set(CORE+4*0x1f81c,0x200 if self.case == 'cm3' else 0x100)
+        elif i == 0x1f986:
+            self.set(CORE+4*0x1f980,1)
+        elif i == 0x1f991:
+            self.set(CORE+4*0x1f992,self.reg(0x1f992)&~val)
+        elif i == 0x1f994:
+            if val == 1:
+                self.command()
+            else:
+                assert val == 1<<30 and len(self.hfi) == 4
+                self.hold = True
+                if self.case != 'no-hold':
+                    self.set(CORE+4*0x1f992,1<<31)
+        elif i == 0x807:
+            self.submit(val)
+
+    def report(self):
+        self.call('report',STATE,base+256)
+        return dict(zip(FIELDS,unpack('<%dI'%len(FIELDS),self.u.mem_read(base+256,len(FIELDS)*4))))
+
+    def run(self):
+        case = self.case
+        status = self.call('start',STATE,CASES.index(case) if case in CASES else 0,
+                           base,DB,ZAP,SEQ) & 0xffffffff
+        s = self.report()
+        print(f"{case:14} status={status:08x} phase={s['phase']:2} fault={s['fault']:2} "
+              f"mmu={s['mmu']} HFI={self.hfi} WPTR={self.doorbells} PAS={s['calls']}",flush=True)
+        assert self.call('repeat',STATE,base,DB) & 0x80000000
+        assert s == self.report()
+        if case in ('ok','pas32'):
+            assert not status and s['phase'] == 14 and not s['fault'], s
+            assert s['accepted'] == 5 and s['ready'] and not s['poisoned']
+            assert s['wptr'] == s['rptr'] == 23 and s['scratch'] == SEQ^0x07300302
+            assert s['fence'] == SEQ and s['active'] and s['retain']
+        else:
+            assert status & 0x80000000 and s['phase'] != 14, s
+            if case in ('current-acpi','denied','no-pas','hash'):
+                assert not s['maps'] and not self.alloc
+                assert s['missing'] == (0x5f8 if case == 'current-acpi' else 0)
+            if case in ('map','oom','db'):
+                assert s['released'] and not s['retain'] and not s['writes']
+            if case in ('slots','bank','asid','foreign','route','fault','alias'):
+                assert not self.smmu and s['fault'] == 6, s
+            if case in ('no-rptr','cp-fault','tamper','auth','transport'):
+                assert self.doorbells == [10]
+                assert s['calls'] == {'auth':3,'transport':1}.get(case,0)
+                assert bool(s['poisoned']) == (case in ('auth','transport'))
+            elif case in ('no-write','stale','no-fence'):
+                assert self.doorbells == [10,12,23]
+                assert s['fault'] == {'no-write':15,'stale':14,'no-fence':10}[case]
+            else:
+                assert not self.doorbells and not s['calls']
+        if s['retain']:
+            assert self.call('release',STATE,0) & 0xffffffff == 0x80000011
+            assert not self.freed and not self.report()['unmaps']
+        if not s['released']:
+            assert not self.call('release',STATE,1)
+        assert self.call('release',STATE,1) & 0x80000000
+        assert self.report()['unmaps'] == s['maps'] and sorted(self.freed) == self.alloc
+
+
+cases = CASES + ['hash','oom','db','clock','running','bank','asid','foreign','route','fault',
+                 'alias','cm3','no-reply','bad-ack','reject','smmu-fault','detach','no-hold',
+                 'cp-fault','no-rptr','tamper','no-write','stale','no-fence']
+for case in cases:
+    Model(case).run()
+print(f'{len(cases)} offline scenarios passed. No real GPU, PAS authentication or graphics API.')
