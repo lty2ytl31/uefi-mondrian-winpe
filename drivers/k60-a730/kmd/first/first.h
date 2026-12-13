@@ -8,7 +8,7 @@
 // both bus masters are quiescent. Never retry on the same hardware generation.
 enum a730_buffer { CACHE, DUMMY, HFI, LOGBUF, SQE_CODE, RING, SHADOW, RESTORE, SCRATCH, NBUF };
 enum a730_domain { GMU_DOMAIN, GPU_DOMAIN };
-enum a730_access { READ_GPU = 1, WRITE_GPU = 2, FETCH_GPU = 4 };
+enum a730_access { READ_GPU = 1, WRITE_GPU = 2, FETCH_GPU = 4, PRIV_GPU = 8 };
 struct a730_layout {
     uint32_t va, size, domain, access;
 };
