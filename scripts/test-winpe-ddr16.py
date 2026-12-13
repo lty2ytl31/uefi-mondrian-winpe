@@ -126,7 +126,7 @@ def init(blob, addr=FDT):
     return result, spans, rows
 
 
-def acpi(hob):
+def acpi(hob, gpu=None, case="valid"):
     arm = Arm(bds)
     bs, acpi, bios, orig = BUF + 0x10000, BUF + 0x11000, BUF + 0x12000, BUF + 0x13000
     arm.write(
@@ -144,6 +144,37 @@ def acpi(hob):
     tables = []
     maps = []
     removed = []
+    hooks = []
+    resources, pool, cmd = BUF+0x15000, BUF+0x80000, 0x80860000
+    allocated = []
+    if gpu:
+        rows, source, reference = gpu
+        descriptor = struct.Struct("<HHI16xIIQQ")
+        entries = []
+        for _, start, size, action, kind, caps, *_ in rows:
+            if action != 1 or kind != 5:
+                continue
+            if case == "missing" and start == cmd:
+                continue
+            if case == "short" and start == 0x8b91a000:
+                size -= 4096
+            entries.append(descriptor.pack(3,descriptor.size,0,kind,caps,start,size))
+            if case == "duplicate" and start == cmd:
+                entries.append(entries[-1])
+        arm.write(resources,b"".join(entries)+struct.pack("<HHI",0xffff,8,0))
+        hooks = [arm.addr["GetHobList"], END+24, END+28]
+        arm.ptr(bs+0x40,END+24)
+        arm.ptr(bs+0x48,END+28)
+        # For missing reservations and DDR fallback any read must fault.
+        if case not in ("missing","short","duplicate") and hob[0] == 1:
+            arm.uc.mem_map(cmd,0x20000)
+            arm.write(cmd,source if case != "malformed" else bytes(0x20000))
+        if case == "changing":
+            def change(mu, pc, size, user):
+                if arm.arg(1) == cmd:
+                    arm.write(cmd+0x1ffff,b"\x42")
+            p = arm.addr["CompareMem"]
+            arm.uc.hook_add(u.UC_HOOK_CODE,change,begin=p,end=p)
 
     # Mock only the firmware interfaces. The table formats, addresses
     # and checksums are produced by the actual code in BdsDxe.
@@ -152,6 +183,18 @@ def acpi(hob):
         if pc == arm.addr["GetFirstGuidHob"]:
             assert arm.arg(0) == arm.addr["gMondrianDdrMapHobGuid"]
             ret = BUF
+        elif gpu and pc == arm.addr["GetHobList"]:
+            ret = resources
+        elif pc == END + 24:
+            assert arm.arg(0) == 4 and arm.arg(1) == 0x20000 and not allocated
+            if case == "oom":
+                ret = (1 << 63) | 9
+            else:
+                allocated.append(pool)
+                arm.ptr(arm.arg(2),pool)
+        elif pc == END + 28:
+            assert allocated.pop() == arm.arg(0)
+            assert not any(arm.read(pool,0x20000))
         elif pc == END + 4:
             guid = arm.arg(0)
             assert guid in [arm.addr[k] for k in ["gEfiAcpiTableProtocolGuid", "gEfiSmbiosProtocolGuid"]]
@@ -174,12 +217,16 @@ def acpi(hob):
         mu.reg_write(UC_ARM64_REG_X0, ret)
         mu.reg_write(UC_ARM64_REG_PC, mu.reg_read(UC_ARM64_REG_X30))
 
-    for p in [arm.addr[k] for k in ["GetFirstGuidHob", "DebugPrint", "DebugPrintLevelEnabled"]] + [
+    for p in hooks + [arm.addr[k] for k in ["GetFirstGuidHob", "DebugPrint", "DebugPrintLevelEnabled"]] + [
         END + 4 * i for i in range(1, 6)
     ]:
         arm.uc.hook_add(u.UC_HOOK_CODE, fake, begin=p, end=p)
     arm.run(arm.addr["UpdateAcpiTables"])
-    assert len(tables) == 1
+    assert not allocated
+    if gpu and case == "valid" and hob[0] == 1:
+        assert len(tables) == 2 and tables[1] == reference
+    else:
+        assert len(tables) == 1, case
     t = tables[0]
     assert t[:4] == b"SRAT" and sum(t) % 256 == 0 and len(t) == struct.unpack_from("<I", t, 4)[0]
     assert maps == (merged if hob[0] == 1 else []), maps
@@ -187,7 +234,7 @@ def acpi(hob):
     return t
 
 
-def verify_footprint(v, image):
+def verify_footprint(v, image, gpu_work=None):
     fd, fv = v["payload"](image)
     tables = v["read_tables"](fv)
     assert set(tables) == {b"FACP", b"APIC", b"GTDT", b"DSDT", b"SSDT", b"PPTT"}
@@ -202,19 +249,34 @@ def verify_footprint(v, image):
     # Before the FDT is read, SEC and the DXE modules contain the same fallback.
     print("Static fallback in the packed image:")
     fallback = v["memory_ranges"](fd, fv, 5)
-    v["aml"](tables)
+    v["aml"](tables, bool(gpu_work))
+    if gpu_work:
+        assert tables[b"SSDT"] == (gpu_work/"checks/acpi/GpuResources.aml").read_bytes()
     return tables, fallback
 
 
 def run_tests():
+    global root, aarch, sec, bds
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
     parser.add_argument("--save", type=Path)
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--a730-work", type=Path, help="resource profile after tests/first.sh")
+    profiles.add_argument("--a730-probe", action="store_true", help="original read-only probe")
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError("Assertions are required")
     v = runpy.run_path(str(Path(__file__).with_name("verify-winpe-hw.py")))
-    tables, fallback = verify_footprint(v, args.image)
+    if args.a730_work or args.a730_probe:
+        profile = "Resources" if args.a730_work else "Probe"
+        build = Path(f"Build/mondrianA730{profile}Pkg/DEBUG_CLANGPDB")
+        aarch, sec, bds = (build / path.relative_to(root) for path in (aarch,sec,bds))
+        root = build
+    tables, fallback = verify_footprint(v, args.image, args.a730_work)
+    if args.a730_work:
+        snapshot = runpy.run_path("drivers/k60-a730/tests/boot.py")["db"]()
+        reference = (args.a730_work/"checks/synthetic-oem7.bin").read_bytes()
+        assert len(reference) == 2048 and reference[:4] == b"OEM7" and not sum(reference)%256
     expected = [
         (0x80640000, 0x80800000),
         (0x808F4000, 0x80900000),
@@ -254,7 +316,12 @@ def run_tests():
                 else:
                     eligible.append((a, a + sz))
         assert spans == eligible
-        t = acpi(h)
+        gpu = (rows,snapshot,reference) if args.a730_work else None
+        t = acpi(h,gpu)
+        if gpu and name == "six":
+            for case in ("missing","short","duplicate","oom","malformed","changing"):
+                assert acpi(h,gpu,case) == t
+            print("ARM64 BDS/WDK OEM7 identical. Six bad captures rejected with unchanged SRAT.")
         assert len(t) == 204 + 40 * len(spans)
         for i, (a, b) in enumerate(spans):
             assert struct.unpack_from("<BBIHQQIIQ", t, 204 + 40 * i) == (1, 40, 0, 0, a, b - a, 0, 1, 0)

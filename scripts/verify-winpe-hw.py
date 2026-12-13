@@ -135,7 +135,7 @@ def affinity(tables, ranges):
     print('SRAT matches all usable map intervals, MADT and ITS. PPTT has one package and eight cores.')
 
 
-def aml(tables):
+def aml(tables, a730=False):
     checks = ['_UID', '_STA', '_PXM', '_CCA', '_CLS', '_HID', '_STR', '_CRS']
     commands = [fr'evaluate \_SB.CPU{i}.{key}' for i in range(8) for key in ('_UID', '_STA', '_HID')]
     commands.extend(fr'evaluate \_SB.GPU0.{key}' for key in checks)
@@ -156,10 +156,15 @@ def aml(tables):
         raw = re.findall(r'^\s*[0-9A-F]{4}: ([0-9A-F ]+)', section, re.M)
         fields.append(bytes.fromhex(''.join(raw)))
     regions = [(0x03d00000, 0x40000), (0x03d9e000, 0x1000), (0x03d61000, 0x800)]
+    if a730:
+        regions = [(0x03d00000, 0x40000), (0x03d40000, 0x10000), (0x03d50000, 0x10000),
+                   (0x03d61000, 0x800), (0x03d68000, 0x37000), (0x03da0000, 0x40000),
+                   (0x0b290000, 0x10000)]
     crs = b''.join(struct.pack('<BHBII', 0x86, 9, 1, *r) for r in regions)
-    crs += struct.pack('<BHBBI', 0x89, 6, 1, 1, 332) + b'\x79\x00'
+    irqs = [332,336,337] if a730 else [332]
+    crs += b''.join(struct.pack('<BHBBI', 0x89, 6, 1, 1, i) for i in irqs) + b'\x79\x00'
     check(fields == ['Qualcomm Adreno 730 (SM8475)\0'.encode('utf-16le'), crs], 'GPU _STR or _CRS')
-    print('AML CPU0-7, GPU0 K60G0730, Adreno 730, three MMIO windows and GSIV 332 verified.')
+    print(f'AML CPU0-7, GPU0 K60G0730, Adreno 730, {len(regions)} MMIO windows and GSIV {irqs} verified.')
 
 
 def main():
