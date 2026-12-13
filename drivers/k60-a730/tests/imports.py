@@ -81,6 +81,9 @@ if '--graphics' in sys.argv:
                    'k60_d3d12umd.dll':['OpenAdapter12'],
                    'k60_zink.dll':['DrvCreateContext','DrvSetContext','DrvGetProcAddress','DrvSwapBuffers'],
                    'vulkan-1.dll':['vkCreateInstance','vkGetInstanceProcAddr','vkCreateDevice']})
+if '--portable' in sys.argv:
+    exe = Path(sys.argv[sys.argv.index('--portable')+1]).resolve()
+    checks[exe] = []
 if '--compat' in sys.argv:
     checks.update({'compat/d3d8.dll':['Direct3DCreate8'],
                    'compat/d3d9.dll':['Direct3DCreate9','Direct3DCreate9Ex'],
@@ -102,7 +105,8 @@ for filename, required in checks.items():
                for kind in ['DIRECTORY_ENTRY_IMPORT','DIRECTORY_ENTRY_DELAY_IMPORT']
                for imp in getattr(pe,kind,[]) for s in imp.imports]
     errors = [resolve(dll,name) for dll,name in imports]
-    print(filename, 'resolved', errors.count(None), 'of', len(errors), 'static/delay imports')
+    print(str(filename) if not isinstance(filename,Path) else filename.name,
+          'resolved', errors.count(None), 'of', len(errors), 'static/delay imports')
     bad.update(filter(bool,errors))
 source = work/'src/mesa/src/freedreno/drm/wddm'
 calls = set(re.findall(r'"(D3DKMT\w+)"', (source/'fd_wddm.c').read_text() +

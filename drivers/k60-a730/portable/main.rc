@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT
+#pragma code_page(65001)
+#include <windows.h>
+#include "ui.h"
+#include "payload.rc"
+
+BRAND ICON "app.ico"
+1 24 "app.manifest"
+
+MAIN_UI DIALOGEX 0, 0, 362, 224
+STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "K60 图形组件   ·   ARM64"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    ICON BRAND, -1, 14, 12, 22, 22
+    LTEXT "Adreno 730", TITLE_TEXT, 44, 8, 295, 18
+    LTEXT "Redmi K60    /    Windows ARM64    /    开发版", -1, 45, 28, 304, 12
+    CONTROL "", -1, "Static", SS_ETCHEDHORZ, 14, 47, 334, 1
+    LTEXT "检测设备问题码、Direct3D、Vulkan 和系统 OpenGL。", -1, 14, 57, 335, 12
+    LTEXT "内核部分仍是静态库，无法安装驱动或开启硬件加速。", -1, 14, 73, 335, 13
+    DEFPUSHBUTTON "检测图形(&T)", TEST_BUTTON, 14, 93, 85, 22
+    PUSHBUTTON "校验组件(&V)", CHECK_BUTTON, 106, 93, 85, 22
+    LTEXT "导出到新文件夹     约 59 MiB    ·    不覆盖已有文件", -1, 14, 128, 335, 13
+    EDITTEXT PATH_BOX, 14, 144, 239, 21, ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON "导出组件(&E)", EXPORT_BUTTON, 260, 144, 88, 21
+    CONTROL "", -1, "Static", SS_ETCHEDHORZ, 14, 178, 334, 1
+    LTEXT "检测只使用临时文件，关闭检测窗口后自动清理。", STATUS_TEXT, 14, 188, 260, 31
+    PUSHBUTTON "关闭", IDCANCEL, 285, 190, 63, 21
+END
+
+1 VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "FileDescription", "K60 Adreno 730 图形检测与组件导出\0"
+            VALUE "FileVersion", "0.1.0\0"
+            VALUE "OriginalFilename", "K60-Adreno730-ARM64.exe\0"
+            VALUE "ProductName", "K60 图形组件开发版\0"
+            VALUE "ProductVersion", "0.1.0\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END
