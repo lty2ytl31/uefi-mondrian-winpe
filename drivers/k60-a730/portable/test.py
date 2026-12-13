@@ -26,7 +26,11 @@ base = exe.OPTIONAL_HEADER.ImageBase
 code = exe.get_memory_mapped_image()
 resource = next(r for r in exe.DIRECTORY_ENTRY_RESOURCE.entries if r.id == 10)
 parts = {i.id:i.directory.entries[0].data.struct for i in resource.directory.entries}
-start = base+int(re.search(r'^([0-9a-f]+)\s+\w+\s+0\s+run_task$',link,re.M)[1],16)
+def symbol(name):
+    return base+int(re.search(r'^([0-9a-f]+)\s+\w+\s+0\s+'+name+'$',link,re.M)[1],16)
+
+
+start = symbol("wmain")
 stack, stop, stubs, buf, heap = 0x1080000,0x10f0000,0x1100000,0x2000000,0x4000000
 dest = 'D:\\文件 目录\\K60-A730'
 
@@ -34,6 +38,8 @@ dest = 'D:\\文件 目录\\K60-A730'
 class Machine:
     def __init__(self,mode):
         self.mode = mode
+        self.messages = []
+        self.text = {}
         u = self.u = Uc(UC_ARCH_ARM64,UC_MODE_ARM)
         u.mem_map(base,exe.OPTIONAL_HEADER.SizeOfImage)
         u.mem_write(base,bytes(code))
@@ -68,7 +74,37 @@ class Machine:
         name = self.calls[pc]
         a,b,c,d,e,f,g,h = [u.reg_read(X0+i) for i in range(8)]
         ret = 1
-        if name == 'GetProcessHeap':
+        if name == 'SetDefaultDllDirectories':
+            assert a == 0x800
+        elif name == 'lstrcmpiW':
+            ret = int(self.string(a).lower() != self.string(b).lower())
+        elif name == 'GetModuleHandleW':
+            ret = base
+        elif name == 'GetModuleFileNameW':
+            ret = self.string(b,dest+'\\portable.exe')
+        elif name == 'DialogBoxParamW':
+            assert a == base and b == 10 and not c and d == symbol('dialog')
+            self.dialog = d
+            ret = 0
+        elif name == 'wcsrchr':
+            ret = a+2*self.string(a).rindex(chr(b))
+        elif name == 'GetDlgItem':
+            ret = b
+        elif name in ('SendMessageW','GetObjectW'):
+            ret = 0
+        elif name in ('LoadIconW','EnableWindow','SetFocus'):
+            pass
+        elif name == 'SetDlgItemTextW':
+            self.text[b] = self.string(c)
+        elif name == 'GetDlgItemTextW':
+            ret = self.string(c,self.text[b])
+        elif name == 'CreateThread':
+            assert c == symbol('worker')
+            self.worker = c,d
+            ret = 23
+        elif name == 'PostMessageW':
+            self.messages.append((a,b,c,d))
+        elif name == 'GetProcessHeap':
             ret = 123
         elif name == 'HeapAlloc':
             assert a == 123 and 0 < c <= 0x1000000
@@ -153,7 +189,7 @@ class Machine:
             u.mem_write(b,data)
             u.mem_write(d,pack('<I',c))
         elif name == 'CloseHandle':
-            if a not in (21,22):
+            if a not in (21,22,23):
                 del self.handles[a]
         elif name == 'DeleteFileW':
             assert self.string(a) not in self.handles.values()
@@ -185,15 +221,37 @@ class Machine:
             raise RuntimeError(name)
         u.reg_write(X0,ret)
 
-    def run(self,action,expected):
+    def call(self,address,*args):
         u = self.u
         u.reg_write(SP,stack)
         u.reg_write(LR,stop)
-        u.reg_write(X0,action)
-        u.reg_write(X0+1,stubs+0x4000 if action == 1 else 0)
-        u.reg_write(X0+2,0)
-        u.emu_start(start,stop,timeout=180000000)
-        assert u.reg_read(PC)==stop and u.reg_read(X0)==expected,hex(u.reg_read(X0))
+        for i,v in enumerate(args):
+            u.reg_write(X0+i,v)
+        u.emu_start(address,stop,timeout=180000000)
+        assert u.reg_read(PC)==stop
+        return u.reg_read(X0)&0xffffffff
+
+    def run(self,action,expected):
+        args = ['portable.exe'] + [['--verify'],['--extract',dest],[]][action]
+        argv = stubs+0x2000
+        for i,value in enumerate(args):
+            ptr = stubs+0x3000+i*1024
+            self.string(ptr,value)
+            self.u.mem_write(argv+8*i,pack('<Q',ptr))
+        result = self.call(start,len(args),argv)
+        if action == 2:
+            assert not result
+            assert self.call(self.dialog,101,0x110,0,0) == 1   # WM_INITDIALOG
+            assert self.text[13] == dest+'\\K60-A730'
+            assert self.call(self.dialog,101,0x111,14,0) == 1  # detector button
+            assert not self.call(*self.worker)
+            assert len(self.messages) == 4
+            hwnd,message,task,result = self.messages[-1]
+            assert (hwnd,message,task) == (101,0x8001,action)
+            if not result:
+                assert self.call(self.dialog,*self.messages[-1]) == 1
+                assert '清理' in self.text[16]
+        assert result == expected,hex(result)
         assert not self.handles
         if action == 1 and not expected:
             assert self.written == {dest+'\\'+k:v for k,v in original.items()}
