@@ -12,7 +12,8 @@ typedef enum {
   MondrianBootActionRestart,
   MondrianBootActionFastboot,
   MondrianBootActionUfsDiagnostics,
-  MondrianBootActionUsbRescan
+  MondrianBootActionUsbRescan,
+  MondrianBootActionGpuPreflight
 } MONDRIAN_BOOT_ACTION;
 
 extern EFI_GUID  gMondrianBootActionsFileGuid;
