@@ -2,6 +2,7 @@
 #pragma once
 #include "../wddm.h"
 #include "smmu.h"
+#include "rails.h"
 #include "PongAdrenoZap.h"
 
 // Kernel-only board services. The signed platform driver owns the shared
@@ -20,6 +21,7 @@ struct a730_board {
 
 struct a730_windows {
     struct a730_attempt attempt;
+    struct k60_power power;
     struct k60_smmu mmu;
     struct a730_memory mem;
     struct a730_lease lease;
@@ -44,3 +46,17 @@ NTSTATUS A730FirstStart(struct a730_windows *, const DXGKRNL_INTERFACE *,
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS A730FirstRelease(struct a730_windows *);
+
+// The KMDF caller verifies the complete translated resource set and raw
+// interrupt identities. Shared windows remain leased by the board owner.
+struct k60_supply {
+    struct k60_limit limits[K60_RAILS];
+    int (*read)(void *,enum k60_bus,uint32_t,uint32_t *);
+    int (*write)(void *,enum k60_bus,uint32_t,uint32_t);
+};
+int A730ExactResources(const struct a730_span *,unsigned);
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS A730ColdStart(struct a730_windows *, const struct a730_board *,
+    const struct k60_supply *, const struct a730_blob images[IMAGE_COUNT], uint32_t);
+_IRQL_requires_(PASSIVE_LEVEL)
+int A730DropHold(struct a730_windows *);

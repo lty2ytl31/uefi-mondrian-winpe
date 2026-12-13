@@ -99,6 +99,9 @@ static int start_cx(struct engine *e)
     if (rc != PongClockSuccess || !clocks.ready) return stop(e, CLOCK_FAIL);
     if (!expect(e, GEN7_GMU_CM3_SYSRESET, UINT32_MAX, 1) ||
         !expect(e, GEN7_GMU_HFI_CTRL_STATUS, 1, 0) ||
+        // KGSL 9ae3998 adreno_gen7_gmu.c:739-749. Observe an actual
+        // cold GX rail before accepting an all-zero status after HFI.
+        !expect(e, GEN7_GMU_GFX_PWR_CLK_STATUS, 1, 1) ||
         !observe(e, RSC_CTRL, GEN7_RSCC_SEQ_BUSY_DRV0, &state) || state)
         return stop(e, BUSY);
     return 1;

@@ -35,33 +35,7 @@ class Model(Arm64):
 
     def __init__(self, case):
         super().__init__(work/'checks/first.dll')
-        self.case = case
-        self.time = 0
-        self.alloc, self.freed, self.hfi, self.doorbells, self.smmu = [], [], [], [], []
-        self.hold = False
-        self.next = DATA
-        self.u.mem_map(CORE, 0xe0000)
-        self.u.mem_map(PDC, 0x10000)
-        self.u.mem_map(DATA, 0x1400000)
-        self.set(CC+0x953c, 0 if case == 'clock' else (1 << 31))
-        self.set(CORE+4*0x1f800, int(case != 'running'))
-        self.set(MMU+0x20, (1<<30) | (1<<27) | (11<<9) | 24)
-        self.set(MMU+0x24, 0x40000015)
-        self.set(MMU+0x28, 0x1220)
-        self.set(MMU, 0x402)
-        for i in range(6):
-            self.set(MMU+0xc00+i*4, 0x20000)
-        if case == 'bank':
-            self.set(MMU+0x20000, 1)
-        if case == 'asid':
-            self.set(MMU+0x22000, 1)
-            self.set(MMU+0x22024, 1<<16)
-        if case == 'foreign':
-            self.set(MMU+0x820, 0x80000401)
-        if case == 'route':
-            self.set(MMU+0xc14, 0x10000)
-        if case == 'fault':
-            self.set(MMU+0x20058, 2)
+        self.peripherals(case)
         for i, blob in enumerate(BLOBS):
             addr = base+0x1000+i*0x20000
             self.u.mem_write(base+16*i, pack('<QQ', addr, len(blob)))
@@ -97,6 +71,36 @@ class Model(Arm64):
             if case != 'bad-acpi':
                 table[9] = (table[9]-sum(table)) & 255
         self.table = bytes(table[:-1] if case == 'short-table' else table)
+
+    def peripherals(self, case):
+        self.case = case
+        self.time = 0
+        self.alloc, self.freed, self.hfi, self.doorbells, self.smmu = [], [], [], [], []
+        self.hold = False
+        self.next = DATA
+        self.u.mem_map(CORE, 0xe0000)
+        self.u.mem_map(PDC, 0x10000)
+        self.u.mem_map(DATA, 0x1400000)
+        self.set(CC+0x953c, 0 if case == 'clock' else (1 << 31))
+        self.set(CORE+4*0x1f800, int(case != 'running'))
+        self.set(CORE+4*0x1f8d0, 0 if case == 'gx-running' else 3)
+        self.set(MMU+0x20, (1<<30) | (1<<27) | (11<<9) | 24)
+        self.set(MMU+0x24, 0x40000015)
+        self.set(MMU+0x28, 0x1220)
+        self.set(MMU, 0x402)
+        for i in range(6):
+            self.set(MMU+0xc00+i*4, 0x20000)
+        if case == 'bank':
+            self.set(MMU+0x20000, 1)
+        if case == 'asid':
+            self.set(MMU+0x22000, 1)
+            self.set(MMU+0x22024, 1<<16)
+        if case == 'foreign':
+            self.set(MMU+0x820, 0x80000401)
+        if case == 'route':
+            self.set(MMU+0xc14, 0x10000)
+        if case == 'fault':
+            self.set(MMU+0x20058, 2)
         self.u.hook_add(UC_HOOK_MEM_WRITE, self.on_write, begin=CORE, end=CORE+0xdffff)
         for addr in (CC+0x9318, CC+0x93ec, CC+0x9010, MMU+0x20058, MMU+0x21058):
             self.u.hook_add(UC_HOOK_MEM_READ, self.on_read, begin=addr, end=addr)
@@ -148,7 +152,7 @@ class Model(Arm64):
                 self.time += 50000
         elif name == 'KeStallExecutionProcessor':
             self.time += a
-            if self.case == 'no-hold' and self.hold:
+            if self.case in ('no-hold','gx-off') and self.hold:
                 self.time += 10000
         elif name == 'MmAllocateContiguousMemorySpecifyCache':
             assert 0 < a <= 0x1000000 and not a%4096 and not b and not d and not e
@@ -233,6 +237,8 @@ class Model(Arm64):
         assert h == ((i+1)<<20 | n<<8 | cmd) and wr == (rd+n+3)&~3
         assert self.hold == (cmd == 10)
         self.hfi.append(cmd)
+        if cmd == 10 and self.case != 'gx-off':
+            self.set(CORE+4*0x1f8d0,0)
         if self.case == 'no-reply':
             return
         self.set(q+64,wr)
@@ -302,6 +308,10 @@ class Model(Arm64):
             if val == 1:
                 self.command()
             else:
+                if val == 1<<31:
+                    assert self.hold and self.doorbells == [10,12,23]
+                    self.hold = False
+                    return
                 assert val == 1<<30 and len(self.hfi) == 4
                 self.hold = True
                 if self.case != 'no-hold':
@@ -339,7 +349,7 @@ class Model(Arm64):
                 assert not self.smmu
             if case in ('bank','asid','foreign','route','fault'):
                 assert not self.smmu and s['fault'] == 6, s
-            failures = {'clock':4,'running':5,'cm3':8,'no-reply':10,'bad-ack':12,
+            failures = {'gx-running':5,'gx-off':10,'clock':4,'running':5,'cm3':8,'no-reply':10,'bad-ack':12,
                         'reject':12,'smmu-fault':8,'detach':8,'no-hold':10,'cp-fault':8,
                         'no-rptr':10,'auth':13,'transport':13,'tamper':13}
             if case in failures:
@@ -362,10 +372,11 @@ class Model(Arm64):
         assert self.report()['unmaps'] == s['maps'] and sorted(self.freed) == self.alloc
 
 
-cases = CASES + TABLE_ERRORS + ['hash','oom','clock','running','bank','asid','foreign','route','fault',
+cases = CASES + TABLE_ERRORS + ['hash','oom','clock','gx-running','gx-off','running','bank','asid','foreign','route','fault',
                  'alias','cm3','no-reply','bad-ack','reject','smmu-fault','detach','no-hold',
                  'cp-fault','no-rptr','tamper','no-write','stale','no-fence','late-tamper',
                  'zap-overlap','db-overlap','meta-overlap']
-for case in cases:
-    Model(case).run()
-print(f'{len(cases)} offline scenarios passed. No real GPU, PAS authentication or graphics API.')
+if __name__ == '__main__':
+    for case in cases:
+        Model(case).run()
+    print(f'{len(cases)} offline scenarios passed. No real GPU, PAS authentication or graphics API.')
