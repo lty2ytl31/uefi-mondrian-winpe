@@ -68,11 +68,13 @@ endian = 'little'
 [built-in options]
 cpp_link_args = ['-static']
 EOF
-    meson setup compat dxvk --cross-file "$root/cross.ini" --wrap-mode=nodownload \
-        -Dbuildtype=release -Doptimization=2 -Denable_d3d10=false -Denable_d3d11=false \
-        -Denable_dxgi=false -Denable_d3d8=true -Denable_d3d9=true
+    opts=()
+    if test -e compat/build.ninja; then opts+=(--reconfigure); fi
+    meson setup "${opts[@]}" compat dxvk --cross-file "$root/cross.ini" --wrap-mode=nodownload \
+        -Dbuildtype=release -Doptimization=2 -Denable_d3d10=true -Denable_d3d11=true \
+        -Denable_dxgi=true -Denable_d3d8=true -Denable_d3d9=true
     ninja -C compat -j "${JOBS:-3}"
-    cp compat/src/d3d{8,9}/*.dll "$out/compat/"
+    cp compat/src/{d3d8,d3d9,d3d10,d3d11,dxgi}/*.dll "$out/compat/"
     ;;
   *) exit 2 ;;
 esac
