@@ -24,8 +24,8 @@ sources=(firmware.c transport.c gmu.c hfi.c power.c handshake.c wddm.c)
 vendor="$work/dist/sm8475"
 target="$lib/k60-a730.lib"
 if [[ ${2:-} == --first ]]; then
-    python3 first/inputs.py "$vendor"
-    sources+=(first/engine.c first/cp.c "$vendor/PongAdrenoClocks.c" "$vendor/PongAdrenoZap.c")
+    python3 first/inputs.py "$vendor" "$out"
+    sources+=(first/engine.c first/cp.c "$out/PongAdrenoClocks.c" "$out/PongAdrenoZap.c")
     target="$lib/k60-first-submit.lib"
 elif [[ $# != 1 ]]; then
     echo "usage: bash kmd/build.sh WORK [--first]" >&2
