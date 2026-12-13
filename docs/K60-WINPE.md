@@ -1090,5 +1090,19 @@ DDR markers: trust-ui 1, ramoops 1
 | 拍照时可用 | 12.6 GB |
 
 系统可使用的总量与 UEFI 的 15078 MiB 一致。保留区仍隔离在普通内存之外。
-这次验证覆盖固件选择、PE 启动和容量识别。尚未进行全地址读写压力测试，
-也未在此次启动中核对 GPU 设备实例或硬件加速。
+这次验证覆盖固件选择、PE 启动和容量识别。尚未进行全地址读写压力测试。
+
+## Adreno 730v3 的设备枚举与移植
+
+随后用户发来的 `IMG_20261213_091346.jpg` 显示设备管理器列出了八个处理器及一个
+“未知设备”。用户打开详细信息后确认硬件 ID 含 `K60G0730`，与
+`Platforms/Xiaomi/mondrian/WinPeGpu.asl` 第 8–27 行的项目专用 GPU ID 相符。
+原版 BYDJ PE 中未找到匹配的驱动。实机已确认 ACPI 枚举，硬件加速仍未验证。
+
+分支 `feat/k60-a730-winpe-port` 的[移植记录和复现方法](../drivers/k60-a730/README.md)
+列出高通 KGSL、Mesa、SharkyWoA 及 K60 板级资料的版本和出处。
+本轮在电脑端构建了 Turnip、Zink、Vulkan 加载器、Direct3D 用户态组件和内核静态库。
+候选 ACPI 表只参与离线检查。内核驱动还缺硬件启动、受隔离的命令提交和显示输出。
+没有安装驱动、重新打包 PE、写入手机分区或更新 U 盘。
+本地产物位于 `out/winpe-performance/k60-a730/`，上游源代码、第三方微码和
+Windows 组件均未提交到 Git。
