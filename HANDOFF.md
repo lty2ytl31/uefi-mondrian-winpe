@@ -8,6 +8,12 @@
 
 ## 实机状态（2026-12-13）
 
+- 电脑端分支 `feat/k60-a730-pe-install` 新增[ARM64 PE 驱动安装器](drivers/k60-a730/PE-SETUP.md)，
+  本地文件为 `out/winpe-performance/k60-a730/K60-Adreno730-PE-Setup-ARM64.exe`。
+  System 类 KMDF 驱动准备 GMU 和 HFI 数据，不给 GPU 上电。原版 PE 可能拒绝本地测试签名。
+  驱动 10 组、安装器 22 组模拟检查通过，未在手机安装。原版 PE 从 WIM 加载，
+  现用固件没有 Windows UFS 设备表，无法持久保留全部软件、文件和设置。
+  未改启动配置、证书库、手机、PE、U 盘或分区。
 - 用户在设备管理器确认“未知设备”的硬件 ID 含 `K60G0730`，对应
   `\_SB.GPU0` 的 Adreno 730v3。照片中有八个处理器条目。
   [用户态图形组件](drivers/k60-a730/README.md)的首版在 `feat/k60-a730-winpe-port`。

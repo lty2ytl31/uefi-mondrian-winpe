@@ -1,6 +1,8 @@
 # Redmi K60 的 Windows ARM64 图形移植
 
-**开发快照，尚不能安装或启用硬件加速。** 本机在 BYDJ PE V4.0.3 中已枚举
+**[ARM64 PE 单文件驱动安装器](PE-SETUP.md)已构建，尚未实机加载或启用硬件加速。**
+使用 `K60-Adreno730-PE-Setup-ARM64.exe` 安装测试签名的 KMDF 平台初始化驱动。
+系统可能拒绝测试签名。旧检测工具另行保留。本机在 BYDJ PE V4.0.3 中已枚举
 `ACPI\K60G0730`。这是项目给 Adreno 730v3 取的设备 ID。设备管理器中的黄色感叹号
 表示设备仍有问题。仅凭名称无法确定具体问题码。本轮没有写手机、PE 或 U 盘。
 
@@ -53,6 +55,7 @@ Windows API、文件系统和检测子进程由测试替代，尚未在手机 PE
 | OpenGL | `k60_zink.dll` | Mesa Zink WGL ICD 的上下文、缓冲交换等入口。只加载同目录的 K60 Turnip。尚未创建硬件上下文 |
 | Direct3D 11、12 | `k60_d3d11umd.dll`、`k60_d3d12umd.dll` | DXVK 和 vkd3d-proton 的 WDDM 桥。未就绪、错误 API 和其他设备的应答会让 `OpenAdapter10_2` 和 `OpenAdapter12` 返回不支持 |
 | 旧版应用 | `compat/` 下的 D3D8、D3D9、D3D10Core、D3D11、DXGI | 独立的 DXVK 应用兼容库。需单独的 Vulkan 加载与设备发现环境。尚未在 PE 加载 |
+| PE 平台初始化 | `K60A730.sys`、`K60A730.inf`、`K60A730.cat` | 单文件安装器内的 System 类 KMDF 驱动。已模拟 PnP、微码校验、GMU 暂存和 HFI 准备，不会给 GPU 上电 |
 | 内核 | `kernel/k60-a730.lib` | WDK 静态库，含资源检查、固件解析、冷启动内存准备、供电与带宽表生成、HFI 启动消息和部分只读查询。没有可安装的显示微型端口驱动 |
 | 内核冷启动 | `kernel/k60-first-submit.lib` | 新开发包内的 WDK 静态库，覆盖独立页表、GMU 握手、认证调用、CP 首次提交和写回检查。板级服务尚未接入 |
 | 固件 | `acpi/GpuResources.asl` | 只链接到单独的资源实验镜像。它和原 GPU 表互斥。手机仍使用原表 |

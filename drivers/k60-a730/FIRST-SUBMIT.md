@@ -1,6 +1,8 @@
 # K60 Adreno 730v3 的首次命令提交
 
-**电脑端开发包，不能安装到 Windows。** 适用目标为 16 GB Redmi K60
+**本页记录首次提交静态库开发包。** 该库不能直接安装到 Windows。
+后续的 [PE 安装器](PE-SETUP.md) 包含单独的 KMDF 平台初始化驱动。
+适用目标为 16 GB Redmi K60
 （mondrian、SM8475、`0x07030002`）和 BYDJ PE V4.0.3 ARM64。当前手机
 `boot_b` 的 `e449815` 固件只能让 PE 枚举 `ACPI\K60G0730`。本轮没有启动手机、
 给真实 GPU 上电、改 PE、安装驱动或写 U 盘。
@@ -12,8 +14,9 @@
 
 ## Windows 内核路径
 
-1. `kmd/first/windows.c` 第 150–272 行实现 `A730FirstStart`、`A730FirstRelease`
-   及数据读取。调用方要在 PASSIVE_LEVEL 串行调用，使用全新且驻留的上下文。
+1. `kmd/first/windows.c` 第 150–251 行实现 `A730FirstStart`、`A730FirstRelease`，
+   电源表读取已移入 `kmd/first/read_power.inc`。调用方要在 PASSIVE_LEVEL
+   串行调用，使用全新且驻留的上下文。
    先检查转换后的资源、六个固件的 SHA-256、板级独占权和 PAS 服务。
    电源表必须来自唯一的 `OEM7` 表。仅映射 GPU 所属的五段寄存器区。
    当前实机 ACPI 缺少若干范围和中断，按同样资源运行测试的缺失位为 `0x5f8`。
