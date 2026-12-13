@@ -143,7 +143,8 @@ assert k.call('fixture_firmware', base, 1) == 1
 assert buf[5][288:336] == hashlib.sha384(buf[3]).digest()
 assert buf[5][336:384] == hashlib.sha384(buf[4]).digest()
 print('SQE, GMU and ZAP passed. 37 mutations rejected. SHA384 entries match.')
-arena = base + 0xb0000
+arena = base + 0xc0000
+assert ptr + len(buf[-1]) <= arena and arena + 0x34000 <= base + 0x100000
 k.u.mem_write(arena, b'\x9f' * 0x34000)
 assert not k.call('fixture_stage', base, arena+1, 0x34000)
 assert not k.call('fixture_stage', base, arena, 0x32fff)
