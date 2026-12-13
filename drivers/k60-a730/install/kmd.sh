@@ -12,7 +12,7 @@ wdk="$t/wdk/c/Include/$ver"
 sdk="$t/sdk/c/Include/$ver"
 wdf="$t/wdk/c/Include/wdf/kmdf/1.15"
 lib="$t/wdk/c/Lib/$ver/km/ARM64"
-mkdir -p "$bin" "$j/package"
+mkdir -p "$bin" "$j/package" "$j/logs" "$j/checks"
 python3 - "$work/firmware" "$bin" "$wdf" <<'PY'
 import sys, hashlib, zipfile
 from pathlib import Path

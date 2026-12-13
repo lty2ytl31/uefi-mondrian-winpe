@@ -140,6 +140,9 @@ class Setup(w.Machine):
                 fields = (5,0xc00000b5,8,8,12,0,0,0,0,0) if mode=='failed' else (
                     6,0,11,0,18,14,0,5,511,1)
                 data = READY[:40]+pack('<10I',*fields)
+                if '--power' in sys.argv[2:]:
+                    key = 'failed' if mode=='failed' else 'initialized'
+                    data = (j/'checks'/(key+'.status')).read_bytes()
                 if mode == 'false-fence':
                     data = data[:-4]+bytes(4)
             u.mem_write(e,bytes(80) if mode=='invalid' else data)

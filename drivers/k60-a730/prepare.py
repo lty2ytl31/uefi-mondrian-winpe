@@ -12,6 +12,7 @@ import zipfile
 
 work = Path(sys.argv[1]).resolve()
 kernel_only = sys.argv[2:] == ['--kernel-only']
+pe_driver = sys.argv[3:] == ['--pe-driver']
 dist = work/'dist'
 tools = work/'tools'
 for path in (dist,tools): path.mkdir(exist_ok=True,parents=True)
@@ -37,6 +38,9 @@ for kind, package, sha in [
     pins[kind+'.nupkg'] = (sha,f'{nuget}{package}/{version}/{package}.{version}.nupkg')
 if kernel_only:
     pins = {n:p for n,p in pins.items() if n in ('sdk.nupkg','wdk.nupkg')}
+elif pe_driver:
+    pins = {n:p for n,p in pins.items()
+            if n in ('sdk.nupkg','wdk.nupkg','llvm.tar.xz','zlib.tar.gz')}
 for name,(sha,url) in pins.items():
     path = dist/name
     tmp = path if path.exists() else path.with_suffix('.part')
@@ -51,6 +55,12 @@ if not kernel_only and not (tools/'mingw').exists():
     with tarfile.open(dist/'llvm.tar.xz') as t:
         t.extractall(tools,filter='data')
     (tools/llvm).rename(tools/'mingw')
+if pe_driver and not (work/'src/zlib').exists():
+    src = work/'src'
+    src.mkdir(exist_ok=True)
+    with tarfile.open(dist/'zlib.tar.gz') as t:
+        t.extractall(src,filter='data')
+    (src/'zlib-1.3.1').rename(src/'zlib')
 for kit in ('wdk','sdk'):
     tree = tools/kit
     if not tree.exists():

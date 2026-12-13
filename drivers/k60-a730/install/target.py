@@ -11,15 +11,16 @@ import subprocess
 import sys
 
 if not __debug__ or len(sys.argv) != 4:
-    sys.exit('usage: python3 target.py WORK BYDJ_MEDIA K60_BOOT_IMAGE')
-work, media, image = (Path(p).resolve() for p in sys.argv[1:])
+    sys.exit('usage: python3 target.py WORK BYDJ_MEDIA {K60_BOOT_IMAGE|--pe-only}')
+work, media = (Path(p).resolve() for p in sys.argv[1:3])
+image = None if sys.argv[3]=='--pe-only' else Path(sys.argv[3]).resolve()
 repo = Path(__file__).resolve().parents[3]
 out = work/'pe-install/pe'
 out.mkdir(parents=True,exist_ok=True)
 wim = media/'sources/boot.wim'
 bcd = media/'efi/microsoft/boot/bcd'
 for path in (wim,bcd,image):
-    if not path.is_file():
+    if path is not None and not path.is_file():
         raise ValueError('expected a regular file: '+str(path))
 
 with wim.open('rb') as f:
@@ -27,7 +28,7 @@ with wim.open('rb') as f:
 if digest != 'fdea3a3e88cd81d48af1fa74e1d7de71a3d0506a241df43ce3dc7169a3a24636':
     sys.exit('expected original BYDJ 4.0.3')
 print('Original BYDJ boot.wim:',digest)
-for name in ('config/SYSTEM','config/SOFTWARE','ntoskrnl.exe','drivers/cng.sys','drvload.exe',
+for name in ('config/SYSTEM','config/SOFTWARE','ntoskrnl.exe','hal.dll','drivers/cng.sys','drvload.exe',
              'drivers/WdfLdr.sys','drivers/Wdf01000.sys','drivers/storufs.sys'):
     data = subprocess.check_output([os.environ.get('WIMLIB','wimlib-imagex'),'extract',wim,'1',
                                     '/Windows/System32/'+name,'--to-stdout'])
@@ -71,6 +72,9 @@ for obj in store.node_children(key(store,'Objects')):
 assert count >= 1
 print('WinPE loaders with device and osdevice on boot.wim:',count)
 print('Integrity/test options in offline BCD:',overrides,'(not a runtime trust check)')
+if image is None:
+    print('PE audit only. No firmware image supplied or checked.')
+    sys.exit(0)
 verify = runpy.run_path(str(repo/'scripts/verify-winpe-hw.py'))
 _, fv = verify['payload'](image)
 with image.open('rb') as f:
