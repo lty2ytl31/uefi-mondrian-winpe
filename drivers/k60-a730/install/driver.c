@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
-// K60 platform initialization. No display takeover, DMA, MMIO or secure calls.
+// K60 platform initialization. No display takeover or user GPU commands.
 #include <ntddk.h>
 #include <wdf.h>
-#include "status.h"
+#include "board.h"
 #include "../kmd/first/power_table.h"
 #include "../kmd/first/read_power.inc"
-#include "../kmd/validate.inc"
 #include "images.inc"
+
+NTSTATUS A730Firmware(const struct a730_blob *,struct a730_fw *);
 
 #define TAG 0x30333741u
 struct staging {
@@ -18,6 +19,8 @@ struct staging {
 typedef struct _K60_CONTEXT {
     struct k60_status status;
     struct staging *ram;
+    struct k60_session *session;
+    BOOLEAN exact, entered;
 } K60_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(K60_CONTEXT, ContextFor)
 
@@ -25,6 +28,8 @@ DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD K60Add;
 EVT_WDF_DEVICE_PREPARE_HARDWARE K60Prepare;
 EVT_WDF_DEVICE_RELEASE_HARDWARE K60Release;
+EVT_WDF_DEVICE_D0_ENTRY K60D0Entry;
+EVT_WDF_DEVICE_D0_EXIT K60D0Exit;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL K60Request;
 
 // Hardware IDs are MULTI_SZ. Don't accept a substring or compatible ID.
@@ -54,7 +59,7 @@ BOOLEAN K60Match(const WCHAR *ids, ULONG bytes)
 // alive until release. Do not infer ownership from coverage or OEM7 alone.
 NTSTATUS K60Stage(K60_CONTEXT *c, const struct a730_span *mem, ULONG n, ULONG irqs)
 {
-    if (c->ram) return STATUS_INVALID_DEVICE_STATE;
+    if (c->ram || c->session) return STATUS_INVALID_DEVICE_STATE;
     struct k60_status s = {0};
     s.abi = K60_ABI;
     s.model = K60_MODEL;
@@ -101,31 +106,80 @@ NTSTATUS K60Stage(K60_CONTEXT *c, const struct a730_span *mem, ULONG n, ULONG ir
 
 NTSTATUS K60Prepare(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST list)
 {
-    UNREFERENCED_PARAMETER(raw);
     if (!list) return STATUS_DEVICE_CONFIGURATION_ERROR;
     ULONG count = WdfCmResourceListGetCount(list), n = 0, irq = 0;
     if (count > 64) return STATUS_DEVICE_CONFIGURATION_ERROR;
+    BOOLEAN exact = count == 10 && raw && WdfCmResourceListGetCount(raw) == count;
+    ULONG gsi = 0;
     struct a730_span mem[32];
     for (ULONG i = 0; i < count; i++) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR r = WdfCmResourceListGetDescriptor(list,i);
         if (!r) return STATUS_DEVICE_CONFIGURATION_ERROR;
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR a = exact ? WdfCmResourceListGetDescriptor(raw,i) : NULL;
+        if (!a || r->Type != a->Type || a->ShareDisposition != CmResourceShareDeviceExclusive ||
+            r->ShareDisposition != CmResourceShareDeviceExclusive) exact = FALSE;
         if (r->Type == CmResourceTypeMemory) {
             if (n == RTL_NUMBER_OF(mem) || r->u.Memory.Start.QuadPart < 0 ||
                 (r->Flags & (CM_RESOURCE_MEMORY_READ_ONLY | CM_RESOURCE_MEMORY_WRITE_ONLY)))
                 return STATUS_DEVICE_CONFIGURATION_ERROR;
             mem[n++] = (struct a730_span){(uint64_t)r->u.Memory.Start.QuadPart,r->u.Memory.Length};
+            if (exact && (a->u.Memory.Start.QuadPart != r->u.Memory.Start.QuadPart ||
+                          a->u.Memory.Length != r->u.Memory.Length ||
+                          (a->Flags & (CM_RESOURCE_MEMORY_READ_ONLY | CM_RESOURCE_MEMORY_WRITE_ONLY))))
+                exact = FALSE;
         } else if (r->Type == CmResourceTypeInterrupt &&
                    !(r->Flags & (CM_RESOURCE_INTERRUPT_LATCHED | CM_RESOURCE_INTERRUPT_MESSAGE))) {
             irq++;
+            // Raw ACPI GSIs only. Windows translates the actual vectors.
+            if (exact && !(a->Flags & (CM_RESOURCE_INTERRUPT_LATCHED | CM_RESOURCE_INTERRUPT_MESSAGE))) {
+                switch (a->u.Interrupt.Vector) {
+                case 332: gsi |= 1; break;
+                case 336: gsi |= 2; break;
+                case 337: gsi |= 4; break;
+                }
+            }
         }
     }
-    return K60Stage(ContextFor(dev),mem,n,irq);
+    K60_CONTEXT *c = ContextFor(dev);
+    NTSTATUS st = K60Stage(c,mem,n,irq);
+    if (NT_SUCCESS(st)) c->exact = exact && irq == 3 && gsi == 7 && A730ExactResources(mem,n);
+    return st;
+}
+
+NTSTATUS K60D0Entry(WDFDEVICE dev,WDF_POWER_DEVICE_STATE previous)
+{
+    UNREFERENCED_PARAMETER(previous);
+    K60_CONTEXT *c = ContextFor(dev);
+    if (!c->ram || c->entered || c->session) return STATUS_INVALID_DEVICE_STATE;
+    c->entered = TRUE;
+    struct k60_status *s = &c->status;
+    RtlZeroMemory(&s->state,sizeof(*s)-FIELD_OFFSET(struct k60_status,state));
+    if (!c->exact || s->missing) {
+        s->state = K60_RESOURCES;
+        s->start_status = STATUS_DEVICE_CONFIGURATION_ERROR;
+    } else if (!s->prepared) {
+        s->state = K60_TABLE;
+        s->start_status = s->power_status;
+    } else return K60StartBoard(dev,&c->session,s,images);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS K60D0Exit(WDFDEVICE dev,WDF_POWER_DEVICE_STATE target)
+{
+    UNREFERENCED_PARAMETER(target);
+    K60_CONTEXT *c = ContextFor(dev);
+    NTSTATUS st = K60StopBoard(&c->session);
+    if (NT_SUCCESS(st)) c->entered = FALSE;
+    else c->status.state = K60_QUARANTINE;
+    return st;
 }
 
 NTSTATUS K60Release(WDFDEVICE dev, WDFCMRESLIST resources)
 {
     UNREFERENCED_PARAMETER(resources);
     K60_CONTEXT *c = ContextFor(dev);
+    NTSTATUS st = K60StopBoard(&c->session);
+    if (!NT_SUCCESS(st)) return st;
     if (c->ram) ExFreePoolWithTag(c->ram,TAG);
     RtlZeroMemory(c,sizeof(*c));
     return STATUS_SUCCESS;
@@ -138,7 +192,7 @@ VOID K60Request(WDFQUEUE queue, WDFREQUEST request, size_t out, size_t in, ULONG
     if (code == K60_STATUS_IOCTL && !in && out == sizeof(struct k60_status)) {
         K60_CONTEXT *c = ContextFor(WdfIoQueueGetDevice(queue));
         PVOID buffer;
-        st = c->ram ? WdfRequestRetrieveOutputBuffer(request,out,&buffer,NULL)
+        st = c->ram && c->entered ? WdfRequestRetrieveOutputBuffer(request,out,&buffer,NULL)
                     : STATUS_DEVICE_NOT_READY;
         if (NT_SUCCESS(st)) {
             RtlCopyMemory(buffer,&c->status,sizeof(c->status));
@@ -161,6 +215,8 @@ NTSTATUS K60Add(WDFDRIVER driver, PWDFDEVICE_INIT init)
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&events);
     events.EvtDevicePrepareHardware = K60Prepare;
     events.EvtDeviceReleaseHardware = K60Release;
+    events.EvtDeviceD0Entry = K60D0Entry;
+    events.EvtDeviceD0Exit = K60D0Exit;
     WdfDeviceInitSetPnpPowerEventCallbacks(init,&events);
     WdfDeviceInitSetDeviceType(init,FILE_DEVICE_UNKNOWN);
     WDF_OBJECT_ATTRIBUTES attrs;

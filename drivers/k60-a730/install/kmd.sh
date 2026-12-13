@@ -57,8 +57,12 @@ with (out/'images.inc').open('w') as body, (out/'digests.inc').open('w') as dige
 inf=Path('K60A730.inf').read_text().replace('\n','\r\n')
 (out.parent/'package/K60A730.inf').write_bytes(b'\xff\xfe'+inf.encode('utf-16le'))
 PY
+python3 -B ../kmd/first/inputs.py "$work/bringup/dist/sm8475" "$bin"
+sources=(driver.c board.c ../kmd/{firmware,gmu,hfi,handshake,transport,wddm}.c)
+sources+=(../kmd/first/{power_table,rails,windows,engine,smmu,cp}.c)
+sources+=("$bin"/PongAdreno{Clocks,Zap}.c "$bin"/ArmSmmu4K{,Context,Program,Audit,Streams}.c)
 objects=()
-for src in driver.c ../kmd/{firmware,gmu,hfi,handshake,transport,first/power_table}.c; do
+for src in "${sources[@]}"; do
     obj="$bin/$(basename "$src" .c).obj"
     clang --target=aarch64-pc-windows-msvc -std=c11 -O2 -ffreestanding -fno-builtin \
         -ffunction-sections -mno-implicit-float -fms-extensions -fms-compatibility \

@@ -109,7 +109,16 @@ static DWORD query(WCHAR *id, struct k60_status *s)
     if (n != sizeof(*s) || s->abi != K60_ABI || s->model != K60_MODEL ||
         s->staged_bytes != K60_BYTES || s->gmu_version != 0x40000007 ||
         s->sqe_version != 0x01730158 || s->prepared > 1 ||
-        (s->prepared != (s->power_status == 0))) return ERROR_INVALID_DATA;
+        (s->prepared != (s->power_status == 0)) ||
+        s->state < K60_RESOURCES || s->state > K60_INITIALIZED ||
+        s->passed_fence > 1 || s->passed_fence != (s->state == K60_INITIALIZED) ||
+        s->passed_fence != (s->start_status == 0) ||
+        (s->state > K60_RESOURCES && (s->missing || s->memory_count != 7 || s->irq_count != 3)) ||
+        (s->state >= K60_NO_OWNER && !s->prepared) ||
+        (s->state <= K60_REFUSED && (s->rail_writes || s->engine_writes)) ||
+        (s->passed_fence && (s->phase != 14 || s->accepted != 5 || s->rail_step != 11 ||
+                             s->fault || s->rail_fault || !s->rail_writes || !s->engine_writes)))
+        return ERROR_INVALID_DATA;
     return 0;
 }
 
@@ -209,13 +218,27 @@ static void show(HWND ui, DWORD err)
     WCHAR text[520];
     const struct k60_status *s = &result.status;
     if (!err) {
+        WCHAR detail[140];
+        const WCHAR *state;
+        switch (s->state) {
+        case K60_RESOURCES: state = L"资源不匹配，未上电。"; break;
+        case K60_TABLE: state = L"缺少有效供电表，未上电。"; break;
+        case K60_NO_OWNER: state = L"缺少兼容的板级服务，未上电。"; break;
+        case K60_REFUSED: state = L"未取得板级授权，未上电。"; break;
+        case K60_INITIALIZED: state = L"GPU 初始化和首条写回已通过。"; break;
+        default:
+            StringCchPrintfW(detail,ARRAYSIZE(detail),
+                L"初始化失败 0x%08X，供电 %u/%u，核心 %u/%u。",
+                s->start_status,s->rail_step,s->rail_fault,s->phase,s->fault);
+            state=detail;
+        }
         StringCchPrintfW(text,ARRAYSIZE(text),
             L"已确认内核驱动运行，GMU 已准备 %u KiB。%ls\r\n"
             L"内存区域 %u 个，IRQ %u 个，缺项 0x%03X。%ls\r\n"
-            L"此阶段未给 GPU 上电，没有图形加速。",
+            L"%ls暂无图形加速。",
             s->staged_bytes/1024,result.invoked ? L"" : L"未重复安装。",
             s->memory_count,s->irq_count,s->missing,
-            s->prepared ? L"供电表已校验。" : L"供电表缺失或无效。");
+            s->prepared ? L"供电表已校验。" : L"供电表缺失或无效。",state);
     } else if (err == ERROR_BAD_ENVIRONMENT && !result.invoked)
         StringCchCopyW(text,ARRAYSIZE(text),L"仅支持 ARM64 Windows PE。没有执行安装。");
     else if (err == ERROR_NOT_FOUND && !result.invoked)
