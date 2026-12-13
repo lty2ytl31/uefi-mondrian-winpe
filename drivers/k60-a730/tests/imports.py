@@ -25,16 +25,22 @@ def schema():
         raise ValueError('unsupported API set schema')
     def text(pos,length):
         return data[pos:pos+length].decode('utf-16-le').lower()
-    result = {}
+    result, families = {}, {}
     for i in range(n):
         _, p, l, hashed, vp, count = struct.unpack_from('<6I', data, start + 24*i)
         for j in range(count):
             _, _, alias, v, length = struct.unpack_from('<5I', data, vp+20*j)
             if not alias and length:
-                result[text(p,l)+'.dll'] = text(v,length)
-    return result
+                contract, host = text(p,l), text(v,length)
+                result[contract+'.dll'] = host
+                # Schema v6 stores a hashed prefix excluding the final revision.
+                # Only resolve older revisions if that exact prefix is unique.
+                key, _, rev = contract.rpartition('-')
+                if rev.isdecimal() and key == text(p,hashed):
+                    families.setdefault(key, set()).add((int(rev),host))
+    return result, families
 
-api = schema()
+api, families = schema()
 
 @cache
 def exports(dll):
@@ -51,7 +57,14 @@ def resolve(dll, name):
     for _ in range(12):
         dll = dll.lower()
         if not dll.endswith('.dll'): dll += '.dll'
-        dll = api.get(dll, dll)
+        if dll in api:
+            dll = api[dll]
+        else:
+            key, _, rev = dll[:-4].rpartition('-')
+            matches = families.get(key, set())
+            if rev.isdecimal() and len(matches) == 1:
+                current, host = next(iter(matches))
+                if int(rev) <= current: dll = host
         if dll not in libs: return dll+' (need DLL)'
         if name not in exports(dll): return dll+'!'+name+' (missing)'
         target = exports(dll)[name]
