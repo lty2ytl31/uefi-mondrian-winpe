@@ -23,6 +23,8 @@ def word(u, addr):
 class Kernel(Model):
     critical = locked = False
     mode = 0
+    waited = 0
+    completed = 0
 
     def __init__(self,case):
         super().__init__(case)
@@ -31,7 +33,36 @@ class Kernel(Model):
     def external(self,u,addr,size,ctx):
         fn = self.calls[addr]
         a = u.reg_read(X0)
-        if fn == 'ExInitializePushLock':
+        if fn == 'KeInitializeEvent':
+            assert self.locked and not u.reg_read(X0+2)
+            self.event=a
+        elif fn == 'KeWaitForSingleObject':
+            assert not self.locked and not self.critical and a==self.event
+            budget,=unpack('<q',u.mem_read(u.reg_read(X0+4),8))
+            assert -500000<=budget<0
+            self.waited+=1
+            if self.completed:
+                # Resume the waiting thread after running a real completion
+                # on its stack. The fake return stub supplies STATUS_SUCCESS.
+                from unicorn.arm64_const import UC_ARM64_REG_LR,UC_ARM64_REG_PC
+                self.resume=u.reg_read(UC_ARM64_REG_LR)
+                stub=base+0x10e000
+                self.calls[stub]='resume'
+                u.mem_write(stub,pack('<I',0xd65f03c0))
+                u.reg_write(UC_ARM64_REG_LR,stub)
+                for i,val in enumerate((STATE,*self.completed,1)):u.reg_write(X0+i,val)
+                u.reg_write(UC_ARM64_REG_PC,self.exports['finish'])
+                return
+            ret=0x102
+        elif fn == 'KeSetEvent':
+            assert self.locked and self.completed and a==self.event
+            self.signaled=True
+        elif fn == 'resume':
+            from unicorn.arm64_const import UC_ARM64_REG_LR
+            assert a==1 and self.signaled and not self.locked
+            u.reg_write(UC_ARM64_REG_LR,self.resume)
+            self.completed=None
+        elif fn == 'ExInitializePushLock':
             self.mutex = a
             u.mem_write(a,bytes(8))
         elif fn == 'KeEnterCriticalRegion':
@@ -146,6 +177,10 @@ class ICD(Arm64):
         assert not any(data[16+size:])
         tag=(nr,unpack_from('<I',data,20)[0] if nr in (0x40,NR) else 0)
         self.seen.append(tag)
+        if nr==0x7302:
+            us=word(self.u,p+16+276)
+            assert 0<us<=50000
+            self.now+=min(1000,us)*1000 if self.k.completed else us*1000
         st,res=self.k.packet(data)
         if self.corrupt and self.corrupt[0]==tag:
             _,off,value=self.corrupt
@@ -276,9 +311,12 @@ def runtime(d):
     assert d.call('os_time_get_nano')==d.now
     d.op('Wait',h,timeout=d.now+1000000,error=137)
     assert d.now==1000010
-    d.wake=lambda: d.k.call('finish',STATE,h,ticket,1)
+    before=d.k.waited
+    d.op('Wait',h,timeout=d.now+120000000,error=137)
+    assert d.k.waited==before+3
+    d.k.completed=(h,ticket)
     assert d.op('Wait',h,timeout=d.now+4000000)==0
-    assert d.now==2000010 and not d.wake and not vk_wait(0)
+    assert d.now==122000010 and not d.k.completed and d.k.signaled and not vk_wait(0)
     d.op('Destroy',h)
     print('Mesa vk_sync binary discovery, pending vs complete, deadline and delayed completion passed.')
 

@@ -68,7 +68,7 @@ class Device:
         u.mem_write(symbols['WdfFunctions_01015'],pack('<Q',WDF))
         u.mem_write(symbols['WdfDriverGlobals'],pack('<Q',42))
         # WDK 1.15 wdffuncenum.h. Match indices independently of driver code.
-        for i in (55,66,75,77,116,126,131,152,157,202,265,270,304,305):
+        for i in (55,66,75,77,116,126,131,152,157,202,265,269,270,304,305):
             self.hook(WDF+8*i,i)
         u.hook_add(UC_HOOK_CODE,self.fn,begin=STUB,end=STUB+0x1000)
         legacy = mode == 'installed'
@@ -119,7 +119,7 @@ class Device:
         elif name == 77:
             assert b == 123 and not d
         elif name == 131:
-            assert mode=='candidate' and b==123 and e==72 and f==1 and not g
+            assert mode=='candidate' and b==123 and e==72 and f==2 and not g
             ret = 0xc00000bb
         elif name == 152:
             assert pack('<Q',symbols['K60Request']) in u.mem_read(c,96)

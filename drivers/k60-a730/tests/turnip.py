@@ -36,6 +36,7 @@ class Turnip:
             code, = [s for s in pe.sections if s.Name.rstrip(b'\0')==b'.text']
             digest=sha256(code.get_data()).hexdigest()
             if digest not in {
+                '271fe954abc13eb0d6f184cb477ddec2bb334f4790f54d8e8a8ca2f2d5787f8b',
                 '958bc74b542cb659d58ba1c0e6b607eb61f6229499b47669338cd091f386c9f9',
                 '6854c3042c36d9a703d55776c0762a3fa0a7e5686ab9f11be3e0aafca8fc30a0',
             }:
