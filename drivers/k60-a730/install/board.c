@@ -4,6 +4,7 @@
 #include "owner.h"
 #include <wdf.h>
 #include "board.h"
+#include "../render/pattern.h"
 
 #define TAG 0x30333741u
 struct k60_session {
@@ -22,7 +23,22 @@ static int live(void *cookie)
 }
 int K60BoardCurrent(struct k60_session *s)
 {
-    return s && live(s);
+    if (!s || !live(s)) return 0;
+    const struct a730_attempt *a=&s->w.attempt;
+    return a->phase==COMPLETE && !a->fault && a->frame.generation==s->grant.sequence &&
+           k60_valid_frame(&a->frame);
+}
+NTSTATUS K60ReadFrame(struct k60_session *s,struct k60_frame *out)
+{
+    // The sequential power-managed queue sees only a sealed CPU snapshot.
+    // No DMA page, user input, device command, or MMIO is involved here.
+    if (!out || !K60BoardCurrent(s)) return STATUS_DEVICE_NOT_READY;
+    RtlCopyMemory(out,&s->w.attempt.frame,sizeof(*out));
+    if (!live(s) || !k60_valid_frame(out)) {
+        RtlZeroMemory(out,sizeof(*out));
+        return STATUS_DEVICE_NOT_READY;
+    }
+    return STATUS_SUCCESS;
 }
 static int stopped(void *cookie)
 {
@@ -157,7 +173,7 @@ NTSTATUS K60StartBoard(WDFDEVICE dev,struct k60_session **slot,struct k60_status
         if (st==STATUS_SUCCESS && w->power.step==RAIL_READY &&
             w->attempt.phase==COMPLETE && w->attempt.accepted==5 &&
             w->attempt.fence==s->grant.sequence && w->attempt.scratch==w->attempt.tag &&
-            live(s)) {
+            K60BoardCurrent(s)) {
             out->state=K60_INITIALIZED;
             out->passed_fence=1;
             return STATUS_SUCCESS;

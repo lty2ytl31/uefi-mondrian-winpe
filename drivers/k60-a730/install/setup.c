@@ -7,6 +7,7 @@
 #include <strsafe.h>
 #include <zlib.h>
 #include "status.h"
+#include "../render/pattern.h"
 #include "ui.h"
 #include "../portable/files.inc"
 
@@ -104,6 +105,14 @@ static DWORD query(WCHAR *id, struct k60_status *s)
     DWORD n = 0;
     BOOL ok = DeviceIoControl(h,K60_STATUS_IOCTL,NULL,0,s,sizeof(*s),&n,NULL);
     DWORD err = ok ? 0 : GetLastError();
+    if (ok && n==sizeof(*s) && s->abi==K60_ABI && s->state==K60_INITIALIZED &&
+        s->passed_fence==1 && s->phase==16) {
+        struct k60_frame frame;
+        DWORD received=0;
+        if (!DeviceIoControl(h,K60_FRAME_IOCTL,NULL,0,&frame,sizeof(frame),&received,NULL) ||
+            received!=sizeof(frame) || !k60_valid_frame(&frame))
+            err=ERROR_INVALID_DATA;
+    }
     CloseHandle(h);
     if (err) return err;
     if (n != sizeof(*s) || s->abi != K60_ABI || s->model != K60_MODEL ||
@@ -116,7 +125,7 @@ static DWORD query(WCHAR *id, struct k60_status *s)
         (s->state > K60_RESOURCES && (s->missing || s->memory_count != 7 || s->irq_count != 3)) ||
         (s->state >= K60_NO_OWNER && !s->prepared) ||
         (s->state <= K60_REFUSED && (s->rail_writes || s->engine_writes)) ||
-        (s->passed_fence && (s->phase != 14 || s->accepted != 5 || s->rail_step != 11 ||
+        (s->passed_fence && (s->phase != 16 || s->accepted != 5 || s->rail_step != 11 ||
                              s->fault || s->rail_fault || !s->rail_writes || !s->engine_writes)))
         return ERROR_INVALID_DATA;
     return 0;
@@ -225,7 +234,7 @@ static void show(HWND ui, DWORD err)
         case K60_TABLE: state = L"缺少有效供电表，未上电。"; break;
         case K60_NO_OWNER: state = L"缺少兼容的板级服务，未上电。"; break;
         case K60_REFUSED: state = L"未取得板级授权，未上电。"; break;
-        case K60_INITIALIZED: state = L"GPU 初始化和首条写回已通过。"; break;
+        case K60_INITIALIZED: state = L"GPU 上电和 24×24 离屏图像回读通过。"; break;
         default:
             StringCchPrintfW(detail,ARRAYSIZE(detail),
                 L"初始化失败 0x%08X，供电 %u/%u，核心 %u/%u。",

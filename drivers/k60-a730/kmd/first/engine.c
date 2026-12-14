@@ -220,7 +220,13 @@ static int handshake(struct engine *e)
             break;
         case A730_ACKED:
             a->phase = GX;
-            return poll_reg(e,GEN7_GMU_GFX_PWR_CLK_STATUS,3,0);
+            // Recheck after a separate sample. A transient zero during
+            // the CX/GX transition must not authorize the first CP write.
+            return poll_reg(e,GEN7_GMU_GFX_PWR_CLK_STATUS,3,0) &&
+                   pause_us(e,10) && alive(e) &&
+                   expect(e,GEN7_GMU_GFX_PWR_CLK_STATUS,3,0) &&
+                   expect(e,GEN7_GMU_HFI_CTRL_STATUS,1,1) &&
+                   expect(e,GEN7_GMU_CM3_FW_INIT_RESULT,0xfff,0x100);
         default:
             return stop(e,a->boot.reason == BOOT_TIME ? TIMEOUT : HFI_FAIL);
         }
@@ -275,7 +281,7 @@ enum a730_failure a730_run(struct a730_attempt *a, const struct a730_io *ops,
     a->phase = VOTES;
     if (!handshake(e) || !a730_first_cp(e) || !alive(e)) return a->fault;
     // KGSL adreno_gen7_gmu.c:618-635,2349-2355. Release oob_gpu as
-    // soon as the first fence drains. No indefinite boost until D0Exit.
+    // soon as the image fence drains. No indefinite boost until D0Exit.
     if (!wr(e,GEN7_GMU_HOST2GMU_INTR_SET,1u<<31)) return a->fault;
     flush_io();
     if (!gmu_quiet(e)) return a->fault;

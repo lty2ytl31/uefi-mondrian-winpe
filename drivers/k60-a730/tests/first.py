@@ -8,6 +8,7 @@ import zlib
 from unicorn import UC_HOOK_MEM_WRITE, UC_HOOK_MEM_READ
 from arm64 import Arm64, base, X0
 from boot import db
+import r2d
 
 if not __debug__:
     sys.exit("assertions must be enabled")
@@ -259,7 +260,7 @@ class Model(Arm64):
 
     def submit(self, wptr):
         assert self.hfi == [4,3,14,30,10]
-        assert wptr == [10,12,23][len(self.doorbells)]
+        assert wptr == r2d.BELLS[len(self.doorbells)]
         assert self.reg(0x800) == 0x200000 and self.reg(0x830) == 0x100000
         ring = self.translate(0,self.reg(0x800))
         lo = self.reg(0x806)
@@ -285,6 +286,11 @@ class Model(Arm64):
             assert self.word(STATE+20) == 3
             assert self.u.mem_read(ZAP,2236) == BLOBS[4]
             assert data == (packet(0x66,1),0)
+        elif wptr==r2d.END:
+            r2d.blit(self,data,SEQ)
+            if self.case=='image-rptr':
+                self.set(CORE+4*0x806,wptr+1)
+                return
         else:
             assert data == (packet(0x3d,3),0x302000,0,SEQ^0x07300302,0x48088501,SEQ,
                             packet(0x46,4),0x88000031,0x300004,0,SEQ)
@@ -296,6 +302,8 @@ class Model(Arm64):
                 self.set(CORE+4*0x23b05,8)
             if self.case == 'late-tamper':
                 self.set(self.alloc[10][0]+8,3)
+            if self.case=='early-image':
+                self.set(self.translate(0,0x300040,write=True),SEQ+1)
         self.set(CORE+4*0x806,wptr)
 
     def on_write(self, u, access, addr, size, val, _):
@@ -322,7 +330,7 @@ class Model(Arm64):
                 self.command()
             else:
                 if val == 1<<31:
-                    assert self.hold and self.doorbells == [10,12,23]
+                    assert self.hold and self.doorbells == r2d.BELLS
                     self.hold = False
                     if self.case == 'late-wdog':
                         self.set(CORE+4*0x23b05,1)
@@ -349,13 +357,13 @@ class Model(Arm64):
         assert self.call('repeat',STATE,base) & 0x80000000
         assert s == self.report()
         if case in ('ok','pas32'):
-            assert not status and s['phase'] == 14 and not s['fault'], s
+            assert not status and s['phase'] == 16 and not s['fault'], s
             assert not self.hold
             assert s['accepted'] == 5 and s['ready'] and not s['poisoned']
-            assert s['wptr'] == s['rptr'] == 23 and s['scratch'] == SEQ^0x07300302
+            assert s['wptr'] == s['rptr'] == r2d.END and s['scratch'] == SEQ^0x07300302
             assert s['fence'] == SEQ and s['active'] and s['retain']
         else:
-            assert status & 0x80000000 and s['phase'] != 14, s
+            assert status & 0x80000000 and s['phase'] != 16, s
             if case in ('current-acpi','denied','no-pas','hash') or case in TABLE_ERRORS:
                 assert not s['maps'] and not self.alloc
                 assert s['missing'] == (0x5f8 if case == 'current-acpi' else 0)

@@ -122,22 +122,33 @@ static int exclusive(void *cookie)
     struct a730_windows *w = cookie;
     return w->board->exclusive(w->board->cookie);
 }
+static int powered(void *cookie)
+{
+    struct a730_windows *w = cookie;
+    if (!exclusive(w)) return 0;
+    // The legacy Dxgkrnl entry receives already-owned clocks directly.
+    if (w->power.step==RAIL_NEW) return 1;
+    if (w->power.step!=RAIL_READY || w->power.fault) return 0;
+    if (k60_supply_live(&w->parent)) return 1;
+    w->power.fault=RAIL_PARENT;
+    return 0;
+}
 static int attach(void *cookie, const struct a730_memory *mem)
 {
     struct a730_windows *w = cookie;
-    if (!exclusive(w) || mem != &w->mem) return 0;
+    if (!powered(w) || mem != &w->mem) return 0;
     w->mmu.io = (ArmSmmu4KIo){w,0x40000,read_s,read64_s,write_s,write64_s,barrier_s,1};
     return k60_smmu_begin(&w->mmu,&w->lease);
 }
 static int check(void *cookie)
 {
     struct a730_windows *w = cookie;
-    return exclusive(w) && k60_smmu_observe(&w->mmu,0);
+    return powered(w) && k60_smmu_observe(&w->mmu,0);
 }
 static int authenticate(void *cookie, const struct a730_fw *fw)
 {
     struct a730_windows *w = cookie;
-    if (!exclusive(w) || !k60_smmu_observe(&w->mmu,1)) return 0;
+    if (!powered(w) || !k60_smmu_observe(&w->mmu,1)) return 0;
     w->config.mdt = fw->metadata.p;
     w->config.mdt_bytes = fw->metadata.len;
     w->config.segment = fw->zap.p;
@@ -266,21 +277,21 @@ static NTSTATUS start(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
         st = STATUS_DEVICE_CONFIGURATION_ERROR;
     if (NT_SUCCESS(st)) st = prepare(w,dx,images);
     if (NT_SUCCESS(st) && supply) {
-        const struct k60_access bus = {board->cookie,board->exclusive,supply->read,
-                                       supply->write,time_us,delay_us};
-        enum k60_power_error rc = k60_power_on(&w->power,&bus,supply->limits,
+        w->parent = (struct k60_access){board->cookie,board->exclusive,supply->read,
+                                        supply->write,time_us,delay_us};
+        enum k60_power_error rc = k60_power_on(&w->power,&w->parent,supply->limits,
                                                 snap->db,sizeof(snap->db));
         if (rc != RAIL_OK)
             st = rc == RAIL_TIMEOUT ? STATUS_IO_TIMEOUT : STATUS_DEVICE_HARDWARE_ERROR;
     }
     if (NT_SUCCESS(st)) {
         const struct a730_io ops = {w,read_word,write_word,time_us,delay_us,
-                                    exclusive,attach,check,authenticate};
+                                    powered,attach,check,authenticate};
         enum a730_failure rc = a730_run(&w->attempt,&ops,&w->mem,&fw,snap->db,sizeof(snap->db),seq);
         if (rc != PASS || w->attempt.phase != COMPLETE || !check(w) ||
             !k60_smmu_observe(&w->mmu,1)) {
             if (rc == PASS) {
-                w->attempt.phase = WRITE_FENCE;
+                w->attempt.phase = READBACK;
                 w->attempt.fault = HW_FAULT;
             }
             st = rc == TIMEOUT ? STATUS_IO_TIMEOUT : STATUS_DEVICE_HARDWARE_ERROR;

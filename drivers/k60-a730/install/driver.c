@@ -196,6 +196,17 @@ VOID K60Request(WDFQUEUE queue, WDFREQUEST request, size_t out, size_t in, ULONG
 {
     NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
     ULONG_PTR written = 0;
+    if (code == K60_FRAME_IOCTL && !in && out == sizeof(struct k60_frame)) {
+        K60_CONTEXT *c = ContextFor(WdfIoQueueGetDevice(queue));
+        PVOID buffer;
+        st = c->ram && c->entered && c->status.state == K60_INITIALIZED &&
+             c->status.passed_fence && c->session ?
+             WdfRequestRetrieveOutputBuffer(request,out,&buffer,NULL) : STATUS_DEVICE_NOT_READY;
+        if (NT_SUCCESS(st)) {
+            st = K60ReadFrame(c->session,buffer);
+            if (NT_SUCCESS(st)) written = sizeof(struct k60_frame);
+        }
+    }
     if (code == K60_STATUS_IOCTL && !in && out == sizeof(struct k60_status)) {
         K60_CONTEXT *c = ContextFor(WdfIoQueueGetDevice(queue));
         PVOID buffer;
