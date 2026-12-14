@@ -86,6 +86,22 @@ def extract(work):
         loader.write_text(code.replace('      "winevulkan.dll",\n','').replace(before,
             'HMODULE library = LoadLibraryExA(dllName, nullptr,\n'
             '        LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);'))
+        # v2.5 ddraw_util.h:482-495 uses -1u outside the sampler enum.
+        # Keep texture-stage fallthrough defined under Clang optimization.
+        util = tree/'src/ddraw/ddraw_util.h'
+        invalid = 'd3d9::D3DSAMPLERSTATETYPE(-1u)'
+        sentinel = 'd3d9::D3DSAMP_FORCE_DWORD'
+        code = util.read_text()
+        if code.count(invalid)!=1:
+            raise ValueError('unexpected sampler conversion')
+        util.write_text(code.replace(invalid, sentinel+' /* K60: no sampler mapping */'))
+        for gen in ('d3d6','d3d7'):
+            device = tree/'src/ddraw'/gen/(gen+'_device.cpp')
+            code = device.read_text()
+            if code.count('stateType != -1u')!=2:
+                raise ValueError('unexpected sampler dispatch')
+            device.write_text(code.replace('stateType != -1u',
+                                           'stateType != '+sentinel+' /* K60 */'))
         (tree/'.pin').write_text(key)
         tree.rename(src)
     return root
