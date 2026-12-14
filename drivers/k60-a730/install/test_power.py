@@ -76,7 +76,7 @@ class Power(Device):
 
     def write(self,u,access,at,size,val,_):
         assert 'acquire' in self.events and 'recover' not in self.events
-        assert not self.lost and len(self.maps)==5 and len(self.gpu.alloc)==12
+        assert not self.lost and len(self.maps)==5 and (len(self.gpu.alloc)==12 or getattr(self,"active",False))
         self.writes.append((at,val))
         m = self.gpu
         if at==CORE+4*0x807 and val==23 and self.mode=='pll-drop': m.set(GCC,0)

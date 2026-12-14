@@ -313,6 +313,15 @@ class Model(Arm64):
             return
         assert size == 4
         i = (addr-CORE)//4
+        if getattr(self,"ib",None) and self.ib.active:
+            if i==0x1f994:
+                assert val in (1<<30,1<<31)
+                self.hold=val==1<<30
+                if self.hold:self.set(CORE+4*0x1f992,1<<31)
+                return
+            if i==0x807:
+                self.ib.execute(val)
+                return
         if i == 0x1f800 and not val:
             assert self.reg(0x1f993)==self.reg(0x23b06)==0xffffffff
             self.check_tables()
