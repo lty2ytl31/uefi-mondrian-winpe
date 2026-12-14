@@ -2,12 +2,16 @@
 // The flat PE session uses SYSTEM. Only overlay application settings on its own NTFS disk.
 // Never write back the live system hives, unload them, or restore service definitions.
 #define WIN32_LEAN_AND_MEAN
+#ifndef UNICODE
 #define UNICODE
+#endif
 #define _UNICODE
 #define _WIN32_WINNT 0x0a00
 #include <windows.h>
 #include <sddl.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 
 #define MAXV (8u*1024u*1024u)
