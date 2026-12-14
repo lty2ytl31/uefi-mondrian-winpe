@@ -234,9 +234,12 @@ def acpi(hob, gpu=None, case="valid"):
     return t
 
 
-def verify_footprint(v, image, gpu_work=None):
+def verify_footprint(v, image, gpu_work=None, userdata=False):
     fd, fv = v["payload"](image)
-    tables = v["read_tables"](fv)
+    tables = v["read_tables"](fv, userdata)
+    if userdata:
+        v["ufs_aml"](tables)
+        del tables[b"K60UFS01"]
     assert set(tables) == {b"FACP", b"APIC", b"GTDT", b"DSDT", b"SSDT", b"PPTT"}
     assert fd == (root / "FV/SILICIUM_UEFI.fd").read_bytes()
     for path, data in ((sec, fd), (bds, fv)):
@@ -263,16 +266,19 @@ def run_tests():
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument("--a730-work", type=Path, help="resource profile after tests/first.sh")
     profiles.add_argument("--a730-probe", action="store_true", help="original read-only probe")
+    profiles.add_argument("--ufs-flat", action="store_true", help="isolated userdata profile")
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError("Assertions are required")
     v = runpy.run_path(str(Path(__file__).with_name("verify-winpe-hw.py")))
-    if args.a730_work or args.a730_probe:
+    if args.a730_work or args.a730_probe or args.ufs_flat:
         profile = "Resources" if args.a730_work else "Probe"
         build = Path(f"Build/mondrianA730{profile}Pkg/DEBUG_CLANGPDB")
+        if args.ufs_flat:
+            build = Path("Build/mondrianUserdataPkg/DEBUG_CLANGPDB")
         aarch, sec, bds = (build / path.relative_to(root) for path in (aarch,sec,bds))
         root = build
-    tables, fallback = verify_footprint(v, args.image, args.a730_work)
+    tables, fallback = verify_footprint(v, args.image, args.a730_work, args.ufs_flat)
     if args.a730_work:
         snapshot = runpy.run_path("drivers/k60-a730/tests/boot.py")["db"]()
         reference = (args.a730_work/"checks/synthetic-oem7.bin").read_bytes()

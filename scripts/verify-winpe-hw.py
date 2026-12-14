@@ -46,7 +46,7 @@ def payload(image):
     return fd, fv
 
 
-def read_tables(fv):
+def read_tables(fv, userdata=False):
     p = fv.rindex(ACPI_FILE)
     end = p + int.from_bytes(fv[p+20:p+23], 'little')
     check(fv[p+18] == 2 and end <= len(fv), 'ACPI file header')
@@ -58,6 +58,8 @@ def read_tables(fv):
         if fv[p+3] == 0x19:
             raw = fv[p+4:p+size]
             key, length = struct.unpack_from('<4sI', raw)
+            if userdata and key == b'SSDT' and raw[16:24] == b'K60UFS01':
+                key = b'K60UFS01'
             check(36 <= length <= len(raw) and key not in tables, 'ACPI length or duplicate')
             table = raw[:length]
             if key in (b'APIC', b'PPTT', b'SRAT'):
@@ -133,6 +135,29 @@ def affinity(tables, ranges):
         check(struct.unpack_from('<BBIHQQIIQ', srat, 204+40*i) ==
               (1, 40, 0, 0, lo, hi-lo, 0, 1, 0), f'SRAT range {i}')
     print('SRAT matches all usable map intervals, MADT and ITS. PPTT has one package and eight cores.')
+
+
+def ufs_aml(tables):
+    names = ('_HID', '_UID', '_STA', '_CCA', '_CRS')
+    commands = [fr'evaluate \_SB.UFS0.{s}' for s in names]
+    with tempfile.TemporaryDirectory() as folder:
+        paths = []
+        for key in (b'DSDT', b'SSDT', b'K60UFS01'):
+            path = Path(folder) / (key.decode()+'.aml')
+            path.write_bytes(tables[key])
+            paths.append(path)
+        log = subprocess.check_output(['acpiexec', '-b', ';'.join(commands), *paths],
+                                      stderr=subprocess.STDOUT, text=True)
+    check('failed' not in log.lower() and 'ACPI Error' not in log, log)
+    check(log.count('= "K60U0001"') == 1 and
+          all(b'QCOM24A5' not in tbl for tbl in tables.values()), 'UFS identity')
+    values = [int(s, 16) for s in re.findall(r'\[Integer\] = ([0-9A-F]+)', log)]
+    check(values == [0, 15, 0], 'UFS UID/status/coherency')
+    crs = struct.pack('<BHBII', 0x86,9,1,0x01d84000,0x15000)
+    crs += struct.pack('<BHBBI', 0x89,6,1,1,297) + b'\x79\x00'
+    raw = re.findall(r'^\s*[0-9A-F]{4}: ([0-9A-F ]+)', log.split('[Buffer] Length ')[-1], re.M)
+    check(bytes.fromhex(''.join(raw)) == crs, 'UFS resources')
+    print('AML K60U0001, noncoherent MMIO 0x01d84000+0x15000, GSI 297 verified.')
 
 
 def aml(tables, a730=False):
