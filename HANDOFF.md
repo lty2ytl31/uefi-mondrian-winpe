@@ -6,6 +6,24 @@
 [WinPE 仓库](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/main) ·
 [原项目](https://github.com/Emilelu/uefi-mondrian)
 
+## 最新接手状态（2026-12-14 17:20，电脑端离线验证）
+
+- **主分支与关键功能分支**：
+  - `feat/k60-touch-display`（最新 `e9c88e8`，位于 `out/k60-screen/source`）：已将 KMDF 驱动链接选项改为 `/tsaware:no` 修复代码 39（`0xC0000018`），并将触控 GPIO 访问门控在有效 OEM8 交接之后修复 QEMU `0x124` 硬件错误。驱动版本：**K60Touch 0.1.0.2**（`oem2.inf`）、**K60A730 0.4.0.1**（`oem0.inf`）、**K60Ufs 0.1.0.0**。
+  - `feat/k60-winpe-ufs-boot`（`ae906a5`）：UFS 单卷平铺启动在电脑端验证通过（Windows 仅见 `X: userdata`）。
+  - `feat/k60-winpe-persist`（`7600af0`）：BYDJ PE V4.0.3 ARM64 可写 NTFS 平铺版（`out/winpe-performance/bydj-a730-v4/K60-BYDJ-4.0.3-A730-0.4-Flat.vhdx`）通过两次 ARM64 虚拟机冷启动，保留文件/便携软件与 8 组用户及应用设置。
+  - `feat/k60-a730-bo`（`61c543c`，当前主工作区所在分支）：Adreno 730 0.4.0.0 动态 BO、独立 SMMU 页表、受限 2D PM4 IB 与内核阻塞等待完成离线验证；公开仓库 `adreno730-windows-arm64` 已同步至 `bae679b`（含 0.4.0.1 `/tsaware:no` 与触控画布修复）。
+- **终版 ARM64 虚拟机验收结果（`out/k60-screen/work/release`）**：
+  - 使用 `K60Touch 0.1.0.2` + `K60A730 0.4.0.1` + `K60Ufs 0.1.0.0` 从 `ready3.raw` 启动，已干净进入完整 BYDJ WinPE 测试模式桌面（截图已保存至 `out/k60-screen/kit/Verification/Release-Desktop.png`），**无 `0x124` 蓝屏**，桌面可见 `K60-Save`、`K60-Restart`、`K60-Shutdown`、`K60-Screen` 及触控程序自动启动后的琥珀色诊断提示点。
+  - 虚拟机已安全关闭；磁盘写入审计通过：**32,575 次写入（293,289,984 字节）全部落在允许的 LUN 0 NTFS 范围 LBA `[3197954, 7392254]`（边界 `[3197952, 7392256)`，越界 0 次）**，`lun1.img`–`lun5.img` 全部 5 份诱饵 LUN 的 SHA-256 校验未发生任何变化。
+  - 离线卷检查 `out/k60-screen/log/finished3` 全部 PASS。
+- **最终交付包（已全部校验通过并清理临时盘）**：
+  - 交付目录：`out/k60-screen/kit/`，已生成 `K60-BYDJ-4.0.3-UFS-Touch-userdata.sparse.img`（2,768,212,920 字节，展开 Raw SHA-256 `224ea31ffebce868f1d0c4ec1b1b0cf849affcdc80a28741b9b80592d3094e2a`）、`K60-mondrian-16G-UFS-Touch-boot_b.img`、`Driver/`、`Adreno/`、`Apps/`、`Verification/`、`RESULTS.md` 与 `SHA256SUMS`；`log/packed3` 与 `sha256sum -c SHA256SUMS` 全部 PASS。
+  - 已清理 `out/k60-screen/work/` 临时构建盘与测试副本（保留 `kit/`、`log/`、`reference/`、`source/` 与全部原版备份）。
+- **接手后剩余注意项**：
+  1. **Git 身份与未提交项**：`uefi-mondrian/AGENTS.md` 第 28 行已改为 `lty2ytl31 <3037486786@qq.com>`（尚未提交），但 `3037486786@qq.com` 在 GitHub 上关联到账号 `lty2ytl` 而非 `lty2ytl31`；如需归属到 `lty2ytl31`，应改用 `352851815+lty2ytl31@users.noreply.github.com` 或 `lty2ytl31` 实际绑定邮箱；
+  2. **未完成项 / 实机边界**：全程未启动手机、未刷机；`uefi-mondrian-winpe` PR #3（`Mu_Basecore`）仍保持开放待实机验证；GPU 仍缺 Windows 板级电源/SMMU/PAS13/复位服务与通用 3D/Vulkan WDDM 图形栈，当前窗口显示为 GDI。
+
 ## 电脑端进展（2026-12-14）
 
 最新的单卷测试副本包含 [GT9916 触控](drivers/k60-touch/README.md) 0.1.0.2
