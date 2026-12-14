@@ -8,13 +8,18 @@ BELLS = [10,12,23,END]
 FRAME_BYTES = 32+24*24*4
 
 
+def completion(seq):
+    assert 0<seq<=0xffffffff
+    return 1 if seq==0xffffffff else seq+1
+
+
 def blit(m,data,seq):
     assert m.hold and len(data)==END-23
     assert data[:10]==(0x70268000,0x70460001,33,0x70460001,25,
                        0x408e0701,0x68,0x4088e501,0x80000000,0x70268000)
     assert data[10:20]==(0x488c0101,0,0x408c0001,0xf03080,0x48840001,0xf03080,
                          0x48b2d201,0x20000000,0x40a9bf01,0xf180)
-    assert data[-8:]==(0x70460001,33,0x70268000,0x70460004,0x08000031,0x300040,0,seq+1)
+    assert data[-8:]==(0x70460001,33,0x70268000,0x70460004,0x08000031,0x300040,0,completion(seq))
     scratch = m.translate(0,0x302000,write=True)
     assert m.translate(0,0x302fff,write=True)==scratch+4095
     assert all(m.word(scratch+4*i)==0x4b600000^i for i in range(1,1024))
@@ -47,5 +52,5 @@ def validate(raw,pixels,seq):
     assert len(raw)==FRAME_BYTES and raw[32:]==pixels
     h = 2166136261
     for c in pixels: h = ((h^c)*16777619)&0xffffffff
-    assert unpack('<8I',raw[:32])==(1,24,24,37,seq,seq+1,COUNT,h)
+    assert unpack('<8I',raw[:32])==(1,24,24,37,seq,completion(seq),COUNT,h)
     assert len(set(pixels[i:i+4] for i in range(0,len(pixels),4)))>=16

@@ -17,7 +17,12 @@ mkdir -p "$gen" "$dst" "$report"
 test -f "$frame.frame"
 test -f "$frame.pm4"
 export PATH="$work/tools/mingw/bin:$PATH"
-python3 "$tests/turnip.py" "$icd" "$frame.pm4"
+rc=0
+python3 "$tests/turnip.py" "$icd" "$frame.pm4" || rc=$?
+if ((rc!=0)); then
+    if ((rc!=77)) || [[ ${STRICT_PM4:-0} == 1 ]]; then exit "$rc"; fi
+    echo 'Private emitter comparison unavailable. Continuing public Vulkan tests.' >&2
+fi
 glslangValidator -V --target-env vulkan1.0 --vn vertex -o "$gen/vertex.h" "$src/scene.vert"
 glslangValidator -V --target-env vulkan1.0 --vn fragment -o "$gen/fragment.h" "$src/scene.frag"
 args=(-O2 -std=c11 -Wall -Wextra -Werror -I"$gen" -I"$work/src/mesa/include" "$src/vulkan.c")
