@@ -1,0 +1,58 @@
+; SPDX-License-Identifier: BSD-2-Clause-Patent
+[Version]
+Signature="$WINDOWS NT$"
+Class=SCSIAdapter
+ClassGuid={4d36e97b-e325-11ce-bfc1-08002be10318}
+Provider=%Vendor%
+CatalogFile=K60Ufs.cat
+DriverVer=12/14/2026,0.1.0.0
+PnpLockdown=1
+
+[Manufacturer]
+%Vendor%=K60,NTarm64.10.0...22000
+
+[K60.NTarm64.10.0...22000]
+%Device%=Install,ACPI\K60U0001
+%TestDevice%=Install,PCI\VEN_1B36&DEV_0013
+
+[ControlFlags]
+ExcludeFromSelect=*
+
+[SourceDisksNames]
+1=%Media%,,,
+
+[SourceDisksFiles]
+K60Ufs.sys=1
+
+[DestinationDirs]
+DriverCopy=12
+
+[DriverCopy]
+K60Ufs.sys
+
+[Install.NT]
+CopyFiles=DriverCopy
+
+[Install.NT.Services]
+AddService=K60Ufs,0x00000002,DriverService
+
+[DriverService]
+DisplayName=%Service%
+ServiceType=1
+StartType=0
+ErrorControl=1
+ServiceBinary=%12%\K60Ufs.sys
+LoadOrderGroup="SCSI Miniport"
+AddReg=Parameters
+
+[Parameters]
+HKR,"Parameters","BusType",0x00010001,19
+HKR,"Parameters\PnpInterface","5",0x00010001,1
+HKR,"Parameters\PnpInterface","0",0x00010001,1
+
+[Strings]
+Vendor="K60 Project"
+Media="K60 ARM64 storage kit"
+Device="K60 UFS userdata controller"
+TestDevice="K60 UFS userdata controller (QEMU)"
+Service="K60 UFS userdata Storport miniport"
