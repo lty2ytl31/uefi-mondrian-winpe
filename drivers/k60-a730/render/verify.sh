@@ -30,6 +30,9 @@ aarch64-w64-mingw32-clang "${args[@]}" -static -Wl,--no-insert-timestamp -o "$ds
 if [[ ! "$dst/vulkan_freedreno.dll" -ef "$icd" ]]; then
     cp "$icd" "$dst/vulkan_freedreno.dll"
 fi
+aarch64-w64-mingw32-clang -O2 -std=c11 -Wall -Wextra -Werror -municode -static \
+    -Wl,--no-insert-timestamp "$src/ib_check.c" -lcfgmgr32 -o "$dst/K60-IB-ARM64.exe"
+python3 "$tests/imports.py" "$work" --installer "$dst/K60-IB-ARM64.exe"
 python3 "$tests/imports.py" "$work" --offscreen
 read -r -a extra <<<"${HOST_CFLAGS:-}"
 "${HOST_CC:-cc}" "${extra[@]}" "${args[@]}" -ldl -o "$gen/reference"
@@ -46,4 +49,4 @@ code=0
 "$gen/reference" --require-a730 || code=$?
 [[ $code == 3 ]] || { echo 'Hardware selector accepted a software device' >&2; exit 1; }
 mv "$tmp/sample.rgba" "$report/lavapipe.rgba"
-(cd "$dst"; sha256sum K60-Vulkan-ARM64.exe vulkan_freedreno.dll) > "$report/offscreen.sha256"
+(cd "$dst"; sha256sum K60-IB-ARM64.exe K60-Vulkan-ARM64.exe vulkan_freedreno.dll) > "$report/offscreen.sha256"

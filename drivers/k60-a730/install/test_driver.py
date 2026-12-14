@@ -147,7 +147,7 @@ class Device:
         elif name == 'ExAllocatePool2':
             assert a == 64 and b < 0x40000 and c == 0x30333741
             if mode != ('pool2' if self.alloc else 'pool1'):
-                ret = POOL + len(self.alloc)*0x40000
+                ret = next(p for p in range(POOL,POOL+0x140000,0x40000) if p not in self.alloc)
                 self.alloc[ret] = b
                 u.mem_write(ret,bytes(b))
         elif name == 'ExFreePoolWithTag':
