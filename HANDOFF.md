@@ -8,6 +8,14 @@
 
 ## 电脑端进展（2026-12-14）
 
+`feat/k60-a730-render` 已完成 [Adreno 730 首帧和 Vulkan 后端的离线验证](drivers/k60-a730/RENDER.md)。
+0.3.0.0 安装器在 `out/winpe-performance/k60-a730/render/`，同目录 `artifacts/`
+有对应的 Vulkan 测试程序和 Turnip DLL。ARM64 内核库、PnP、签名 SYS 和安装器
+分别通过 50、14、74 和 30 组模拟。Turnip 与内核库已通过二值同步联测。
+Linux Turnip 编译目标芯片的着色器并录制命令，lavapipe 生成 CPU 对照图。
+手机仍为 `e449815`。缺少完整资源、OEM7 和 Windows 板级服务。
+当前没有可用的 WDDM 显示微型端口或实机渲染结果。未启动手机，未改 PE 或 U 盘。
+
 `feat/k60-d7vk` 已加入 [D7VK 2.5](drivers/k60-a730/D7VK.md)。
 公开驱动源码在 [adreno730-windows-arm64](https://github.com/lty2ytl31/adreno730-windows-arm64)。
 新版图形工具与独立压缩包在 `out/winpe-performance/k60-a730/d7vk/`，

@@ -1,16 +1,16 @@
 # Redmi K60 Adreno 730 平台初始化驱动
 
-2026-12-13，0.2.0.0，`feat/k60-a730-power-init`。只在电脑上构建和模拟。适用于
+2026-12-14，0.3.0.0，`feat/k60-a730-render`。只在电脑上构建和模拟。适用于
 Redmi K60（mondrian、SM8475、Adreno 730v3）和 BYDJ PE V4.0.3 ARM64。
-这一版在模拟环境中验证了[上电和首次写回](POWER.md)。当前手机的资源和板级服务
+这一版在模拟环境中验证了[上电](POWER.md)和[首帧回读](RENDER.md)。当前手机的资源和板级服务
 尚未满足启动条件，没有实机图形加速结果。
 
 ## 使用单文件安装器
 
-新版单文件位于 `out/winpe-performance/k60-a730/power-init/K60-Adreno730-PE-Setup-ARM64.exe`。
-上一级的同名文件是旧版 0.1.0.1。
-本次成品 357376 字节，SHA-256 为
-`a9eeaf73f0bb275df88abc75a244e7d9ba802a1a878b223f26116c61457b8c37`。
+新版单文件位于 `out/winpe-performance/k60-a730/render/K60-Adreno730-PE-Setup-ARM64.exe`。
+`power-init` 中保留了 0.2.0.0，上一级的同名文件为 0.1.0.1。
+本次成品 360448 字节，SHA-256 为
+`49c9e55d2376723798e84bf99665cadaa950fa0694b8acf2805a90efd5b22333`。
 重新签名会改变哈希。仅供本机开发测试，内含本地微码，未发布这个二进制文件。
 
 1. 在目标 ARM64 PE 中打开 EXE，点击 **安装并检查**。打开窗口时不会自动安装。
@@ -28,7 +28,7 @@ Redmi K60（mondrian、SM8475、Adreno 730v3）和 BYDJ PE V4.0.3 ARM64。
 | 缺项 `0x5F8`，供电表缺失或无效 | 现用 `e449815` 的资源模板在模拟中的结果。3 段内存、1 个 IRQ，缺少 GMU、RSCC、PDC、GPUCC、SMMU、GMU AO 与额外 IRQ |
 | 缺项为零，供电表已校验 | 还需检查原始中断号、独占资源和板级服务。没有有效授权时不写硬件 |
 | 初始化失败 | 查看状态码、供电步骤及错误、核心阶段及错误。枚举值见 `kmd/first/rails.h` 和 `kmd/first/first.h` |
-| GPU 初始化和首条写回已通过 | 当前仅在模拟器中看到。固定命令通过检查，仍不具备图形加速 |
+| GPU 上电和 24×24 离屏图像回读通过 | 当前仅在模拟器中看到。安装器复查了内核首帧快照，仍不具备应用图形加速 |
 | 设备问题码 52 或无法确认启动 | 检查设备问题码、窗口错误值及 `%SystemRoot%\INF\setupapi.dev.log`。未确认启动时不要根据设备名称认定成功 |
 
 可选命令 `--verify` 仅校验 EXE 内的资源，`--extract "D:\K60-Driver"` 仅导出到
@@ -85,7 +85,7 @@ OpenSSL、osslsigncode 2.9、Python 3.12 或更新版、pefile、hivex、asn1cry
 中的六个对应文件放在 `$p/firmware/`。使用专用的私有输出目录，保留所有密钥在本机。
 
 ```bash
-p="$PWD/out/winpe-performance/k60-a730/power-init"
+p="$PWD/out/winpe-performance/k60-a730/render"
 d="$PWD/drivers/k60-a730/install"
 media="$PWD/out/bydj-pe-v4.0.3/media"
 bash "$d/verify.sh" "$p" "$media"
@@ -105,14 +105,14 @@ INF 原始字节及 SYS Authenticode 的 SHA-256。它不能替 Windows 做信�
 - 原版 PE 导入检查通过，SYS 21 项、安装器 85 项。驱动的 14 组 ARM64 用例覆盖
   真实回调、资源检查、固件损坏、内存分配失败、供电表错误、释放和只读请求。
   六份微码通过校验后，GMU 暂存 51 页即 204 KiB，HFI 队列另占 16 KiB。
-- 56 组签名 SYS 模拟涵盖上电、时钟、HFI、SMMU、PAS、固定提交和退出回收。
+- 74 组签名 SYS 模拟涵盖上电、时钟、HFI、SMMU、PAS、固定提交、首帧回读和退出回收。
   包括两种 TCS 布局、替换为第二张有效 OEM7、供电应答过期、时钟失锁、
   CM3 和总线故障、授权丢失和停止失败。详见[板级接口与恢复](POWER.md#板级接口与恢复)。
-- 安装器 25 组 ARM64 用例执行成品的窗口、线程和解压代码，使用上述驱动测试的
+- 安装器 30 组 ARM64 用例执行成品的窗口、线程和解压代码，使用上述驱动测试的
   状态字节。包括 BYDJ 标记、拒绝桌面系统、目标冲突、重复安装、签名拒绝、
   DrvLoad 成功但设备未启动、临时文件清理。Windows 服务与 WDF 调用均为模拟。
-- 另外通过 50 组首次提交模拟。两个目录独立编译的 ARM64 静态库、未签名 SYS
-  分别逐字节一致，使用同一套已签名文件重新打包，得到相同的 EXE。
+- 另外通过 50 组首次提交模拟。公开仓库源码构建的未签名 SYS 与本地原件
+  逐字节相同。安装器只包含平台驱动包，Vulkan 应用和 ICD 单独构建。
 
 ## 实现依据
 
