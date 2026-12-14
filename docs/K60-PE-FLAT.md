@@ -28,8 +28,12 @@ Windows 接管控制器时曾重启，现用固件仅在 UEFI 阶段只读访问
 `Shutdown.bat`、`Restart.bat` 第 1 行只调用 wpeutil。未发现重启时还原整个盘的启动脚本。
 `WinPE initialization.ps1` 第 76–79 行重新导入初始配置，`StartUp.cmd` 第 11、23–25、
 42、50–53、57 行会触发清理或覆盖，`StartAllBack.ps1` 第 21–35 行涉及会话值和权限。
-平铺副本先执行默认设置，再合并历史值，随后启动桌面。关闭旧会话清理、覆盖已有浏览器
-配置及 ImDisk 脚本自删除，保留原始备份。
+平铺副本在 wpeinit 后通过 winpeshl 运行独立的 `K60Persist\Prepare.cmd`，
+先执行默认设置，再合并历史值，随后使用原版启动器进入桌面。
+停用旧会话清理、覆盖已有浏览器配置及 ImDisk 脚本自删除，保留原始备份。
+在 `K60Persist\boot.log` 检查准备结果，在 `K60State\status.log` 核对
+restore、watch 和 save 三项。只在隐藏的 PowerShell 里调用保存器时，
+桌面虽能启动，却只记录关机保存。改成显式初始化后重新验证了三个阶段。
 
 - `X:\K60Persist\Files` 和 `Apps` 适合存放文件和便携程序。普通 NTFS 目录也可写。
 - 默认 SYSTEM 桌面中的 `K60-Save.cmd` 立即保存。专用 `K60-Restart.cmd` 和
@@ -56,6 +60,8 @@ HKCU、HKLM Software、HKLM System 三个新值均未原生保留。
 7 组设置恢复，跳过 1 个受保护子项，嵌套用户字符串、控制面板 DWORD、
 64 位应用二进制值与 32 位应用字符串均读回。主动损坏一个厂商快照后从上一版恢复。
 保留的程序也成功运行。测试脚本和故障数据未打入交付镜像。
+最终 VHDX 使用写时复制层启动。全新系统的第一轮恢复返回 0，启动监听后约 46 秒
+自动保存 8 组设置，再次自动更新也返回 0。脚本尊重受限子项原有的权限。
 
 ## 离线安装与复查
 
@@ -72,7 +78,7 @@ HKCU、HKLM Software、HKLM System 三个新值均未原生保留。
    生成 4096 字节逻辑扇区的 RAM 版 FAT32。平铺版从另一个副本生成，保留文件权限。
    两份镜像检查包和用户态文件，图形库均放在应用目录，不替换系统 DLL。
    [GPU 工作范围](../drivers/k60-a730/BO-IB.md) 仅覆盖受校验的 R2D 流和模拟回读。
-4. 平铺版使用 [布局工具](../scripts/winpe-flat-layout.py) 第 24–103 行，
+4. 平铺版使用 [布局工具](../scripts/winpe-flat-layout.py) 第 24–119 行，
    只接受哈希匹配的原版脚本树及尚不存在的输出目录。以 LLVM MinGW 构建并生成覆盖文件。
 
 ```bash
@@ -83,6 +89,6 @@ aarch64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -static \
 python3 scripts/winpe-flat-layout.py "$extracted" K60State.exe "$new_overlay"
 ```
 
-`extracted` 包含从原版只读提取的 `Program Files` 子树。
+`extracted` 包含从原版只读提取的 `Program Files` 脚本及 `Windows/System32/winpeshl.ini`。
 覆盖目录只供可写 NTFS 平铺副本使用。在独立副本里测试重启，核查
 `K60State\status.log`，并用 `qemu-img check` 和 `qemu-img compare` 复查虚拟盘。
