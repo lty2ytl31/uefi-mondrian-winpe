@@ -28,7 +28,8 @@ intro = """K60  |  D7VK 2.5  |  Windows PE 实验版
 在 K60 上尚未验证渲染、硬件加速或 x86 程序运行环境。上游不测试 Windows。
 
 此版本修改自 WinterSnowfall/d7vk v2.5。使用系统绝对路径加载 DirectDraw，
-只在应用和系统目录搜索 Vulkan 加载器。上游许可与来源见 NOTICE.txt。
+只在应用和系统目录搜索 Vulkan 加载器，并修正 D3D6 和 D3D7 采样器的枚举边界。
+上游许可与来源见 NOTICE.txt。
 项目源码 https://github.com/lty2ytl31/adreno730-windows-arm64
 """
 
@@ -38,7 +39,7 @@ def crlf(text):
 
 
 def notices(work):
-    blocks = ['K60 Windows adaptation of D7VK 2.5. Modified DirectDraw and Vulkan library lookup.',
+    blocks = ['K60 Windows adaptation of D7VK 2.5. Modified library lookup and sampler state sentinel.',
               'Third-party sources retain their respective licenses.']
     lines = (here/'d7vk.lock').read_text().splitlines()
     lines += [l for l in (here/'runtime.lock').read_text().splitlines() if l.startswith('vk')]
