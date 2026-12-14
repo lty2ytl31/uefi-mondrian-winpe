@@ -4,6 +4,12 @@
 ABL 与 BootShim，以只读方式访问内置 UFS，从 `userdata` 启动 Windows Boot Manager，
 供后续调试 PE 驱动和准备 Windows 11 安装使用。
 
+## 电脑端 UFS 读写验证
+
+[UFS 平铺启动实验](docs/K60-UFS-BOOT.md) 在 ARM64 虚拟机中使用专用 Storport 驱动。
+Windows 只枚举一个 16 GiB 的 NTFS 卷 `userdata`。两次冷启动后文件和选定的
+用户设置均已读回。该配置单独构建，尚未在手机上启动。
+
 ## 实机结果
 
 2026-12-10，K60 从 `boot_b` 上的 UEFI 固件正常重启，进入 **BYDJ PE V4.0.3** 桌面。

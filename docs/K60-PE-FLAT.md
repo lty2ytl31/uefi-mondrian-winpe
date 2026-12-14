@@ -17,9 +17,10 @@
 
 参见微软 [WinPE 平铺启动](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/winpe-install-on-a-hard-drive--flat-boot-or-non-ram?view=windows-11)
 和 [WinPE 限制](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/winpe-intro?view=windows-11)。
-[K60 的 UFS 实验](K60-WINPE.md#ufs-只读测试) 第 92–96、133–138 行记录
-Windows 接管控制器时曾重启，现用固件仅在 UEFI 阶段只读访问 UFS。
-原版有通用 StorUFS 文件，当前没有验证过的 Windows 内置盘读写通路。
+[K60 的 UFS 实验](K60-WINPE.md#实机只读验收) 第 109–125 行记录了修复
+SMMU 后通用 StorUFS 的六盘只读实测。现用手机固件仅在 UEFI 阶段只读访问 UFS。
+[单分区 UFS 方案](K60-UFS-BOOT.md) 使用另一个 4Kn 镜像副本和专用固件。
+其内置盘读写在 ARM64 虚拟机通过，尚未用手机测试。
 在 UniXNU-pong 的板级配置、用户态说明和迁移脚本中没有找到对应的 WinPE 实现。
 
 ## 系统与设置
