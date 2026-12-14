@@ -46,19 +46,14 @@ static BOOL platform(void)
     BOOL ok = FALSE;
     WCHAR path[MAX_PATH], fs[32], drive[] = L"X:\\";
     HKEY key;
-    if (!OpenProcessToken(GetCurrentProcess(),TOKEN_ADJUST_PRIVILEGES|TOKEN_QUERY,&token))
+    if (!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))
         return FALSE;
     if (CreateWellKnownSid(WinLocalSystemSid,NULL,sid,&size)) {
         BYTE buf[512];
         if (GetTokenInformation(token,TokenUser,buf,sizeof(buf),&size)) {
-            TOKEN_PRIVILEGES p = {0};
             TOKEN_USER u;
             memcpy(&u,buf,sizeof(u));
-            p.PrivilegeCount = 1;
-            p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-            ok = EqualSid(sid,u.User.Sid) &&
-                 LookupPrivilegeValueW(NULL,SE_BACKUP_NAME,&p.Privileges[0].Luid) &&
-                 AdjustTokenPrivileges(token,FALSE,&p,0,NULL,NULL) && GetLastError()==0;
+            ok = EqualSid(sid,u.User.Sid);
         }
     }
     CloseHandle(token);
@@ -141,6 +136,47 @@ static LONG overlay(HKEY from,HKEY to,unsigned depth)
     }
 }
 
+// RegLoadAppKey creates an empty file if the path is missing. Validate the
+// header first so a missing or truncated snapshot never hides a good backup.
+static LONG open_read(const WCHAR *path,HKEY *out)
+{
+    *out=NULL;
+    DWORD attr=GetFileAttributesW(path);
+    if (attr==INVALID_FILE_ATTRIBUTES) return ERROR_FILE_NOT_FOUND;
+    if (attr&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)) return ERROR_INVALID_DATA;
+    HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    if (f==INVALID_HANDLE_VALUE) return GetLastError();
+    BYTE magic[4];
+    DWORD n=0;
+    BOOL valid=ReadFile(f,magic,4,&n,NULL) && n==4 && !memcmp(magic,"regf",4);
+    CloseHandle(f);
+    return valid?RegLoadAppKeyW(path,out,KEY_READ,REG_PROCESS_APPKEY,0):ERROR_BADDB;
+}
+
+static LONG snapshot(HKEY src,const WCHAR *tmp,const WCHAR *path,const WCHAR *old)
+{
+    // Export values to a new application hive. A direct save of HKCU\Software
+    // contains several ACLs, which Windows refuses to mount as an app hive.
+    HKEY out=NULL;
+    if (!DeleteFileW(tmp) && GetLastError()!=ERROR_FILE_NOT_FOUND) return GetLastError();
+    LONG e=RegLoadAppKeyW(tmp,&out,KEY_ALL_ACCESS,REG_PROCESS_APPKEY,0);
+    if (e) return e;
+    e=overlay(src,out,0);
+    if (!e) e=RegFlushKey(out);
+    RegCloseKey(out);
+    if (e) return e;
+    e=open_read(tmp,&out);
+    if (e) return e;
+    RegCloseKey(out);
+    if (!open_read(path,&out)) {
+        RegCloseKey(out);
+        if (!CopyFileW(path,old,FALSE)) return GetLastError();
+    }
+    if (!MoveFileExW(tmp,path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+        return GetLastError();
+    return ERROR_SUCCESS;
+}
+
 static void group(HKEY root, const WCHAR *key, WCHAR prefix, BOOL restore)
 {
     WCHAR path[140],old[150],tmp[150];
@@ -152,9 +188,9 @@ static void group(HKEY root, const WCHAR *key, WCHAR prefix, BOOL restore)
     if (restore) {
         if (GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesW(old)==INVALID_FILE_ATTRIBUTES) return;
-        e=RegLoadAppKeyW(path,&src,KEY_READ,REG_PROCESS_APPKEY,0);
+        e=open_read(path,&src);
         if (e) {
-            e=RegLoadAppKeyW(old,&src,KEY_READ,REG_PROCESS_APPKEY,0);
+            e=open_read(old,&src);
             if (!e) report(L"previous-snapshot",0);
         }
         if (!e) e=RegCreateKeyExW(root,key,0,NULL,0,
@@ -163,17 +199,7 @@ static void group(HKEY root, const WCHAR *key, WCHAR prefix, BOOL restore)
     } else {
         e=RegOpenKeyExW(root,key,0,KEY_READ,&src);
         if (e==ERROR_FILE_NOT_FOUND) return;
-        if (!e) {
-            DeleteFileW(tmp);
-            e=RegSaveKeyExW(src,tmp,NULL,REG_STANDARD_FORMAT);
-        }
-        if (!e) e=RegLoadAppKeyW(tmp,&dst,KEY_READ,REG_PROCESS_APPKEY,0);
-        if (dst) { RegCloseKey(dst);dst=NULL; }
-        if (!e && GetFileAttributesW(path)!=INVALID_FILE_ATTRIBUTES) {
-            if (!CopyFileW(path,old,FALSE)) e=GetLastError();
-        }
-        if (!e && !MoveFileExW(tmp,path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-            e=GetLastError();
+        if (!e) e=snapshot(src,tmp,path,old);
         if (e) DeleteFileW(tmp);
     }
     if (src) RegCloseKey(src);
