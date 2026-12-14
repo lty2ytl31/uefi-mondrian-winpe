@@ -28,13 +28,13 @@ if [[ ${2:-} == --first ]]; then
     python3 first/inputs.py "$vendor" "$out"
     power=first/power_table.c
     sources+=(first/rails.c first/engine.c first/cp.c "$out/PongAdrenoClocks.c" "$out/PongAdrenoZap.c")
-    sources+=(first/windows.c first/smmu.c "$out"/ArmSmmu4K{,Context,Program,Audit,Streams}.c)
+    sources+=(first/windows.c first/smmu.c first/synced.c "$out"/ArmSmmu4K{,Context,Program,Audit,Streams}.c)
     target="$lib/k60-first-submit.lib"
 elif [[ $# != 1 ]]; then
     echo "usage: bash kmd/build.sh WORK [--first]" >&2
     exit 2
 fi
-sources=(firmware.c transport.c gmu.c hfi.c "$power" handshake.c wddm.c "${sources[@]}")
+sources=(firmware.c transport.c gmu.c hfi.c "$power" handshake.c wddm.c binary.c "${sources[@]}")
 objects=()
 for src in "${sources[@]}"; do
     f=$(basename "$src" .c)
