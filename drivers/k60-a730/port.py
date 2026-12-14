@@ -119,6 +119,29 @@ if '#include "binary.inc"' not in text:
 edit(fd, "wddm://adreno740", "wddm://adreno730", 2)
 edit(fd, "qcom,adreno-740.0", "qcom,adreno-730.2")
 vk = mesa / "src/freedreno/vulkan"
+# Mesa normally implements pending waits on binary-only drivers through
+# Linux sync_file exports. K60 has direct WAIT_AVAILABLE and no such FDs.
+runtime = mesa / "src/vulkan/runtime/vk_drm_syncobj.c"
+if "K60_INLINE_PENDING" not in runtime.read_text():
+    edit(runtime, "   if ((wait_flags & VK_SYNC_WAIT_PENDING) &&\n"
+                  "       !(waits[0].sync->type->features & VK_SYNC_FEATURE_TIMELINE)) {",
+         "#ifndef FD_WDDM /* K60_INLINE_PENDING */\n"
+         "   if ((wait_flags & VK_SYNC_WAIT_PENDING) &&\n"
+         "       !(waits[0].sync->type->features & VK_SYNC_FEATURE_TIMELINE)) {")
+    edit(runtime, "   /* Syncobj timeouts are signed */",
+         "#endif\n   /* Syncobj timeouts are signed */")
+    edit(runtime, "   } else if (wait_flags & VK_SYNC_WAIT_PENDING) {",
+         "#ifdef FD_WDDM\n"
+         "   } else if ((wait_flags & VK_SYNC_WAIT_PENDING) && !has_timeline) {\n"
+         "      err = device->sync->wait(device->sync, handles, wait_count, abs_timeout_ns,\n"
+         "                               syncobj_wait_flags | DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE,\n"
+         "                               NULL);\n"
+         "#endif\n   } else if (wait_flags & VK_SYNC_WAIT_PENDING) {")
+    edit(runtime, "   err = sync->wait(sync, &syncobj, 1, 0,",
+         "#ifdef FD_WDDM\n"
+         "   type.import_opaque_fd = NULL;\n   type.export_opaque_fd = NULL;\n"
+         "   type.import_sync_file = NULL;\n   type.export_sync_file = NULL;\n"
+         "#endif\n   err = sync->wait(sync, &syncobj, 1, 0,")
 edit(vk / "tu_knl.cc", "wddm://adreno740", "wddm://adreno730")
 # Do not expose the 740-specific sparse image path without a matching KMD.
 edit(vk / "tu_knl_drm_msm.cc",
