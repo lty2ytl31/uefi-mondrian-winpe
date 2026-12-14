@@ -29,11 +29,19 @@
   DEFINE MONDRIAN_WINPE_DDR16    = 0
   DEFINE MONDRIAN_A730_PROBE     = 0
   DEFINE MONDRIAN_A730_RESOURCES = 0
+  DEFINE MONDRIAN_TOUCH         = 0
+!if $(MONDRIAN_TOUCH) == 1
+!if $(MONDRIAN_UFS_FLAT) != 1 || $(MONDRIAN_A730_RESOURCES) != 1 || $(MONDRIAN_WINPE_CPUS) != 8
+  !error MONDRIAN_TOUCH requires the dedicated eight-core userdata and GPU resource profile
+!endif
+!elseif $(MONDRIAN_TOUCH) != 0
+  !error MONDRIAN_TOUCH must be 0 or 1
+!endif
 !if $(MONDRIAN_UFS_FLAT) == 1
 !if $(MONDRIAN_WINPE_DDR16) != 1 || $(MONDRIAN_UEFI_UFS) != 1 || $(MONDRIAN_WINPE_UFS) != 0
   !error MONDRIAN_UFS_FLAT requires the 16 GiB UEFI UFS profile without generic StorUFS
 !endif
-!if $(MONDRIAN_A730_PROBE) != 0 || $(MONDRIAN_A730_RESOURCES) != 0
+!if $(MONDRIAN_A730_PROBE) != 0 || $(MONDRIAN_A730_RESOURCES) != $(MONDRIAN_TOUCH)
   !error MONDRIAN_UFS_FLAT keeps the tested K60 hardware profile
 !endif
 !elseif $(MONDRIAN_UFS_FLAT) != 0
@@ -83,7 +91,9 @@
 !if $(MONDRIAN_WINPE) != 1 || $(MONDRIAN_UEFI_UFS) != 1
   !error MONDRIAN_WINPE_USB requires the BYDJ PE profile (MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1)
 !endif
-!if $(MONDRIAN_UFS_FLAT) == 1
+!if $(MONDRIAN_TOUCH) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianTouchPkg
+!elseif $(MONDRIAN_UFS_FLAT) == 1
   OUTPUT_DIRECTORY               = Build/mondrianUserdataPkg
 !elseif $(MONDRIAN_A730_RESOURCES) == 1
   OUTPUT_DIRECTORY               = Build/mondrianA730ResourcesPkg
@@ -129,7 +139,7 @@
   *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_PROBE=1
 !elseif $(MONDRIAN_A730_RESOURCES) == 1
 [BuildOptions]
-  *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_RESOURCES=1
+  *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_RESOURCES=1 -DMONDRIAN_TOUCH=$(MONDRIAN_TOUCH)
 !endif
 
 [PcdsFixedAtBuild]
@@ -310,6 +320,9 @@
   gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi|TRUE
 !if $(MONDRIAN_A730_RESOURCES) == 1
   gMondrianPkgTokenSpaceGuid.PcdA730Resources|TRUE
+!if $(MONDRIAN_TOUCH) == 1
+  gMondrianPkgTokenSpaceGuid.PcdMondrianTouch|TRUE
+!endif
 !else
   gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration|TRUE
 !endif

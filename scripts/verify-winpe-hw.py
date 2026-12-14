@@ -60,6 +60,8 @@ def read_tables(fv, userdata=False):
             key, length = struct.unpack_from('<4sI', raw)
             if userdata and key == b'SSDT' and raw[16:24] == b'K60UFS01':
                 key = b'K60UFS01'
+            if userdata and key == b'SSDT' and raw[16:24] == b'K60TS001':
+                key = b'K60TS001'
             check(36 <= length <= len(raw) and key not in tables, 'ACPI length or duplicate')
             table = raw[:length]
             if key in (b'APIC', b'PPTT', b'SRAT'):
@@ -135,6 +137,26 @@ def affinity(tables, ranges):
         check(struct.unpack_from('<BBIHQQIIQ', srat, 204+40*i) ==
               (1, 40, 0, 0, lo, hi-lo, 0, 1, 0), f'SRAT range {i}')
     print('SRAT matches all usable map intervals, MADT and ITS. PPTT has one package and eight cores.')
+
+
+def touch_aml(tables):
+    commands = [fr'evaluate \_SB.TSC0.{key}' for key in ('_HID','_UID','_STA','_CCA','_CRS')]
+    with tempfile.TemporaryDirectory() as folder:
+        paths = []
+        for key in (b'DSDT', b'SSDT', b'K60UFS01', b'K60TS001'):
+            path = Path(folder) / (key.decode()+'.aml')
+            path.write_bytes(tables[key])
+            paths.append(path)
+        log = subprocess.check_output(['acpiexec', '-b', ';'.join(commands), *paths],
+                                      stderr=subprocess.STDOUT, text=True)
+    check('failed' not in log.lower() and 'ACPI Error' not in log, log)
+    check(log.count('= "K60T9916"') == 1 and
+          [int(s,16) for s in re.findall(r'\[Integer\] = ([0-9A-F]+)',log)] == [0,15,0], log)
+    expected = [(0x0f110000,0x6000),(0x0f147000,0x1000),(0x17a20000,0x2000)]
+    crs = b''.join(struct.pack('<BHBII',0x86,9,1,*row) for row in expected)+b'\x79\x00'
+    raw = re.findall(r'^\s*[0-9A-F]{4}: ([0-9A-F ]+)', log.split('[Buffer] Length ')[-1], re.M)
+    check(bytes.fromhex(''.join(raw)) == crs, 'GT9916 resources')
+    print('AML K60T9916, TLMM 16-21 and 71 plus DRV2 verified with GPU and private UFS.')
 
 
 def ufs_aml(tables):

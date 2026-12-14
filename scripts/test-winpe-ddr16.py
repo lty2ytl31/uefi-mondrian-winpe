@@ -223,6 +223,10 @@ def acpi(hob, gpu=None, case="valid"):
         arm.uc.hook_add(u.UC_HOOK_CODE, fake, begin=p, end=p)
     arm.run(arm.addr["UpdateAcpiTables"])
     assert not allocated
+    if gpu and case == "valid" and hob[0] == 1 and source[40:42] == b'\4\0':
+        rail = tables.pop()
+        assert len(rail) == 48 and rail[:4] == b"OEM8" and not sum(rail)%256
+        assert rail[16:24] == b"K60TS001" and rail[36:] == struct.pack("<I8s",0x40120,b"ldoc2")
     if gpu and case == "valid" and hob[0] == 1:
         assert len(tables) == 2 and tables[1] == reference
     else:
@@ -237,6 +241,9 @@ def acpi(hob, gpu=None, case="valid"):
 def verify_footprint(v, image, gpu_work=None, userdata=False):
     fd, fv = v["payload"](image)
     tables = v["read_tables"](fv, userdata)
+    if userdata and gpu_work:
+        v["touch_aml"](tables)
+        del tables[b"K60TS001"]
     if userdata:
         v["ufs_aml"](tables)
         del tables[b"K60UFS01"]
@@ -267,7 +274,10 @@ def run_tests():
     profiles.add_argument("--a730-work", type=Path, help="resource profile after tests/first.sh")
     profiles.add_argument("--a730-probe", action="store_true", help="original read-only probe")
     profiles.add_argument("--ufs-flat", action="store_true", help="isolated userdata profile")
+    profiles.add_argument("--touch-work", type=Path, help="combined GT9916/UFS/A730 profile")
     args = parser.parse_args()
+    if args.touch_work:
+        args.a730_work, args.ufs_flat = args.touch_work, True
     if not __debug__:
         raise RuntimeError("Assertions are required")
     v = runpy.run_path(str(Path(__file__).with_name("verify-winpe-hw.py")))
@@ -276,11 +286,18 @@ def run_tests():
         build = Path(f"Build/mondrianA730{profile}Pkg/DEBUG_CLANGPDB")
         if args.ufs_flat:
             build = Path("Build/mondrianUserdataPkg/DEBUG_CLANGPDB")
+        if args.touch_work:
+            build = Path("Build/mondrianTouchPkg/DEBUG_CLANGPDB")
         aarch, sec, bds = (build / path.relative_to(root) for path in (aarch,sec,bds))
         root = build
     tables, fallback = verify_footprint(v, args.image, args.a730_work, args.ufs_flat)
     if args.a730_work:
         snapshot = runpy.run_path("drivers/k60-a730/tests/boot.py")["db"]()
+        if args.touch_work:
+            snapshot = bytearray(snapshot)
+            struct.pack_into('<4H',snapshot,40,4,168,0x600,1)
+            struct.pack_into('<8s8xIHH',snapshot,312,b'ldoc2',0x40120,0,0)
+            snapshot = bytes(snapshot)
         reference = (args.a730_work/"checks/synthetic-oem7.bin").read_bytes()
         assert len(reference) == 2048 and reference[:4] == b"OEM7" and not sum(reference)%256
     expected = [

@@ -5,6 +5,60 @@
 #include <Library/BaseMemoryLib.h>
 #include "../../../../../drivers/k60-a730/kmd/first/power_table.c"
 
+#if MONDRIAN_TOUCH
+// Mondrian DT 3e34760:5671-5686,11994-12037. Only pass the VRM address
+// of the board's 1.8 V LDO. Never expose the physical command DB.
+STATIC
+VOID
+PublishTouchRail (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Db)
+{
+  UINT8 Table[48] = {
+    'O','E','M','8',48,0,0,0,1,0,'Q','C','O','M','M',' ',
+    'K','6','0','T','S','0','0','1',1,0,0,0,'K','6','0','T',1,0,0,0,
+    0,0,0,0,'l','d','o','c','2',0,0,0
+  };
+  UINT32 Address = 0;
+  UINT32 Start[8], End[8];
+  UINTN  Key;
+
+  if (!u32 (Db) || u32 (Db+4) != 0x0c0330db) {
+    return;
+  }
+  for (UINTN I = 0; I < 8; I++) {
+    CONST UINT8 *H = Db+8+16*I;
+    if (u16 (H) == 0) {
+      break;
+    }
+    Start[I] = 144 + u16 (H+2);
+    End[I] = Start[I] + 24*u16 (H+6);
+    if (End[I] > A730_DB_BYTES) {
+      return;
+    }
+    for (UINTN J = 0; J < I; J++) {
+      if (Start[I] < End[J] && Start[J] < End[I]) {
+        return;
+      }
+    }
+    for (UINT32 P = Start[I]; P < End[I]; P += 24) {
+      if (CompareMem (Db+P, Table+40, 8) == 0) {
+        if (Address || u16 (H) != 4) {
+          return;
+        }
+        Address = u32 (Db+P+16);
+        if ((Address & 0xF000F) != 0x40000) {
+          return;
+        }
+      }
+    }
+  }
+  if (Address != 0) {
+    CopyMem (Table+36, &Address, 4);
+    Table[9] = CalculateCheckSum8 (Table, sizeof (Table));
+    Acpi->InstallAcpiTable (Acpi, Table, sizeof (Table), &Key);
+  }
+}
+#endif
+
 STATIC
 EFI_STATUS
 PublishGpuPower (VOID)
@@ -50,9 +104,13 @@ PublishGpuPower (VOID)
   CopyMem (Copy, Db, A730_DB_BYTES);
   MemoryFence ();
   Status = EFI_COMPROMISED_DATA;
-  if ((CompareMem (Copy, Db, A730_DB_BYTES) == 0) &&
-      a730_export_power (Copy, A730_DB_BYTES, Table, sizeof (Table))) {
-    Status = Acpi->InstallAcpiTable (Acpi, Table, sizeof (Table), &Key);
+  if (CompareMem (Copy, Db, A730_DB_BYTES) == 0) {
+    if (a730_export_power (Copy, A730_DB_BYTES, Table, sizeof (Table))) {
+      Status = Acpi->InstallAcpiTable (Acpi, Table, sizeof (Table), &Key);
+    }
+#if MONDRIAN_TOUCH
+    PublishTouchRail (Acpi, Copy);
+#endif
   }
   ZeroMem (Copy, A730_DB_BYTES);
   gBS->FreePool (Copy);

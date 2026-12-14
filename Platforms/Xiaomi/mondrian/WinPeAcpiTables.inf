@@ -16,6 +16,7 @@
   WinPeGpuResources.asl| | | |gMondrianPkgTokenSpaceGuid.PcdA730Resources
   WinPeUfs.asl| | | |gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
   UserdataUfs.asl| | | |gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat
+  WinPeTouch.asl| | | |gMondrianPkgTokenSpaceGuid.PcdMondrianTouch
 
 [Packages]
   ArmPkg/ArmPkg.dec
@@ -25,6 +26,7 @@
   mondrianPkg/mondrian.dec
 
 [FeaturePcd]
+  gMondrianPkgTokenSpaceGuid.PcdMondrianTouch
   gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat
   gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration
   gMondrianPkgTokenSpaceGuid.PcdA730Resources
