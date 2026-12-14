@@ -36,21 +36,32 @@ def build(source, exe, target):
     write(persist/'flat-only.tag','flat-v1')
     startup = target/'Program Files/StartAllBack'
     base = original/'StartAllBack'
-    # Wait for defaults before overlaying settings. Start the watcher in this SYSTEM session.
+    # Use a native synchronous boot step. Shell wrappers can discard process arguments.
+    ini=source/'Windows/System32/winpeshl.ini'
+    if sha256(ini.read_bytes()).hexdigest()!='a3ad66c7ea2a0bf1881225172d59ff0e681f02d09617d8986c422f339f13fec7':
+        raise ValueError('Unexpected winpeshl.ini')
+    after=r'%WINDIR%\System32\wpeinit.exe'
+    command=r'%SYSTEMROOT%\System32\cmd.exe, /d /c %SYSTEMDRIVE%\K60Persist\Prepare.cmd'
+    write(target/'Windows/System32/winpeshl.ini',ini.read_text('ascii').replace(after,after+'\n'+command))
+    write(persist/'Prepare.cmd',r'''@echo off
+setlocal
+title K60 desktop settings
+set "P=%SystemDrive%\K60Persist"
+echo Preparing desktop settings
+echo %date% %time% applying PE defaults>"%P%\boot.log"
+reg.exe import "%ProgramFiles%\StartAllBack\StartAllBack.reg" >>"%P%\boot.log" 2>&1
+call "%ProgramFiles%\StartAllBack\regedit.cmd" >>"%P%\boot.log" 2>&1
+echo Restoring saved settings
+start "" /wait "%P%\K60State.exe" restore
+set "RC=%errorlevel%"
+echo %date% %time% restore=%RC% >>"%P%\boot.log"
+if "%RC%"=="0" start "" "%P%\K60State.exe" watch
+exit /b 0''')
     init = (base/'WinPE initialization.ps1').read_text(encoding='utf-8-sig')
     before = '    Import-StartAllBackConfig\n    Start-ExplorerAndWait'
     if init.count(before) != 1:
         raise ValueError('Cannot find desktop initialization')
-    write(startup/'WinPE initialization.ps1',init.replace(before, r'''    Import-StartAllBackConfig
-    try {
-        & "$env:ProgramFiles\StartAllBack\regedit.cmd"
-        $state = "$env:SystemDrive\K60Persist\K60State.exe"
-        Start-Process -FilePath $state -ArgumentList 'restore' -Wait -ErrorAction Stop
-        Start-Process -FilePath $state -ArgumentList 'watch' -ErrorAction Stop
-    } catch {
-        $_ | Out-File "$env:SystemDrive\K60Persist\startup-error.txt" -Append
-    }
-    Start-ExplorerAndWait'''),'utf-8-sig')
+    write(startup/'WinPE initialization.ps1',init.replace(before,'    Start-ExplorerAndWait'),'utf-8-sig')
     # Do not re-run the SessionInfo cleaner, overwrite profiles or delete desktop metadata.
     lines=(base/'StartUp.cmd').read_text(encoding='ascii').splitlines()
     for n in [11,23,42,52,53,57]:
@@ -63,10 +74,13 @@ def build(source, exe, target):
     lines[24] = '    if not exist "%USERPROFILE%\\AppData\\Roaming\\Microsoft\\Windows\\SendTo\\" '+lines[24].strip()
     for n in (44,45):
         lines[n-1] = '    if not exist "%SystemRoot%\\System32\\config\\K60State\\u-Keyboard Layout.hiv" '+lines[n-1].strip()
+    # Retry the single-instance watcher if winpeshl has released its children.
+    lines.insert(1,r'findstr /c:"restore=0" "%SystemDrive%\K60Persist\boot.log" >nul && start "" "%SystemDrive%\K60Persist\K60State.exe" watch')
     write(startup/'StartUp.cmd','\n'.join(lines))
     write(startup/'StartAllBack.ps1','# Session settings are kept by the flat edition.')
     # Seed files only when the destination is missing, including any preexisting user profile.
     reg=(base/'regedit.cmd').read_text(encoding='ascii').splitlines()
+    reg[-1:] = ['popd','exit /b 0']
     reg.insert(1,r'reg.exe import "%ProgramFiles%\SYSTEM.reg"')
     for i,line in enumerate(reg):
         if line.lower().startswith('xcopy '):
