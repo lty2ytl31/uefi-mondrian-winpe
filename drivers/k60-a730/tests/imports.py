@@ -10,11 +10,17 @@ import pefile
 
 work = Path(sys.argv[1])
 libs = {p.name.lower():p for p in (work/'pe').glob('*') if p.is_file()}
+machine = 0xaa64
+legacy = None
+if '--d7vk' in sys.argv:
+    if len(sys.argv) != 4 or sys.argv[2] != '--d7vk' or sys.argv[3] not in ('arm64','x86'):
+        sys.exit('usage: imports.py WORK --d7vk arm64|x86')
+    legacy = sys.argv[3]
 
 def read(p):
     pe = pefile.PE(str(p), fast_load=True)
-    if pe.FILE_HEADER.Machine != 0xaa64:
-        raise ValueError(f'{p.name} is not ARM64')
+    if pe.FILE_HEADER.Machine != machine:
+        raise ValueError(f'{p.name} has the wrong machine for {machine:#x}')
     return pe
 
 def schema():
@@ -41,6 +47,11 @@ def schema():
     return result, families
 
 api, families = schema()
+if legacy == 'x86':
+    # The API set namespace comes from the native image. Resolve each actual
+    # export and forwarder only in the corresponding SysWOW64 snapshot.
+    machine = 0x14c
+    libs = {p.name.lower():p for p in (work/'pe-x86').glob('*.dll')}
 
 @cache
 def exports(dll):
@@ -93,6 +104,17 @@ if '--compat' in sys.argv:
                    'compat/d3d10core.dll':['D3D10CoreCreateDevice'],
                    'compat/d3d11.dll':['D3D11CreateDevice'],
                    'compat/dxgi.dll':['CreateDXGIFactory1']})
+if legacy:
+    # Only the ten named proxies in D7VK v2.5 ddraw_main.cpp use system ddraw.
+    forwarded = ('DirectDrawCreate DirectDrawCreateEx DirectDrawCreateClipper '
+                 'AcquireDDThreadLock ReleaseDDThreadLock DllCanUnloadNow '
+                 'DirectDrawEnumerateA DirectDrawEnumerateW DirectDrawEnumerateExA '
+                 'DirectDrawEnumerateExW').split()
+    errors = [resolve('ddraw.dll', name) for name in forwarded]
+    print(legacy, 'system DirectDraw resolved', errors.count(None), 'of', len(errors))
+    bad.update(filter(bool,errors))
+    checks = {f'd7vk/{legacy}/ddraw.dll':forwarded+['DllGetClassObject'],
+              f'd7vk/{legacy}/vulkan-1.dll':['vkCreateInstance','vkGetInstanceProcAddr','vkCreateDevice']}
 for filename, required in checks.items():
     if filename == 'compat/d3d8.dll':
         # Only this separate group may link against app-local DXVK DLLs.
@@ -111,7 +133,7 @@ for filename, required in checks.items():
     print(str(filename) if not isinstance(filename,Path) else filename.name,
           'resolved', errors.count(None), 'of', len(errors), 'static/delay imports')
     bad.update(filter(bool,errors))
-if '--installer' not in sys.argv:
+if '--installer' not in sys.argv and not legacy:
     source = work/'src/mesa/src/freedreno/drm/wddm'
     calls = set(re.findall(r'"(D3DKMT\w+)"', (source/'fd_wddm.c').read_text() +
                            (source/'query.inc').read_text()))
