@@ -16,6 +16,7 @@ if not __debug__:
 j = Path(sys.argv[1])/'pe-install'
 b = j.parent/'bringup'
 exe = pefile.PE(str(j/'package/K60A730.sys'))
+assert not exe.OPTIONAL_HEADER.DllCharacteristics&0x8000, 'terminal server aware SYS'
 opt = exe.OPTIONAL_HEADER
 base = opt.ImageBase
 assert opt.Subsystem == 1 and exe.FILE_HEADER.Machine == 0xaa64

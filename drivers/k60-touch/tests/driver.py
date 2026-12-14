@@ -13,6 +13,7 @@ if not __debug__:
     raise RuntimeError("enable assertions")
 root=Path(sys.argv[1])
 exe=pefile.PE(str(root/'package/K60Touch.sys'))
+assert not exe.OPTIONAL_HEADER.DllCharacteristics&0x8000, 'terminal server aware SYS'
 opt=exe.OPTIONAL_HEADER
 sym={k:int(v,16) for k,v in re.findall(r'^\s+\w+:\w+\s+(\w+)\s+([0-9a-f]{16})\s',
                                        (root/'driver.map').read_text(),re.M)}

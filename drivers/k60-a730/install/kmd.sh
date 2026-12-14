@@ -75,7 +75,9 @@ for src in "${sources[@]}"; do
         -c "$src" -o "$obj"
     objects+=("$obj")
 done
-lld-link /driver /subsystem:native,10.0 /machine:arm64 /entry:FxDriverEntry \
+# Demand-loaded ARM64 KMDF images fail with STATUS_CONFLICTING_ADDRESSES
+# on WinPE 28000 when linked with the default terminal server flag.
+lld-link /driver /tsaware:no /subsystem:native,10.0 /machine:arm64 /entry:FxDriverEntry \
     /nodefaultlib /dynamicbase /nxcompat /release /timestamp:0 /opt:ref /opt:icf \
     "/map:$bin/driver.map" "/out:$bin/driver.sys" "/libpath:$lib" \
     "/libpath:$j/kits/c/Lib/wdf/kmdf/ARM64/1.15" "${objects[@]}" \

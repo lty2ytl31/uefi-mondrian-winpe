@@ -5,6 +5,7 @@
 #define _WIN32_WINNT 0x0a00
 #include <windows.h>
 #include <cfgmgr32.h>
+#include <cfg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "touch.h"
@@ -249,6 +250,7 @@ static void missing(DWORD error)
     ULONG flags=0,problem=0;
     CONFIGRET cr=CM_Locate_DevNodeW(&node,path,CM_LOCATE_DEVNODE_NORMAL);
     if (cr==CR_SUCCESS) cr=CM_Get_DevNode_Status(&flags,&problem,node,0);
+    if (!(flags&DN_HAS_PROBLEM)) problem=0;
     note("no-interface",error,cr);
     note("pnp",flags,problem);
     if (cr!=CR_SUCCESS) swprintf(s,80,L"未检测到触控设备 · CM %lu",cr);

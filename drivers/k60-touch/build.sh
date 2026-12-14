@@ -45,7 +45,9 @@ for file in driver protocol power; do
         -isystem "$wdk/shared" -isystem "$sdk/shared" -isystem "$wdk/km/crt" \
         -c "$file.c" -o "$out/$file.obj"
 done
-lld-link /driver /subsystem:native,10.0 /machine:arm64 /entry:FxDriverEntry \
+# Demand-loaded ARM64 KMDF images fail with STATUS_CONFLICTING_ADDRESSES
+# on WinPE 28000 when linked with the default terminal server flag.
+lld-link /driver /tsaware:no /subsystem:native,10.0 /machine:arm64 /entry:FxDriverEntry \
     /nodefaultlib /dynamicbase /nxcompat /release /timestamp:0 /opt:ref /opt:icf \
     "/map:$out/driver.map" "/out:$out/unsigned.sys" "/libpath:$lib" "/libpath:$out" \
     "$out"/{driver,protocol,power}.obj wdfdriverentry.lib wdfldr.lib ntoskrnl.lib \
