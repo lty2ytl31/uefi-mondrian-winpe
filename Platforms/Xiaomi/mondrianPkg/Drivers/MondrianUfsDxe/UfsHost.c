@@ -11,6 +11,7 @@
 #include <Library/DevicePathLib.h>
 #include <Library/DmaLib.h>
 #include <Library/IoLib.h>
+#include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Protocol/UfsHostControllerPlatform.h>
 
@@ -339,6 +340,22 @@ StopHostLists (
     MmioWrite32 (UFS_HCI_BASE + UFS_HC_IE_OFFSET, 0);
     MmioWrite32 (UFS_HCI_BASE + UFS_HC_UTRLRSR_OFFSET, 0);
     MmioWrite32 (UFS_HCI_BASE + UFS_HC_UTMRLRSR_OFFSET, 0);
+    if (FeaturePcdGet (PcdMondrianUfsFlat)) {
+      // All I/O above is synchronous. Retire only idle descriptor lists.
+      // Leave HCE, link, SMMU and fatal status intact for the miniport.
+      MemoryFence ();
+      if (MmioRead32 (UFS_HCI_BASE + UFS_HC_UTRLDBR_OFFSET) == 0 &&
+          MmioRead32 (UFS_HCI_BASE + UFS_HC_UTMRLDBR_OFFSET) == 0 &&
+          (MmioRead32 (UFS_HCI_BASE + UFS_HC_UTRLRSR_OFFSET) & BIT0) == 0 &&
+          (MmioRead32 (UFS_HCI_BASE + UFS_HC_UTMRLRSR_OFFSET) & BIT0) == 0) {
+        MmioWrite32 (UFS_HCI_BASE + UFS_HC_UTRLBA_OFFSET, 0);
+        MmioWrite32 (UFS_HCI_BASE + UFS_HC_UTRLBAU_OFFSET, 0);
+        MmioWrite32 (UFS_HCI_BASE + UFS_HC_UTMRLBA_OFFSET, 0);
+        MmioWrite32 (UFS_HCI_BASE + UFS_HC_UTMRLBAU_OFFSET, 0);
+        MmioWrite32 (UFS_HCI_BASE + UFS_HC_IS_OFFSET, BIT0);
+        MemoryFence ();
+      }
+    }
   }
 }
 

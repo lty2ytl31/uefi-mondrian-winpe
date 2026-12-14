@@ -27,11 +27,16 @@
   DmaLib
   IoLib
   MemoryAllocationLib
+  PcdLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   UefiLib
 
+[FeaturePcd]
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat
+
 [Guids]
+  gSiliciumMondrianUfsDataGuid
   gEfiEventExitBootServicesGuid
   gSiliciumMondrianUfsControllerGuid
 

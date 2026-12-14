@@ -7,6 +7,8 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
+#include <Library/K60UfsLayout.h>
+#include <Library/PcdLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
@@ -22,6 +24,7 @@ typedef struct {
   EFI_DEVICE_PATH_PROTOCOL        *DevicePath;
   EFI_EXT_SCSI_PASS_THRU_PROTOCOL  *Scsi;
   UINT64                          ScsiLun;
+  EFI_LBA                         BaseLba;
   EFI_BLOCK_IO_MEDIA              Media;
   EFI_BLOCK_IO_PROTOCOL           BlockIo;
 } MONDRIAN_UFS_DISK;
@@ -155,6 +158,8 @@ ReadBlocks (
     return EFI_INVALID_PARAMETER;
   }
 
+  // Only CreateDisk sets BaseLba, after validating the complete media.
+  Lba += Disk->BaseLba;
   while (Blocks != 0) {
     UINT32 Chunk = (UINT32)MIN (Blocks, UFS_READ_MAX_BYTES / Media->BlockSize);
     UINT32 Bytes = Chunk * Media->BlockSize;
@@ -239,15 +244,67 @@ RemoveDisk (
 }
 
 STATIC
+int
+ReadLayout (
+  void      *Context,
+  k60_u32   Lba,
+  k60_u32   Blocks,
+  k60_byte  *Data
+  )
+{
+  MONDRIAN_UFS_DISK *Disk = Context;
+  return !EFI_ERROR (ReadBlocks (&Disk->BlockIo, Disk->Media.MediaId, Lba,
+                                (UINTN)Blocks * K60_BLOCK, Data));
+}
+
+STATIC
+EFI_STATUS
+RestrictDisk (
+  IN MONDRIAN_UFS_DISK  *Disk,
+  IN BOOLEAN            DataView
+  )
+{
+  EFI_BLOCK_IO_MEDIA *Media = &Disk->Media;
+  if (Disk->ScsiLun != 0 || Media->BlockSize != K60_BLOCK ||
+      Media->LastBlock != K60_LU_BLOCKS - 1 || Media->IoAlign > K60_BLOCK) {
+    return EFI_UNSUPPORTED;
+  }
+  VOID *Scratch = AllocatePages (EFI_SIZE_TO_PAGES (K60_PROBE_BYTES));
+  if (Scratch == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+  int Error = k60_validate (Disk, ReadLayout, Scratch, Media->LastBlock + 1, Media->BlockSize);
+  FreePages (Scratch, EFI_SIZE_TO_PAGES (K60_PROBE_BYTES));
+  if (Error != K60_VALID) {
+    DEBUG ((DEBUG_ERROR, "K60 UFS: invalid private layout %d\n", Error));
+    return EFI_COMPROMISED_DATA;
+  }
+  Disk->BaseLba = DataView ? K60_WINDOW : K60_USER;
+  Media->LastBlock = (DataView ? K60_DISK_BLOCKS : K60_BOOT_BLOCKS) - 1;
+  if (DataView) {
+    VENDOR_DEVICE_PATH *Host = (VENDOR_DEVICE_PATH *)Disk->DevicePath;
+    if (DevicePathType (&Host->Header) != HARDWARE_DEVICE_PATH ||
+        DevicePathSubType (&Host->Header) != HW_VENDOR_DP ||
+        DevicePathNodeLength (&Host->Header) != sizeof (*Host) ||
+        !CompareGuid (&Host->Guid, &gSiliciumMondrianUfsControllerGuid)) {
+      return EFI_UNSUPPORTED;
+    }
+    CopyGuid (&Host->Guid, &gSiliciumMondrianUfsDataGuid);
+  }
+  return EFI_SUCCESS;
+}
+
+STATIC
 EFI_STATUS
 CreateDisk (
   IN EFI_DRIVER_BINDING_PROTOCOL   *This,
   IN EFI_EXT_SCSI_PASS_THRU_PROTOCOL *Scsi,
   IN UINT8                          *Target,
-  IN UINT64                         ScsiLun
+  IN UINT64                         ScsiLun,
+  IN BOOLEAN                        DataView
   )
 {
-  MONDRIAN_UFS_DISK         *Disk = &mDisks[ScsiLun >> 8];
+  MONDRIAN_UFS_DISK         *Disk = &mDisks[DataView ? 1 : ScsiLun >> 8];
   EFI_DEVICE_PATH_PROTOCOL  *Node;
   EFI_STATUS                Status;
   VOID                      *Interface;
@@ -257,6 +314,7 @@ CreateDisk (
   }
   Disk->Scsi = Scsi;
   Disk->ScsiLun = ScsiLun;
+  Disk->BaseLba = 0;
   Status = ReadCapacity (Disk);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -282,6 +340,15 @@ CreateDisk (
   Disk->BlockIo.ReadBlocks = ReadBlocks;
   Disk->BlockIo.WriteBlocks = WriteBlocks;
   Disk->BlockIo.FlushBlocks = FlushBlocks;
+
+  if (FeaturePcdGet (PcdMondrianUfsFlat)) {
+    Status = RestrictDisk (Disk, DataView);
+    if (EFI_ERROR (Status)) {
+      FreePool (Disk->DevicePath);
+      ZeroMem (Disk, sizeof (*Disk));
+      return Status;
+    }
+  }
 
   Status = gBS->InstallMultipleProtocolInterfaces (
                   &Disk->Handle,
@@ -360,7 +427,16 @@ Start (
         ((UFS_DEVICE_PATH *)RemainingDevicePath)->Lun != Lun >> 8) {
       continue;
     }
-    Status = CreateDisk (This, Scsi, Target, Lun);
+    if (FeaturePcdGet (PcdMondrianUfsFlat) && Lun != 0) {
+      continue;
+    }
+    Status = CreateDisk (This, Scsi, Target, Lun, FALSE);
+    if (!EFI_ERROR (Status) && FeaturePcdGet (PcdMondrianUfsFlat)) {
+      Status = CreateDisk (This, Scsi, Target, Lun, TRUE);
+      if (EFI_ERROR (Status)) {
+        RemoveDisk (This, &mDisks[0]);
+      }
+    }
     if (!EFI_ERROR (Status)) {
       Result = EFI_SUCCESS;
     } else if (Status != EFI_ALREADY_STARTED) {

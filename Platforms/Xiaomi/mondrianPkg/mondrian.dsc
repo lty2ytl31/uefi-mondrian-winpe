@@ -21,6 +21,7 @@
   DEFINE MONDRIAN_WINPE          = 0
   DEFINE MONDRIAN_WINPE_UFS      = 0
   DEFINE MONDRIAN_UEFI_UFS       = 0
+  DEFINE MONDRIAN_UFS_FLAT       = 0
   DEFINE MONDRIAN_WINPE_USB      = 0
   DEFINE MONDRIAN_WINPE_CPUS     = 1
   DEFINE MONDRIAN_WINPE_HW       = 0
@@ -28,6 +29,16 @@
   DEFINE MONDRIAN_WINPE_DDR16    = 0
   DEFINE MONDRIAN_A730_PROBE     = 0
   DEFINE MONDRIAN_A730_RESOURCES = 0
+!if $(MONDRIAN_UFS_FLAT) == 1
+!if $(MONDRIAN_WINPE_DDR16) != 1 || $(MONDRIAN_UEFI_UFS) != 1 || $(MONDRIAN_WINPE_UFS) != 0
+  !error MONDRIAN_UFS_FLAT requires the 16 GiB UEFI UFS profile without generic StorUFS
+!endif
+!if $(MONDRIAN_A730_PROBE) != 0 || $(MONDRIAN_A730_RESOURCES) != 0
+  !error MONDRIAN_UFS_FLAT keeps the tested K60 hardware profile
+!endif
+!elseif $(MONDRIAN_UFS_FLAT) != 0
+  !error MONDRIAN_UFS_FLAT must be 0 or 1
+!endif
 !if $(MONDRIAN_A730_RESOURCES) == 1
 !if $(MONDRIAN_WINPE_DDR16) != 1 || $(MONDRIAN_A730_PROBE) != 0
   !error MONDRIAN_A730_RESOURCES requires the separate 16 GiB profile without the probe
@@ -72,7 +83,9 @@
 !if $(MONDRIAN_WINPE) != 1 || $(MONDRIAN_UEFI_UFS) != 1
   !error MONDRIAN_WINPE_USB requires the BYDJ PE profile (MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1)
 !endif
-!if $(MONDRIAN_A730_RESOURCES) == 1
+!if $(MONDRIAN_UFS_FLAT) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianUserdataPkg
+!elseif $(MONDRIAN_A730_RESOURCES) == 1
   OUTPUT_DIRECTORY               = Build/mondrianA730ResourcesPkg
 !elseif $(MONDRIAN_A730_PROBE) == 1
   OUTPUT_DIRECTORY               = Build/mondrianA730ProbePkg
@@ -311,6 +324,9 @@
 !endif
 !if $(MONDRIAN_UEFI_UFS) == 1
   gSiliciumPkgTokenSpaceGuid.PcdMondrianUefiUfs|TRUE
+!if $(MONDRIAN_UFS_FLAT) == 1
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat|TRUE
+!endif
 !endif
 !if $(MONDRIAN_WINPE) == 1
   gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeBoot|TRUE

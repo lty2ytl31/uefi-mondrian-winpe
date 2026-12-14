@@ -11,6 +11,7 @@
 #include <Uefi/UefiInternalFormRepresentation.h>
 #include <Library/IoLib.h>
 #include <Library/PcdLib.h>
+#include <Library/K60UfsLayout.h>
 #include <Library/DebugLib.h>
 #include <Library/AcpiTableUpdateLib.h>
 #include <Library/DeviceBootManagerLib.h>
@@ -192,6 +193,25 @@ GetWinPeUfsPath (
   }
   gBS->ConnectController (Disk, NULL, NULL, FALSE);
 
+  if (FeaturePcdGet (PcdMondrianUfsFlat)) {
+    // Connect the separate NTFS disk before launching bootmgfw. Only the
+    // private ESP contains a FAT filesystem and the Windows boot manager.
+    CopyGuid (&DiskPath.Host.Guid, &gSiliciumMondrianUfsDataGuid);
+    Path = &DiskPath.Host.Header;
+    Status = gBS->LocateDevicePath (&gEfiBlockIoProtocolGuid, &Path, &Disk);
+    if (EFI_ERROR (Status) || !IsDevicePathEnd (Path)) {
+      return EFI_NOT_FOUND;
+    }
+    EFI_BLOCK_IO_PROTOCOL *View;
+    if (EFI_ERROR (gBS->HandleProtocol (Disk, &gEfiBlockIoProtocolGuid, (VOID **)&View)) ||
+        !View->Media->ReadOnly || View->Media->BlockSize != K60_BLOCK ||
+        View->Media->LastBlock != K60_DISK_BLOCKS - 1) {
+      return EFI_COMPROMISED_DATA;
+    }
+    gBS->ConnectController (Disk, NULL, NULL, TRUE);
+    CopyGuid (&DiskPath.Host.Guid, &gSiliciumMondrianUfsControllerGuid);
+  }
+
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiPartitionInfoProtocolGuid, NULL, &Count, &Partitions);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -205,7 +225,11 @@ GetWinPeUfsPath (
         CompareMem (Path, &DiskPath, PrefixSize) != 0 ||
         EFI_ERROR (gBS->HandleProtocol (Partitions[Index], &gEfiPartitionInfoProtocolGuid, (VOID **)&Info)) ||
         Info->Type != PARTITION_TYPE_GPT ||
-        StrnCmp (Info->Info.Gpt.PartitionName, L"userdata", ARRAY_SIZE (L"userdata")) != 0) {
+        (FeaturePcdGet (PcdMondrianUfsFlat) ?
+          (!Info->System || Info->Info.Gpt.StartingLBA != 256 ||
+           Info->Info.Gpt.EndingLBA != K60_BOOT_BLOCKS - 257 ||
+           StrnCmp (Info->Info.Gpt.PartitionName, L"K60BOOT", ARRAY_SIZE (L"K60BOOT")) != 0) :
+          StrnCmp (Info->Info.Gpt.PartitionName, L"userdata", ARRAY_SIZE (L"userdata")) != 0)) {
       continue;
     }
     if (Userdata != NULL ||

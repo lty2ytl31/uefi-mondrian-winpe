@@ -175,6 +175,7 @@ class PlatformBuilder (UefiBuilder, BuildSettingsManager):
         self.env.SetValue ("BLD_*_MONDRIAN_WINPE", self.env.GetValue("MONDRIAN_WINPE", "0"), "Build profile")
         self.env.SetValue ("BLD_*_MONDRIAN_WINPE_UFS", self.env.GetValue("MONDRIAN_WINPE_UFS", "0"), "UFS test profile")
         self.env.SetValue ("BLD_*_MONDRIAN_UEFI_UFS", self.env.GetValue("MONDRIAN_UEFI_UFS", "0"), "UEFI UFS probe profile")
+        self.env.SetValue ("BLD_*_MONDRIAN_UFS_FLAT", self.env.GetValue("MONDRIAN_UFS_FLAT", "0"), "Private UFS userdata view")
         self.env.SetValue ("BLD_*_MONDRIAN_WINPE_USB", self.env.GetValue("MONDRIAN_WINPE_USB", "0"), "BYDJ PE USB host test profile")
         self.env.SetValue ("BLD_*_MONDRIAN_WINPE_CPUS", self.env.GetValue("MONDRIAN_WINPE_CPUS", "1"), "WinPE ACPI CPU count")
         self.env.SetValue ("BLD_*_MONDRIAN_WINPE_HW", self.env.GetValue("MONDRIAN_WINPE_HW", "0"), "WinPE SRAT, PPTT and Adreno SSDT")

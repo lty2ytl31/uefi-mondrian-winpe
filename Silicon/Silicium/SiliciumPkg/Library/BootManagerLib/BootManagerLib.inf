@@ -45,11 +45,13 @@
   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut
 
 [FeaturePcd]
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat
   gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeBoot
   gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
   gSiliciumPkgTokenSpaceGuid.PcdMondrianUefiUfs
 
 [Guids]
+  gSiliciumMondrianUfsDataGuid
   gEfiEndOfDxeEventGroupGuid
   gEfiAcpi20TableGuid
   gMondrianBootActionsFileGuid
