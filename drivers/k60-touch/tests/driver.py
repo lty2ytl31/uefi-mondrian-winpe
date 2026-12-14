@@ -118,7 +118,7 @@ class Model:
             u.mem_write(b,names);self.set(d,len(names))
         elif k=='ExGetSystemFirmwareTable':
             assert b==0x384d454f
-            data=bytearray(pack('<4sIBB6s8sI4sIII8s',b'OEM8',48,1,0,b'QCOMM ',b'K60TS001',
+            data=bytearray(pack('<4sIBB6s8sI4sII8s',b'OEM8',48,1,0,b'QCOMM ',b'K60TS001',
                                 1,b'K60T',1,RAIL+int(self.case=='invalid'),b'ldoc2'))
             data[9]=-sum(data)&255
             if self.case=='checksum': data[9]^=1
