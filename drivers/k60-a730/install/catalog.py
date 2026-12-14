@@ -67,6 +67,8 @@ def create(src, stem="K60A730", hwid=r"acpi\k60g0730"):
     inf = (src/(stem+".inf")).read_bytes()
     syshash = authenticode((src/(stem+".sys")).read_bytes())
     names = {stem+".inf":sha256(inf).digest(),stem+".sys":syshash}
+    if stem == "K60A730" and (src/"K60Board.sys").is_file():
+        names["K60Board.sys"] = authenticode((src/"K60Board.sys").read_bytes())
     entries = [member(k,v) for k,v in sorted(names.items(),key=lambda kv:kv[1])]
     extensions = [seq(oid(MS+"12.2.1"),octets(name_value(k,v))) for k,v in
                   [("OS","_v100_ARM64_RS3"),("HWID1",hwid)]]

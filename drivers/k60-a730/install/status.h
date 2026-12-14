@@ -22,3 +22,9 @@ struct k60_status {
     uint32_t phase, fault, accepted, engine_writes, passed_fence;
 };
 _Static_assert(sizeof(struct k60_status) == 80, "wire layout");
+
+#define K60_DIAG_IOCTL CTL_CODE(FILE_DEVICE_UNKNOWN,0x730+0x104,METHOD_BUFFERED,FILE_READ_ACCESS)
+struct k60_diag {
+    uint32_t abi, clock_phase, window, reg, observed, retain, rail_step, rail_fault;
+};
+_Static_assert(sizeof(struct k60_diag) == 32, "diag layout");

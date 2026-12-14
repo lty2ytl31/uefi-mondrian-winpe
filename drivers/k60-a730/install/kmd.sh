@@ -82,3 +82,17 @@ lld-link /driver /tsaware:no /subsystem:native,10.0 /machine:arm64 /entry:FxDriv
     "/map:$bin/driver.map" "/out:$bin/driver.sys" "/libpath:$lib" \
     "/libpath:$j/kits/c/Lib/wdf/kmdf/ARM64/1.15" "${objects[@]}" \
     wdfdriverentry.lib wdfldr.lib ntoskrnl.lib hal.lib cng.lib bufferoverflowfastfailk.lib
+clang --target=aarch64-pc-windows-msvc -std=c11 -O2 -ffreestanding -fno-builtin \
+    -ffunction-sections -mno-implicit-float -fms-extensions -fms-compatibility \
+    -fms-compatibility-version=19.38 -fstack-protector-strong \
+    -D_ARM64_ -DARM64 -D_WIN64 -D_KERNEL_MODE -DNTDDI_VERSION=0x0A00000F \
+    -DKMDF_VERSION_MAJOR=1 -DKMDF_VERSION_MINOR=15 \
+    -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-pragma-pack -Wno-ignored-attributes \
+    -I"$bin" -isystem "$bin/headers" -isystem "$wdf" -isystem "$wdk/km" \
+    -isystem "$wdk/shared" -isystem "$sdk/shared" -isystem "$wdk/km/crt" \
+    -c board_provider.c -o "$bin/board_provider.obj"
+lld-link /driver /tsaware:no /subsystem:native,10.0 /machine:arm64 /entry:FxDriverEntry \
+    /nodefaultlib /dynamicbase /nxcompat /release /timestamp:0 /opt:ref /opt:icf \
+    "/map:$bin/board.map" "/out:$bin/board.sys" "/libpath:$lib" \
+    "/libpath:$j/kits/c/Lib/wdf/kmdf/ARM64/1.15" "$bin/board_provider.obj" \
+    wdfdriverentry.lib wdfldr.lib ntoskrnl.lib hal.lib bufferoverflowfastfailk.lib

@@ -151,7 +151,7 @@ static NTSTATUS connect(WDFDEVICE dev,struct k60_session *s,struct k60_status *o
 }
 
 NTSTATUS K60StartBoard(WDFDEVICE dev,struct k60_session **slot,struct k60_status *out,
-                       const struct a730_blob *images,const uint8_t *oem7)
+                       struct k60_diag *diag,const struct a730_blob *images,const uint8_t *oem7)
 {
     if (*slot) return STATUS_INVALID_DEVICE_STATE;
     out->state=K60_NO_OWNER;
@@ -175,6 +175,16 @@ NTSTATUS K60StartBoard(WDFDEVICE dev,struct k60_session **slot,struct k60_status
         out->fault=w->attempt.fault;
         out->accepted=w->attempt.accepted;
         out->engine_writes=w->attempt.writes;
+        if (diag) {
+            diag->abi=K60_ABI;
+            diag->clock_phase=w->attempt.clock_phase;
+            diag->window=w->attempt.window;
+            diag->reg=w->attempt.reg;
+            diag->observed=w->attempt.observed;
+            diag->retain=w->attempt.retain;
+            diag->rail_step=w->power.step;
+            diag->rail_fault=w->power.fault;
+        }
         if (st==STATUS_SUCCESS && w->power.step==RAIL_READY &&
             w->attempt.phase==COMPLETE && w->attempt.accepted==5 &&
             w->attempt.fence==s->grant.sequence && w->attempt.scratch==w->attempt.tag &&

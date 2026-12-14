@@ -39,8 +39,17 @@ static int query(void)
         n!=sizeof(status) || status.abi!=K60_ABI || status.model!=K60_MODEL) {
         reason=L"驱动状态读取失败";return 0;
     }
-    swprintf(detail,120,L"MMIO %u  /  IRQ %u      阶段 %u      错误 %u      0x%08X",
-        status.memory_count,status.irq_count,status.phase,status.fault,status.start_status);
+    struct k60_diag diag={0};
+    DWORD dn=0;
+    if (DeviceIoControl(dev,K60_DIAG_IOCTL,NULL,0,&diag,sizeof(diag),&dn,NULL) &&
+        dn==sizeof(diag) && diag.abi==K60_ABI) {
+        swprintf(detail,120,L"M%u/I%u P%u E%u 0x%08X | R%u/%u CP%u W%u:0x%X=0x%08X",
+            status.memory_count,status.irq_count,status.phase,status.fault,status.start_status,
+            diag.rail_step,diag.rail_fault,diag.clock_phase,diag.window,diag.reg,diag.observed);
+    } else {
+        swprintf(detail,120,L"MMIO %u  /  IRQ %u      阶段 %u      错误 %u      0x%08X",
+            status.memory_count,status.irq_count,status.phase,status.fault,status.start_status);
+    }
     if (status.state==K60_RESOURCES) reason=L"固件资源不足或不匹配";
     else if (status.state==K60_TABLE) reason=L"缺少有效的 OEM7 电源表";
     else if (status.state==K60_NO_OWNER) reason=L"缺少板级电源和复位服务";

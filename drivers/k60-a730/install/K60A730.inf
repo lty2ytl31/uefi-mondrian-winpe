@@ -5,7 +5,7 @@ Class=System
 ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider=%Vendor%
 CatalogFile=K60A730.cat
-DriverVer=12/14/2026,0.4.0.1
+DriverVer=12/14/2026,0.4.0.3
 PnpLockdown=1
 
 [Manufacturer]
@@ -19,18 +19,27 @@ PnpLockdown=1
 
 [SourceDisksFiles]
 K60A730.sys=1
+K60Board.sys=1
 
 [DestinationDirs]
 DriverCopy=13
 
 [DriverCopy]
 K60A730.sys
+K60Board.sys
 
 [Install.NT]
 CopyFiles=DriverCopy
 
+[Install.NT.HW]
+AddReg=BoardLowerFilter
+
+[BoardLowerFilter]
+HKR,,"LowerFilters",0x00010008,"K60Board"
+
 [Install.NT.Services]
 AddService=K60A730,0x00000002,DriverService
+AddService=K60Board,,BoardService
 
 [DriverService]
 DisplayName=%Device%
@@ -39,8 +48,16 @@ StartType=3
 ErrorControl=1
 ServiceBinary=%13%\K60A730.sys
 
+[BoardService]
+DisplayName=%BoardDevice%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\K60Board.sys
+
 [Install.NT.Wdf]
 KmdfService=K60A730,Framework
+KmdfService=K60Board,Framework
 
 [Framework]
 KmdfLibraryVersion=1.15
@@ -49,3 +66,4 @@ KmdfLibraryVersion=1.15
 Vendor="K60 Project"
 Media="K60 ARM64 development kit"
 Device="K60 Adreno 730 Platform Initialization (Development)"
+BoardDevice="K60 SM8475 Board Service Provider (Development)"

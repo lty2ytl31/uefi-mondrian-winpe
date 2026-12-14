@@ -19,6 +19,7 @@ struct staging {
 };
 typedef struct _K60_CONTEXT {
     struct k60_status status;
+    struct k60_diag diag;
     struct staging *ram;
     struct k60_session *session;
     BOOLEAN exact, entered;
@@ -158,13 +159,15 @@ NTSTATUS K60D0Entry(WDFDEVICE dev,WDF_POWER_DEVICE_STATE previous)
     c->entered = TRUE;
     struct k60_status *s = &c->status;
     RtlZeroMemory(&s->state,sizeof(*s)-FIELD_OFFSET(struct k60_status,state));
+    RtlZeroMemory(&c->diag,sizeof(c->diag));
+    c->diag.abi = K60_ABI;
     if (!c->exact || s->missing) {
         s->state = K60_RESOURCES;
         s->start_status = STATUS_DEVICE_CONFIGURATION_ERROR;
     } else if (!s->prepared) {
         s->state = K60_TABLE;
         s->start_status = s->power_status;
-    } else return K60StartBoard(dev,&c->session,s,images,c->ram->oem7);
+    } else return K60StartBoard(dev,&c->session,s,&c->diag,images,c->ram->oem7);
     return STATUS_SUCCESS;
 }
 
@@ -223,6 +226,16 @@ VOID K60Request(WDFQUEUE queue, WDFREQUEST request, size_t out, size_t in, ULONG
         if (NT_SUCCESS(st)) {
             st = K60ReadFrame(c->session,buffer);
             if (NT_SUCCESS(st)) written = sizeof(struct k60_frame);
+        }
+    }
+    if (code == K60_DIAG_IOCTL && !in && out == sizeof(struct k60_diag)) {
+        K60_CONTEXT *c = ContextFor(WdfIoQueueGetDevice(queue));
+        PVOID buffer;
+        st = c->ram && c->entered ?
+             WdfRequestRetrieveOutputBuffer(request,out,&buffer,NULL) : STATUS_DEVICE_NOT_READY;
+        if (NT_SUCCESS(st)) {
+            RtlCopyMemory(buffer,&c->diag,sizeof(c->diag));
+            written = sizeof(c->diag);
         }
     }
     if (code == K60_STATUS_IOCTL && !in && out == sizeof(struct k60_status)) {

@@ -27,7 +27,9 @@ sign_file() {
     mv "$final.new" "$final"
 }
 sign_file "$j/build/driver.sys" "$out/K60A730.sys"
+sign_file "$j/build/board.sys" "$out/K60Board.sys"
 python3 catalog.py "$out" "$j/build/unsigned.cat"
 sign_file "$j/build/unsigned.cat" "$out/K60A730.cat"
 osslsigncode verify -CAfile "$pem" -catalog "$out/K60A730.cat" -in "$out/K60A730.sys"
-(cd "$out"; sha256sum K60A730.{inf,sys,cat} K60Test.cer) > "$j/checks/driver.sha256"
+osslsigncode verify -CAfile "$pem" -catalog "$out/K60A730.cat" -in "$out/K60Board.sys"
+(cd "$out"; sha256sum K60A730.{inf,sys,cat} K60Board.sys K60Test.cer) > "$j/checks/driver.sha256"
