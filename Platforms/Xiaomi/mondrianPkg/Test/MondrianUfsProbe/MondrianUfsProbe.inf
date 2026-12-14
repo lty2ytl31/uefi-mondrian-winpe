@@ -24,11 +24,16 @@
   DebugLib
   DevicePathLib
   MemoryAllocationLib
+  PcdLib
   UefiApplicationEntryPoint
   UefiBootServicesTableLib
   UefiLib
 
+[FeaturePcd]
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat
+
 [Guids]
+  gSiliciumMondrianUfsDataGuid
   gSiliciumMondrianUfsControllerGuid
 
 [Protocols]

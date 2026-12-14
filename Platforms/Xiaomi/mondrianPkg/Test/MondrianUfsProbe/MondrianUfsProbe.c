@@ -8,6 +8,8 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
+#include <Library/PcdLib.h>
+#include <Library/K60UfsLayout.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
@@ -212,7 +214,9 @@ IsMondrianUfsPath (
 {
   return Path != NULL && DevicePathType (Path) == HARDWARE_DEVICE_PATH &&
          DevicePathSubType (Path) == HW_VENDOR_DP && DevicePathNodeLength (Path) == sizeof (VENDOR_DEVICE_PATH) &&
-         CompareGuid (&((CONST VENDOR_DEVICE_PATH *)Path)->Guid, &gSiliciumMondrianUfsControllerGuid);
+         (CompareGuid (&((CONST VENDOR_DEVICE_PATH *)Path)->Guid, &gSiliciumMondrianUfsControllerGuid) ||
+          (FeaturePcdGet (PcdMondrianUfsFlat) &&
+           CompareGuid (&((CONST VENDOR_DEVICE_PATH *)Path)->Guid, &gSiliciumMondrianUfsDataGuid)));
 }
 
 STATIC
@@ -261,6 +265,7 @@ MondrianUfsProbe (
   UINTN       Detected = 0;
   UINTN       Verified = 0;
   BOOLEAN     PartitionFound = FALSE;
+  UINTN       Views = 0;
 
   gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_WHITE, EFI_BLACK));
   gST->ConOut->ClearScreen (gST->ConOut);
@@ -333,9 +338,21 @@ MondrianUfsProbe (
       Print (L"LUN %u primary and backup GPT differ.\r\n", LunPath->Lun);
       continue;
     }
+    if (FeaturePcdGet (PcdMondrianUfsFlat)) {
+      BOOLEAN IsData = CompareGuid (&((VENDOR_DEVICE_PATH *)Path)->Guid, &gSiliciumMondrianUfsDataGuid);
+      if (LunPath->Lun != 0 || Primary.PartitionCount != 1 || Disk->Media->BlockSize != K60_BLOCK ||
+          Disk->Media->LastBlock + 1 != (IsData ? K60_DISK_BLOCKS : K60_BOOT_BLOCKS) ||
+          (IsData && (Primary.UserdataStart != K60_NTFS ||
+                      Primary.UserdataEnd != K60_NTFS + K60_NTFS_BLOCKS - 1))) {
+        continue;
+      }
+      Views |= IsData ? BIT1 : BIT0;
+      Print (L"LUN 0: %s, 4Kn, read-only\r\n", IsData ? L"userdata" : L"private boot");
+    } else {
+      Print (L"LUN %u: %Lu bytes, block %u, read-only\r\n",
+             LunPath->Lun, MultU64x32 (Disk->Media->LastBlock + 1, Disk->Media->BlockSize), Disk->Media->BlockSize);
+    }
     Verified++;
-    Print (L"LUN %u: %Lu bytes, block %u, read-only\r\n",
-           LunPath->Lun, MultU64x32 (Disk->Media->LastBlock + 1, Disk->Media->BlockSize), Disk->Media->BlockSize);
     Print (L"  GPT primary + backup CRC OK (%u partitions)\r\n", Primary.PartitionCount);
     if (LunPath->Lun == 0 && Primary.UserdataStart != 0) {
       Print (L"  userdata LBA %Lu-%Lu\r\n", Primary.UserdataStart, Primary.UserdataEnd);
@@ -349,8 +366,13 @@ MondrianUfsProbe (
     }
   }
   FreePool (Handles);
-  Print (L"\r\nUFS LUNs: %u. GPT verified: %u.\r\n", Detected, Verified);
-  if (Detected != 6 || Detected != Verified || !PartitionFound) {
+  if (FeaturePcdGet (PcdMondrianUfsFlat)) {
+    Print (L"\r\nUEFI views: %u. GPT verified: %u. Windows: userdata only.\r\n", Detected, Verified);
+  } else {
+    Print (L"\r\nUFS LUNs: %u. GPT verified: %u.\r\n", Detected, Verified);
+  }
+  if ((FeaturePcdGet (PcdMondrianUfsFlat) ? (Detected != 2 || Views != 3) : Detected != 6) ||
+      Detected != Verified || !PartitionFound) {
     PrintUfsErrors ();
     return EFI_DEVICE_ERROR;
   }
