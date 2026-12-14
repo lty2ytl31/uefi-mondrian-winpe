@@ -2,6 +2,7 @@
 #include "ib_wire.h"
 // The caller opens the K60 device interface with read and write rights.
 // The private channel works without a DXGI adapter. It does not register one.
+__declspec(dllexport) int K60SubmitPM4(HANDLE,const struct k60_ib *,struct k60_pixels *);
 __declspec(dllexport) int K60SubmitPM4(HANDLE dev,const struct k60_ib *ib,
                                         struct k60_pixels *pixels)
 {

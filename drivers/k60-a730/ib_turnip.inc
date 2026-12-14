@@ -2,6 +2,7 @@
 // Included at the end of the pinned tu_clear_blit.cc. A diagnostic IB path,
 // independent of WSI, vkQueueSubmit and the system Vulkan loader.
 #include "ib_wire.h"
+extern "C" __declspec(dllexport) int K60EncodeR2D(k60_ib*,uint32_t,uint32_t,const k60_fill*,unsigned);
 extern "C" __declspec(dllexport) int
 K60EncodeR2D(k60_ib *out, uint32_t w, uint32_t h, const k60_fill *r, unsigned n)
 {
