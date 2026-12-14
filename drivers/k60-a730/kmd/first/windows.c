@@ -143,7 +143,11 @@ static int attach(void *cookie, const struct a730_memory *mem)
 static int check(void *cookie)
 {
     struct a730_windows *w = cookie;
-    return powered(w) && k60_smmu_observe(&w->mmu,0);
+    // Revalidate translations after the scratch DMA and again before
+    // publishing any pixels. Keep the in-flight polling path bounded.
+    const struct a730_attempt *a=&w->attempt;
+    int audit=(a->phase==OFFSCREEN && a->wptr==23) || a->phase==READBACK;
+    return powered(w) && k60_smmu_observe(&w->mmu,audit);
 }
 static int authenticate(void *cookie, const struct a730_fw *fw)
 {
