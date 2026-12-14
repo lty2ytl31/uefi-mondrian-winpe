@@ -87,7 +87,8 @@ class Mini:
         a,b,c,d,e,f = [u.reg_read(arm.UC_ARM64_REG_X0+i) for i in range(6)]
         result = 0
         if name == 'StorPortInitialize':
-            check(self.get(c)==208 and self.get(c+76)==1 and self.get(c+88,'B')==3,
+            check(self.get(c)==208 and self.get(c+76)==1 and self.get(c+88,'B')==3 and
+                  self.get(c+90,'B') and self.get(c+92,'B'),
                   'initialization parameters')
             self.init,self.start,self.isr,self.find,self.reset,self.ctrl = [
                 self.get(c+i,'Q') for i in (8,16,24,32,40,120)]
@@ -206,7 +207,7 @@ class Mini:
         if rc != 1:
             return False
         check(self.get(CFG+72,'B')==1 and self.get(CFG+97,'B')==1 and
-              self.get(CFG+146,'B')==1 and self.get(CFG+212)==1,'BTL limits')
+              self.get(CFG+146,'B')==1 and self.get(CFG+212)==8,'BTL limits')
         return bool(self.call(self.init,EXT))
 
     def io(self, cdb, length=0, flags=0, function=0, lun=0, target=0, path=0,
@@ -310,11 +311,23 @@ def suite(image, backing):
         check(a.attach(),'reset')
         a.hang=True
         check(a.io(transfer(0x2a,m.START,1),PAGE,WRITE,irq=False)==0,'pending write')
-        check(a.io(bytes(6),slot=REQ+256)==5,'single slot')
+        for n in range(1,8):
+            check(a.io(bytes(6),irq=False,slot=REQ+256*n)==0,'buffered SRB')
+        check(a.io(bytes(6),slot=REQ+256*8)==5,'full queue')
         check(a.call(a.reset,EXT,0)==0 and a.done[-1]=='reset','stuck doorbell')
         check(a.io(transfer(0x2a,m.START,1),PAGE,WRITE)==0x11,'no replay')
         check(not a.cache and a.reg[0x24]==0,'no outstanding host buffer')
-        print('PASS 13 attach faults, 7 completion faults, stuck slot and reset')
+        a=Mini(pe,disk)
+        check(a.attach(),'FIFO')
+        for cycle in range(3):
+            for n in range(8):
+                cmd = bytes.fromhex('35000000000000000000') if n==7 else transfer(0x2a,m.START+n,1)
+                check(a.io(cmd,0 if n==7 else PAGE,0 if n==7 else WRITE,
+                           irq=False,slot=REQ+n*256)==0,'queue')
+            for n in range(8):
+                check(a.call(a.isr,EXT)==1 and a.done[-1]==REQ+n*256,'FIFO completion')
+            check([r[0] for r in a.req[-8:]]==[0x2a]*7+[0x35],'flush ordering')
+        print('PASS 13 attach faults, 7 completion faults, stuck slot, reset, 3 FIFO cycles')
 
 
 if __name__ == '__main__':

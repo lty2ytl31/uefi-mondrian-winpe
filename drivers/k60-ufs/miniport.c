@@ -7,11 +7,14 @@
 #define MONDRIAN_UFS 0x01d84000ULL
 #define MONDRIAN_LEN 0x15000u
 #define QEMU_PCI_ID  0x00131b36u
+#define K60_DEPTH    8u
 
 typedef struct {
     struct k60_hci host;
     PUCHAR regs;
     PSCSI_REQUEST_BLOCK current;
+    PSCSI_REQUEST_BLOCK wait[K60_DEPTH];
+    unsigned head, queued;
     BOOLEAN model;
     UCHAR probe[K60_PROBE_BYTES];
 } K60_ADAPTER;
@@ -66,32 +69,25 @@ static ULONG K60Find(PVOID extension, PVOID context, PVOID bus, PCHAR argument,
     UNREFERENCED_PARAMETER(context);
     UNREFERENCED_PARAMETER(bus);
     UNREFERENCED_PARAMETER(argument);
-    if (again) *again = FALSE;
+    UNREFERENCED_PARAMETER(again);
     if (!c || !c->AccessRanges || !c->NumberOfAccessRanges ||
         c->DumpMode || h->failed || h->owned || a->current) return SP_RETURN_BAD_CONFIG;
     ACCESS_RANGE *range = &(*c->AccessRanges)[0];
     if (!MatchController(a,c,range)) return SP_RETURN_NOT_FOUND;
     c->NumberOfBuses = 1;
-    c->InitiatorBusId[0] = 7;
+    c->InitiatorBusId[0] = (CCHAR)-1;
     c->MaximumNumberOfTargets = 1;
     c->MaximumNumberOfLogicalUnits = 1;
     c->MaximumTransferLength = H_MAX;
     c->NumberOfPhysicalBreaks = H_MAX / PAGE_SIZE + 1;
     c->AlignmentMask = 3;
-    c->Master = TRUE;
-    c->Dma32BitAddresses = TRUE;
     c->Dma64BitAddresses = SCSI_DMA64_MINIPORT_SUPPORTED;
-    c->ScatterGather = TRUE;
-    c->NeedPhysicalAddresses = TRUE;
     c->MapBuffers = STOR_MAP_ALL_BUFFERS_INCLUDING_READ_WRITE;
-    c->AutoRequestSense = TRUE;
-    c->TaggedQueuing = FALSE;
-    c->MultipleRequestPerLu = FALSE;
     c->CachesData = TRUE;
     c->SynchronizationModel = StorSynchronizeHalfDuplex;
-    c->MaxNumberOfIO = 1;
-    c->MaxIOsPerLun = 1;
-    c->InitialLunQueueDepth = 1;
+    c->MaxNumberOfIO = K60_DEPTH;
+    c->MaxIOsPerLun = K60_DEPTH;
+    c->InitialLunQueueDepth = K60_DEPTH;
     c->SrbType = SRB_TYPE_SCSI_REQUEST_BLOCK;
     c->AddressType = 0;
     a->regs = StorPortGetDeviceBase(a,c->AdapterInterfaceType,c->SystemIoBusNumber,
@@ -175,9 +171,8 @@ static BOOLEAN Sense(K60_ADAPTER *a, PSCSI_REQUEST_BLOCK s, UCHAR key, UCHAR asc
     return Complete(a,s,status,0);
 }
 
-static BOOLEAN K60Start(PVOID extension, PSCSI_REQUEST_BLOCK s)
+static BOOLEAN Dispatch(K60_ADAPTER *a, PSCSI_REQUEST_BLOCK s)
 {
-    K60_ADAPTER *a = extension;
     struct k60_hci *h = &a->host;
     struct k60_command cmd = {0};
     if (!s) return FALSE;
@@ -192,7 +187,6 @@ static BOOLEAN K60Start(PVOID extension, PSCSI_REQUEST_BLOCK s)
     if (s->PathId || s->TargetId || s->Lun) return Complete(a,s,SRB_STATUS_NO_DEVICE,0);
     if (!h->owned || h->failed || !h->writable)
         return Complete(a,s,SRB_STATUS_NO_HBA,0);
-    if (a->current || h->pending) return Complete(a,s,SRB_STATUS_BUSY,0);
     if (s->Function == SRB_FUNCTION_EXECUTE_SCSI) {
         ULONG flags = s->SrbFlags & SRB_FLAGS_UNSPECIFIED_DIRECTION;
         if ((s->DataTransferLength && !s->DataBuffer) || flags == SRB_FLAGS_UNSPECIFIED_DIRECTION)
@@ -214,6 +208,31 @@ static BOOLEAN K60Start(PVOID extension, PSCSI_REQUEST_BLOCK s)
         a->current = NULL;
         return Sense(a,s,4,0x44,0);
     }
+    return TRUE;
+}
+
+// Storport accepts multiple tagged SRBs. Serialize media accesses at the
+// one DMA slot, preserving submission order including FUA and cache flushes.
+static void Pump(K60_ADAPTER *a)
+{
+    while (!a->current && a->queued) {
+        PSCSI_REQUEST_BLOCK next = a->wait[a->head];
+        a->wait[a->head] = NULL;
+        a->head = (a->head+1) % K60_DEPTH;
+        a->queued--;
+        Dispatch(a,next);
+    }
+}
+
+static BOOLEAN K60Start(PVOID extension, PSCSI_REQUEST_BLOCK s)
+{
+    K60_ADAPTER *a = extension;
+    if (!s) return FALSE;
+    if (a->queued + (a->current != NULL) >= K60_DEPTH)
+        return Complete(a,s,SRB_STATUS_BUSY,0);
+    a->wait[(a->head+a->queued) % K60_DEPTH] = s;
+    a->queued++;
+    Pump(a);
     return TRUE;
 }
 
@@ -241,11 +260,13 @@ static BOOLEAN K60Interrupt(PVOID extension)
         if (rc == H_BUSY) return TRUE;
     }
     a->current = NULL;
-    if (rc == H_OK) return Complete(a,s,SRB_STATUS_SUCCESS,h->length);
-    if (rc == H_CHECK && h->sense)
-        return Sense(a,s,(UCHAR)h->sense,(UCHAR)h->asc,(UCHAR)h->ascq);
     if (irq & H_ERRORS) h_write(h,H_IS,irq);
-    return Sense(a,s,4,0x44,0);
+    if (rc == H_OK) Complete(a,s,SRB_STATUS_SUCCESS,h->length);
+    else if (rc == H_CHECK && h->sense)
+        Sense(a,s,(UCHAR)h->sense,(UCHAR)h->asc,(UCHAR)h->ascq);
+    else Sense(a,s,4,0x44,0);
+    Pump(a);
+    return TRUE;
 }
 
 static BOOLEAN K60Reset(PVOID extension, ULONG path)
@@ -256,6 +277,8 @@ static BOOLEAN K60Reset(PVOID extension, ULONG path)
     // common buffer can still be a DMA target, never an OS request buffer.
     h_latch(&a->host,H_DEADLINE);
     a->current = NULL;
+    a->head = a->queued = 0;
+    for (unsigned i=0; i<K60_DEPTH; i++) a->wait[i] = NULL;
     StorPortCompleteRequest(a,0,0,0,SRB_STATUS_BUS_RESET);
     return h_stop(&a->host) == H_OK;
 }
@@ -270,7 +293,7 @@ static SCSI_ADAPTER_CONTROL_STATUS K60Control(PVOID extension,
             list->SupportedTypeList[ScsiStopAdapter] = TRUE;
         return ScsiAdapterControlSuccess;
     }
-    if (type == ScsiStopAdapter && !a->current && h_stop(&a->host) == H_OK)
+    if (type == ScsiStopAdapter && !a->current && !a->queued && h_stop(&a->host) == H_OK)
         return ScsiAdapterControlSuccess;
     return ScsiAdapterControlUnsuccessful;
 }
@@ -292,6 +315,8 @@ ULONG DriverEntry(PVOID object, PVOID path)
     init.DeviceExtensionSize = sizeof(K60_ADAPTER);
     init.MapBuffers = STOR_MAP_ALL_BUFFERS_INCLUDING_READ_WRITE;
     init.NeedPhysicalAddresses = TRUE;
+    init.TaggedQueuing = TRUE;
+    init.MultipleRequestPerLu = TRUE;
     init.AutoRequestSense = TRUE;
     init.SrbTypeFlags = SRB_TYPE_FLAG_SCSI_REQUEST_BLOCK;
     init.AddressTypeFlags = ADDRESS_TYPE_FLAG_BTL8;
