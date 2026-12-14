@@ -105,6 +105,7 @@ static DWORD query(WCHAR *id, struct k60_status *s)
     DWORD n = 0;
     BOOL ok = DeviceIoControl(h,K60_STATUS_IOCTL,NULL,0,s,sizeof(*s),&n,NULL);
     DWORD err = ok ? 0 : GetLastError();
+    if (!ok && !err) err = ERROR_INVALID_DATA;
     if (ok && n==sizeof(*s) && s->abi==K60_ABI && s->state==K60_INITIALIZED &&
         s->passed_fence==1 && s->phase==16) {
         struct k60_frame frame;

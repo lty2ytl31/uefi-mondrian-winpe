@@ -131,6 +131,8 @@ class Setup(w.Machine):
             assert b == 0x80000000 and e == 3
             ret = 66
             self.handles[66] = INTERFACE
+        elif name == 'GetLastError' and mode=='no-status' and self.reads:
+            ret=0
         elif name == 'DeviceIoControl' and b==0x2260c4:
             assert a==66 and not c and not d and f==2336 and self.reads==1
             self.reads+=1
@@ -157,7 +159,7 @@ class Setup(w.Machine):
                     data = data[:-4]+bytes(4)
             u.mem_write(e,bytes(80) if mode=='invalid' else data)
             store(g,80)
-            ret = 1
+            ret=int(mode!='no-status')
         else:
             return super().win32(u,pc,size,ctx)
         u.reg_write(w.X0,ret)
@@ -212,7 +214,7 @@ cases = [
     ('verify',0,0),('extract',0,0),('desktop',10,0),('x64',10,0),('absent',1168,0),
     ('duplicate',52,0),('occupied',170,0),('same',0,0),('exists',183,0),('corrupt',23,0),
     ('full',112,0),('bad-read',23,0),('launch-fail',193,1),('signed-refused',0xe0000247,1),
-    ('not-started',21,1),('invalid',13,1),('no-interface',21,1),
+    ('not-started',21,1),('invalid',13,1),('no-interface',21,1),('no-status',13,1),
     ('delayed',0,1),('installed',0,1),('candidate',0,1),
     ('initialized',0,1),('failed',0,1),('false-fence',13,1),
     ('pixel-mismatch',13,1),('wrong-epoch',13,1),('short-frame',13,1),('frame-refused',13,1)]
