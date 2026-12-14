@@ -19,9 +19,8 @@ exit /b %RC%
 :deploy
 wpeinit
 echo wpeinit=%errorlevel%
-echo list disk>"%M%\disks.txt"
-echo list volume>>"%M%\disks.txt"
-diskpart /s "%M%\disks.txt"
+rem DiskPart can block here waiting for VDS in networkless PE.
+rem Only the unique offline volume marker selects the target.
 set "T="
 for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
  if exist "%%D:\K60-VM-TARGET-97166D2" (
