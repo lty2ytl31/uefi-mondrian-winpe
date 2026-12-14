@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // QEMU-only bridge. This PE/COFF application never runs on the K60.
-// Attach no Windows-visible helper disk. AAVMF loads us via virtio-blk,
+// Attach no helper disk. AAVMF loads us via QEMU's kernel loader,
 // then load the actual boot manager, BCD and NTFS system from UFS LUN 0.
 #include <Uefi.h>
 #include <Protocol/BlockIo.h>
@@ -38,6 +38,7 @@ static struct path paths[2];
 static struct {
     VENDOR_DEVICE_PATH root;
     UFS_DEVICE_PATH lun;
+    HARDDRIVE_DEVICE_PATH partition;
     EFI_DEVICE_PATH_PROTOCOL file;
     CHAR16 name[sizeof(L"\\EFI\\BOOT\\BOOTAA64.EFI")/2];
     EFI_DEVICE_PATH_PROTOCOL end;
@@ -199,7 +200,7 @@ static EFI_STATUS publish(unsigned n)
     media[n].MediaId = n+1;
     media[n].MediaPresent = TRUE;
     media[n].ReadOnly = TRUE;
-    media[n].LogicalPartition = (BOOLEAN)n;
+    media[n].LogicalPartition = FALSE;
     media[n].BlockSize = K60_BLOCK;
     media[n].LastBlock = (n ? K60_BOOT_BLOCKS : K60_DISK_BLOCKS)-1;
     media[n].LogicalBlocksPerPhysicalBlock = 1;
@@ -209,6 +210,34 @@ static EFI_STATUS publish(unsigned n)
                           &path_id,&paths[n],&block_id,&io[n],NULL);
     if (EFI_ERROR(status)) return status;
     return bs->ConnectController(handles[n],NULL,NULL,TRUE);
+}
+
+static EFI_STATUS find_esp(void)
+{
+    EFI_HANDLE *list;
+    UINTN count;
+    EFI_STATUS s = bs->LocateHandleBuffer(ByProtocol,&fs_id,NULL,&count,&list);
+    if (EFI_ERROR(s)) return s;
+    unsigned hits = 0;
+    for (UINTN i=0; i<count; i++) {
+        EFI_DEVICE_PATH_PROTOCOL *p;
+        if (EFI_ERROR(bs->HandleProtocol(list[i],&path_id,(VOID **)&p))) continue;
+        if (p->Type != HARDWARE_DEVICE_PATH || p->SubType != HW_VENDOR_DP ||
+            p->Length[0] != sizeof(VENDOR_DEVICE_PATH) || p->Length[1] ||
+            !k60_equal((UINT8 *)p,(UINT8 *)&paths[1],sizeof(VENDOR_DEVICE_PATH))) continue;
+        p = (EFI_DEVICE_PATH_PROTOCOL *)((UINT8 *)p + sizeof(VENDOR_DEVICE_PATH));
+        if (!k60_equal((UINT8 *)p,(UINT8 *)&paths[1].lun,sizeof(UFS_DEVICE_PATH))) continue;
+        p = (EFI_DEVICE_PATH_PROTOCOL *)((UINT8 *)p + sizeof(UFS_DEVICE_PATH));
+        if (p->Type != MEDIA_DEVICE_PATH || p->SubType != MEDIA_HARDDRIVE_DP ||
+            p->Length[0] != sizeof(HARDDRIVE_DEVICE_PATH) || p->Length[1]) continue;
+        HARDDRIVE_DEVICE_PATH *hd = (HARDDRIVE_DEVICE_PATH *)p;
+        if (hd->PartitionNumber != 1 || hd->PartitionStart != 256 ||
+            hd->PartitionSize != K60_BOOT_BLOCKS-512) continue;
+        boot_path.partition = *hd;
+        hits++;
+    }
+    bs->FreePool(list);
+    return hits == 1 ? EFI_SUCCESS : EFI_NOT_FOUND;
 }
 
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
@@ -222,8 +251,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
         s = publish(0);
     }
     if (!EFI_ERROR(s)) s = publish(1);
-    VOID *fs;
-    if (!EFI_ERROR(s)) s = bs->HandleProtocol(handles[1],&fs_id,&fs);
+    if (!EFI_ERROR(s)) s = find_esp();
     if (!EFI_ERROR(s)) {
         msg(L"Loading UFS boot manager\r\n");
         boot_path.root = paths[1].root;
@@ -234,7 +262,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
         boot_path.end = paths[1].end;
         EFI_HANDLE boot;
         s = bs->LoadImage(FALSE,image,&boot_path.root.Header,NULL,0,&boot);
-        if (!EFI_ERROR(s)) s = bs->StartImage(boot,NULL,NULL);
+        if (!EFI_ERROR(s)) {
+            msg(L"Starting boot manager from HD(1)\r\n");
+            s = bs->StartImage(boot,NULL,NULL);
+        }
     }
     msg(L"Stopped, EFI status\r\n"); hex(s);
     // Remain resident while the firmware owns the published callbacks.

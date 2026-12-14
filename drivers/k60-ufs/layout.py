@@ -14,6 +14,10 @@ from zlib import crc32
 BS = 4096
 LU, USER, LAST = 124212224, 3115520, 124212216
 BOOT, GAP = 320 * 256, 256
+FAT_BLOCKS = BOOT - 2*GAP
+BOOT_ID = '6daf9ecc-3247-49d6-935c-301521601774'
+EFI_ID = '42c47a6c-0d38-4a23-9787-6b338ab7e538'
+ESP = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 WINDOW = USER + BOOT + GAP
 START, COUNT = 256, 16 * 262144
 DISK = START + COUNT + 256
@@ -161,6 +165,14 @@ def build(args):
             for block, data in inner().items():
                 put(f, block, data)
             copy(f, args.ntfs, START, COUNT)
+        elif args.action == 'boot':
+            # AAVMF and the K60 get a real HD() path for the BCD volume.
+            # This entire disk is excluded from Windows address translation.
+            f.truncate(BOOT*BS)
+            esp = entry(ESP, EFI_ID, GAP, GAP+FAT_BLOCKS-1, 'K60BOOT')
+            for block, data in tables(BOOT, BOOT_ID, [esp]).items():
+                put(f, block, data)
+            copy(f, args.fat, GAP, FAT_BLOCKS)
         elif args.action == 'payload':
             f.truncate((WINDOW-USER+DISK)*BS)
             copy(f, args.boot, 0, BOOT)
@@ -180,7 +192,7 @@ def build(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
-    for name, inputs in [('bcd', ['source']), ('disk', ['ntfs']),
+    for name, inputs in [('bcd', ['source']), ('disk', ['ntfs']), ('boot', ['fat']),
                          ('payload', ['boot', 'disk']), ('model', ['payload'])]:
         cmd = sub.add_parser(name)
         for arg in inputs:

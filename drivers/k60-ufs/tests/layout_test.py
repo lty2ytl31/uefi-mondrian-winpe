@@ -56,7 +56,7 @@ for blocks, size in [(m.LU-1, m.BS), (m.LU, 512), (2**64-1, m.BS)]:
 for lba, count in reads:
     disk.seek(lba*m.BS)
     buf = bytearray(disk.read(count*m.BS))
-    buf[{m.USER: 82, m.WINDOW: 450, m.WINDOW+m.START: 3}.get(lba, 0)] ^= 1
+    buf[{m.USER+256: 82, m.WINDOW: 450, m.WINDOW+m.START: 3}.get(lba, 0)] ^= 1
     overlay[lba] = buf
     m.check(lib.probe(transfer, scratch, m.LU, m.BS) != 0, ('mutation', lba))
     checks += 1

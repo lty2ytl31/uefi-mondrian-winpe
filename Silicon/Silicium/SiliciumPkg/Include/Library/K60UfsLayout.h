@@ -190,8 +190,8 @@ static inline int k60_validate(void *ctx, k60_reader read_blocks, k60_byte *t,
       t[11] != 0 || t[12] != 16 || t[13] != 1 ||
       k60_le64(t+40) != K60_NTFS_BLOCKS-1 ||
       t[510] != 0x55 || t[511] != 0xaa) return K60_BAD_NTFS;
-  if (!read_blocks(ctx,K60_USER,1,t) || t[11] || t[12] != 16 ||
-      k60_le32(t+32) != K60_BOOT_BLOCKS ||
+  if (!read_blocks(ctx,K60_USER+256,1,t) || t[11] || t[12] != 16 ||
+      k60_le32(t+32) != K60_BOOT_BLOCKS-512 ||
       !k60_equal(t+82,(const k60_byte *)"FAT32   ",8) ||
       t[510] != 0x55 || t[511] != 0xaa) return K60_BAD_BOOT;
   return K60_VALID;
