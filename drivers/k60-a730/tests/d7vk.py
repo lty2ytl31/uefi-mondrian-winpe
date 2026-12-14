@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """Run exported D7VK machine code with simulated Windows calls, without a GPU."""
+from hashlib import sha256
 from pathlib import Path
 from struct import pack, unpack
 from uuid import UUID
+import subprocess
 import sys
 import pefile
 from unicorn import Uc, UC_ARCH_ARM64, UC_ARCH_X86, UC_MODE_ARM, UC_MODE_32, UC_HOOK_CODE
@@ -42,6 +44,7 @@ class Model:
         assert pe.FILE_HEADER.Machine == (0xaa64 if self.arm else 0x14c)
         assert pe.FILE_HEADER.Characteristics & 0x2000
         self.base = pe.OPTIONAL_HEADER.ImageBase
+        self.text = next(s.get_data() for s in pe.sections if s.Name.rstrip(b'\0')==b'.text')
         present = {s.name.decode():s.ordinal for s in pe.DIRECTORY_ENTRY_EXPORT.symbols if s.address}
         assert present == {n:i for i,n in enumerate(exports,1) if n!='-'}
         self.entry = {s.name.decode():self.base+s.address for s in pe.DIRECTORY_ENTRY_EXPORT.symbols if s.address}
@@ -122,6 +125,15 @@ class Model:
             ret(0,1)
         elif name == 'GetCurrentThreadId':
             ret(123,0)
+        elif name.startswith('device:'):
+            device,stage,kind,value = args(4)
+            op = int(name.split(':')[1])
+            assert device == self.device and stage == 2
+            if op in (66,68):
+                u.mem_write(value,pack('<I',self.result))
+                value = self.result
+            self.history.append((op,kind,value))
+            ret(0,4)
         else:
             raise AssertionError('unexpected Win32 call: '+name)
 
@@ -156,12 +168,64 @@ class Model:
         assert self.symbols == list(proxies)
         assert self.calls == [n for n in proxies for _ in range(2)]
 
+    def stages(self,work,arch):
+        # Read method addresses from the same build before stripping. Execute
+        # the final DLL, using a simulated IDirect3DDevice9 as its only sink.
+        src = Path(__file__).resolve().parents[1]
+        key = sha256((src/'d7vk.py').read_bytes()+(src/'d7vk.lock').read_bytes()).hexdigest()
+        linked = work/'build/d7vk'/key[:16]/arch/'src/ddraw/ddraw.dll'
+        with pefile.PE(str(linked),fast_load=True) as before:
+            assert before.OPTIONAL_HEADER.ImageBase == self.base
+            code = next(s.get_data() for s in before.sections if s.Name.rstrip(b'\0')==b'.text')
+            assert self.text == code
+        symbols = subprocess.check_output([work/'tools/mingw/bin/llvm-nm',linked],text=True)
+        # Only the object -> common device -> D3D9 device chain is needed.
+        # Fill each pointer-sized member so this is independent of member offsets.
+        ptr = '<Q' if self.arm else '<I'
+        width = 8 if self.arm else 4
+        obj,common,self.device,table = (DATA+i*4096 for i in range(1,5))
+        for source,target in ((obj,common),(common,self.device),(self.device,table)):
+            self.u.mem_write(source,pack(ptr,target)*(4096//width))
+        # d3d9.h IDirect3DDevice9 slots for Get/SetTextureStageState and
+        # Get/SetSamplerState. Leave all other calls unmapped.
+        for slot in range(66,70):
+            self.u.mem_write(table+width*slot,pack(ptr,self.stub('device:'+str(slot))))
+        count = 0
+        for version in (6,7):
+            for action in ('Get','Set'):
+                key = f'D3D{version}Device20{action}TextureStageState'
+                matches = [l for l in symbols.splitlines() if ' T ' in l and key in l]
+                assert len(matches)==1, matches
+                self.entry[action] = int(matches[0].split()[0],16)
+            assert self.call('Get',obj,2,1,0)==0x80070057
+            count += 1
+            # Input stage state, legacy value, expected D3D9 sampler(s), value.
+            # COLOROP/ALPHAOP stay on the texture stage. ADDRESS sets both U/V.
+            for kind,legacy,samplers,native in (
+                    (1,4,(),4),(4,3,(),3),(11,0,(),0),(12,2,(1,2),2),
+                    (13,2,(1,),2),(14,3,(2,),3),(15,0xff4080ff,(4,),0xff4080ff),
+                    (16,5,(5,),3),(17,3,(6,),3),(18,3,(7,),2),
+                    (19,0,(8,),0),(20,2,(9,),2),(21,4,(10,),4),(22,0,(),0)):
+                self.history = []
+                assert self.call('Set',obj,2,kind,legacy)==0
+                assert self.history == ([(69,i,native) for i in samplers] or [(67,kind,native)])
+                self.history = []
+                self.result = native
+                self.u.mem_write(OUT,b'\xaa'*4)
+                assert self.call('Get',obj,2,kind,OUT)==0
+                assert self.history == ([(68,samplers[0],native)] if samplers else [(66,kind,native)])
+                assert self.u.mem_read(OUT,4)==pack('<I',legacy)
+                count += 2
+        print(arch, count, 'D3D6/7 texture and sampler state calls OK')
+
 
 if __name__ == '__main__':
     if not __debug__: sys.exit('assertions required')
     root = Path(sys.argv[1])/'artifacts/d7vk'
     for arch in ('arm64','x86'):
-        Model(root,arch).run()
+        m = Model(root,arch)
+        m.run()
         Model(root,arch,True).call('DirectDrawEnumerateA',0,0)
         print(arch, '21 exports, 6 invalid calls, 10 proxies twice, self-load rejection OK')
+        m.stages(Path(sys.argv[1]),arch)
     print('No CRT startup, Vulkan device creation, or rendering exercised.')
