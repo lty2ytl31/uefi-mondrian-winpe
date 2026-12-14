@@ -4,10 +4,12 @@
 from pathlib import Path
 from struct import pack,unpack
 from hashlib import sha256
+from ctypes import CDLL,c_float
 import subprocess
 import sys
 import pefile
-from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM
+from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE
+from unicorn.arm64_const import UC_ARM64_REG_S0 as S0
 from unicorn.arm64_const import UC_ARM64_REG_X0 as X, UC_ARM64_REG_SP as SP
 from unicorn.arm64_const import UC_ARM64_REG_PC as PC, UC_ARM64_REG_LR as LR
 
@@ -15,6 +17,13 @@ BASE = 0x4000000
 CMD,DEV,PHYS,INFO,CS,STREAM,COLOR,STACK = [BASE+i*65536 for i in range(1,9)]
 # Generated src/util/format/u_format_gen.h:40-128, VERTEX_START is an alias.
 RGBA = 84
+MATH = BASE+0x1000
+
+
+def next_float(u,pc,size,fn):
+    x,y = [unpack('<f',pack('<I',u.reg_read(S0+i)))[0] for i in (0,1)]
+    u.reg_write(S0,unpack('<I',pack('<f',fn(x,y)))[0])
+    u.reg_write(PC,u.reg_read(LR))
 
 
 class Turnip:
@@ -26,7 +35,18 @@ class Turnip:
             assert pe.FILE_HEADER.Machine==0xaa64
             u.mem_map(pe.OPTIONAL_HEADER.ImageBase,pe.OPTIONAL_HEADER.SizeOfImage)
             u.mem_write(pe.OPTIONAL_HEADER.ImageBase,pe.get_memory_mapped_image())
+            pe.parse_data_directories(directories=[1])
+            slot, = [i.address for mod in pe.DIRECTORY_ENTRY_IMPORT
+                     for i in mod.imports if i.name==b'nextafterf']
+            u.mem_write(slot,pack('<Q',MATH))
         u.mem_map(BASE,0x90000)
+        # Preserve Turnip's actual float-to-unorm math, including the one CRT
+        # function it calls. No other Windows import is serviced.
+        fn = CDLL('libm.so.6').nextafterf
+        fn.argtypes = (c_float,c_float)
+        fn.restype = c_float
+        u.hook_add(UC_HOOK_CODE,next_float,fn,begin=MATH,end=MATH)
+        u.mem_write(CS+0x30,pack('<I',1))  # TU_CS_MODE_EXTERNAL, tu_cs.h:33-40
         # Synthetic recording objects. These offsets are specific to the pinned
         # DLL. No system API, device allocation, or user-provided packet stream.
         for addr,value in [(CMD+0x1798,DEV),(DEV+0x1a40,PHYS),(PHYS+0x2090,INFO)]:
