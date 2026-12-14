@@ -7,6 +7,9 @@
 #define efi_main ufs_start
 #include "../../k60-ufs/tests/loader.c"
 #undef efi_main
+#ifdef K60_VIRT_APERTURE
+#include "virt.h"
+#endif
 
 #ifndef K60_SKIP_TOUCH
 static UINT8 touch[] = {
@@ -32,6 +35,13 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,EFI_SYSTEM_TABLE *table)
 #ifndef K60_SKIP_GPU
     status=acpi->InstallAcpiTable(acpi,gpu,sizeof(gpu),&key);
     if (EFI_ERROR(status)) return status;
+#endif
+#ifdef K60_VIRT_APERTURE
+    if (!virt_aperture(table)) {
+        table->ConOut->OutputString(table->ConOut,L"Unsupported QEMU virt DSDT\r\n");
+        return EFI_UNSUPPORTED;
+    }
+    table->ConOut->OutputString(table->ConOut,L"QEMU PCI aperture ends at 0x16ffffff\r\n");
 #endif
     table->ConOut->OutputString(table->ConOut,L"K60 test SSDTs published\r\n");
     return ufs_start(image,table);

@@ -13,11 +13,12 @@ for name in ('WinPeTouch','WinPeGpuResources'):
         raise ValueError(name)
     (out/(name+'.inc')).write_text(','.join(map(str,raw))+'\n')
 PY
-for profile in touch ts-only gpu-only; do
+for profile in touch ts-only gpu-only original-window; do
 case "$profile" in
-  touch)    extra=() ;;
-  ts-only)  extra=(-DK60_SKIP_GPU) ;;
+  touch)    extra=(-DK60_VIRT_APERTURE) ;;
+  ts-only)  extra=(-DK60_SKIP_GPU -DK60_VIRT_APERTURE) ;;
   gpu-only) extra=(-DK60_SKIP_TOUCH) ;;
+  original-window) extra=() ;;
 esac
 clang "${extra[@]}" --target=aarch64-pc-windows-msvc -fshort-wchar -fno-builtin -ffreestanding \
     -mno-implicit-float -O2 -Wall -Werror -Wno-unused-function \
