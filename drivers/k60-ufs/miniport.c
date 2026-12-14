@@ -48,6 +48,11 @@ static BOOLEAN MatchController(K60_ADAPTER *a, PPORT_CONFIGURATION_INFORMATION c
 {
     if (!range->RangeInMemory || range->RangeLength < 0x100 ||
         range->RangeStart.QuadPart <= 0) return FALSE;
+    if (range->RangeStart.QuadPart == MONDRIAN_UFS &&
+        range->RangeLength == MONDRIAN_LEN) {
+        a->model = FALSE;
+        return TRUE;
+    }
     if (c->AdapterInterfaceType == PCIBus) {
         ULONG id = 0;
         if (StorPortGetBusData(a,PCIConfiguration,c->SystemIoBusNumber,
@@ -56,9 +61,7 @@ static BOOLEAN MatchController(K60_ADAPTER *a, PPORT_CONFIGURATION_INFORMATION c
         a->model = TRUE;
         return TRUE;
     }
-    a->model = FALSE;
-    return range->RangeStart.QuadPart == MONDRIAN_UFS &&
-           range->RangeLength == MONDRIAN_LEN;
+    return FALSE;
 }
 
 static ULONG K60Find(PVOID extension, PVOID context, PVOID bus, PCHAR argument,
@@ -133,8 +136,10 @@ static BOOLEAN K60Initialize(PVOID extension)
         h_read(h,H_DB) || h_read(h,H_TASK_DB) ||
         (h_read(h,H_IS) & H_ERRORS)) return FALSE;
     h_write(h,H_IS,H_COMPLETE);
-    h_write(h,H_IE,H_IRQ);
-    if ((h_read(h,H_IE) & H_IRQ) != H_IRQ) {
+    // Crypto Engine Fatal Error is reserved when CAP.CS is not present.
+    ULONG mask = h_read(h,H_CAP) & (1u << 28) ? H_IRQ : H_IRQ & ~H_CRYPTO;
+    h_write(h,H_IE,mask);
+    if ((h_read(h,H_IE) & mask) != mask) {
         h_latch(h,H_OWNER);
         h_stop(h);
         return FALSE;

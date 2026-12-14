@@ -14,6 +14,7 @@
 #define H_HCE 0x34u
 #define H_LIST 0x50u
 #define H_DB 0x58u
+#define H_CLEAR 0x5cu
 #define H_RUN 0x60u
 #define H_TASKS 0x70u
 #define H_TASK_DB 0x78u
@@ -21,6 +22,7 @@
 #define H_COMPLETE 1u
 #define H_ERRORS 0x00071880u  // Crypto, bus, host, UTP, device or link lost.
 #define H_IRQ (H_COMPLETE | H_ERRORS)
+#define H_CRYPTO 0x00040000u
 #define H_DATA 4096u
 #define H_MAX (128u * 1024u)
 #define H_BYTES (H_DATA + H_MAX)
@@ -93,6 +95,16 @@ static inline int h_stop(struct k60_hci *h)
     h->writable = 0;
     if (!h->owned) return H_OK;
     h_write(h, H_IE, 0);
+    if (h_read(h,H_LIST) != (k60_u32)h->bus ||
+        h_read(h,H_LIST+4) != (k60_u32)(h->bus >> 32))
+        return h_latch(h,H_OWNER);
+    // UTRLCLR has inverted semantics: clear only our slot, and never
+    // acknowledge a media write whose completion is no longer knowable.
+    if (h->pending && h_read(h,H_DB) == 1 && !h_read(h,H_TASK_DB)) {
+        h_write(h,H_CLEAR,~1u);
+        h->fence(h->ctx);
+        for (unsigned i=0; i<100 && (h_read(h,H_DB)&1); i++) h->stall(h->ctx,1);
+    }
     if (h_read(h,H_DB) || h_read(h,H_TASK_DB)) return h_latch(h,H_BUSY);
     h_write(h,H_RUN,0);
     h->fence(h->ctx);
@@ -101,6 +113,7 @@ static inline int h_stop(struct k60_hci *h)
     h_write(h,H_LIST+4,0);
     h_write(h,H_IS,h_read(h,H_IS) & H_IRQ);
     h->fence(h->ctx);
+    if (h_read(h,H_LIST) || h_read(h,H_LIST+4)) return h_latch(h,H_OWNER);
     h->owned = 0;
     h->pending = 0;
     return H_OK;
@@ -118,6 +131,8 @@ static inline int h_claim(struct k60_hci *h, int model)
         !(h_read(h,H_HCE) & 1) || (h_read(h,H_HCS) & 15) != 15 ||
         h_read(h,H_DB) || h_read(h,H_TASK_DB) || h_read(h,H_IE) ||
         (h_read(h,H_RUN) & 1) || (h_read(h,H_TASK_RUN) & 1) ||
+        h_read(h,H_LIST) || h_read(h,H_LIST+4) ||
+        h_read(h,H_TASKS) || h_read(h,H_TASKS+4) ||
         (h_read(h,H_IS) & H_ERRORS))
         return h_latch(h,H_OWNER);
     for (unsigned i = 0; i < H_DATA; i++) h->dma[i] = 0;
@@ -166,6 +181,8 @@ static inline int h_start(struct k60_hci *h, unsigned op, k60_u32 lba,
         return H_INVALID;
     }
     if (h_read(h,H_DB) || h_read(h,H_TASK_DB) ||
+        h_read(h,H_LIST) != (k60_u32)h->bus ||
+        h_read(h,H_LIST+4) != (k60_u32)(h->bus >> 32) ||
         !(h_read(h,H_RUN) & 1) || !(h_read(h,H_HCS) & 1) ||
         (h_read(h,H_IS) & H_ERRORS)) return h_latch(h,H_FAULT);
     h_write(h,H_IS,H_COMPLETE);
@@ -209,12 +226,17 @@ static inline int h_finish(struct k60_hci *h, k60_byte *dest)
     if (!h->pending || !h->owned || h->failed) return H_OWNER;
     k60_u32 status = h_read(h,H_IS);
     if (status & H_ERRORS) return h_latch(h,H_FAULT);
-    if (h_read(h,H_DB) & 1) return H_BUSY;
+    k60_u32 db = h_read(h,H_DB);
+    if ((db & ~1u) || h_read(h,H_TASK_DB) ||
+        h_read(h,H_LIST) != (k60_u32)h->bus ||
+        h_read(h,H_LIST+4) != (k60_u32)(h->bus >> 32)) return h_latch(h,H_OWNER);
+    if (db & 1) return H_BUSY;
     h->fence(h->ctx);
     const volatile k60_byte *rsp = h->dma + H_UCD + H_RESP;
     h_write(h,H_IS,H_COMPLETE);
     h->pending = 0;
-    if ((h->dma[8] & 0x0f) != 0) return h_latch(h,H_OCS);
+    if (h_read(h,H_IS) & H_ERRORS) return h_latch(h,H_FAULT);
+    if (h->dma[8] != 0) return h_latch(h,H_OCS);
     if (rsp[0] != 0x21 || rsp[2] || rsp[3] != h->tag)
         return h_latch(h,H_UPIU);
     if (rsp[6] || rsp[7]) {

@@ -43,6 +43,9 @@ class Mini:
         self.cache = {}
         self.bus = 0x100100000 if pci else 0xb0000000
         self.hang = False
+        self.stalls = 0
+        self.mmio_bar = 0x3efe0000 if pci else BAR
+        self.mmio_span = 0x1000 if pci else 0x15000
         base = pe.OPTIONAL_HEADER.ImageBase
         u.mem_map(base, (pe.OPTIONAL_HEADER.SizeOfImage+4095) & -4096)
         u.mem_write(base, pe.get_memory_mapped_image())
@@ -63,7 +66,7 @@ class Mini:
         self.put(CFG,'I',224)
         self.put(CFG+8,'I',5 if pci else 0)
         self.put(CFG+52,'IQ',1,RNG)
-        self.put(RNG,'QIB',BAR,0x15000,1)
+        self.put(RNG,'QIB',self.mmio_bar,self.mmio_span,1)
         check(self.call(base+pe.OPTIONAL_HEADER.AddressOfEntryPoint,DATA+8,DATA+16) == 0,
               'StorPortInitialize')
 
@@ -96,7 +99,7 @@ class Mini:
             self.put(e,'I',0x131b36 if self.error!='pci-id' else 0x141b36)
             result = 4
         elif name == 'StorPortGetDeviceBase':
-            check((d,e,f)==(BAR,0x15000,0), 'access range')
+            check((d,e,f)==(self.mmio_bar,self.mmio_span,0), 'access range')
             result = BAR
         elif name == 'StorPortGetUncachedExtension':
             check(c == 0x21000, 'DMA buffer size')
@@ -110,7 +113,7 @@ class Mini:
             result = self.reg.get(b-BAR,0)
         elif name == 'StorPortWriteRegisterUlong':
             offset = b-BAR
-            check(offset in (0x20,0x24,0x50,0x54,0x58,0x60), ('MMIO',offset))
+            check(offset in (0x20,0x24,0x50,0x54,0x58,0x5c,0x60), ('MMIO',offset))
             self.mmio.append((offset,c))
             if offset==0x20:
                 self.reg[offset] = self.reg.get(offset,0)&~c
@@ -119,6 +122,10 @@ class Mini:
             if offset==0x58:
                 check(c==1, 'one transfer slot')
                 self.doorbell()
+            if offset==0x5c:
+                check(c==0xfffffffe and self.hang,'abort only slot zero')
+                if self.error=='abort-ok':
+                    self.reg[0x58]=0
         elif name == 'StorPortMoveMemory':
             u.mem_write(a, bytes(u.mem_read(b,c)))
         elif name == 'StorPortNotification':
@@ -130,7 +137,8 @@ class Mini:
             self.log.append(self.get(STACK+8))
         elif name == 'StorPortStallExecution':
             if self.hang:
-                raise ValueError('unexpected synchronous retry')
+                self.stalls+=1
+                check(a==1 and self.stalls<=100, 'bounded slot cancellation')
         elif name != 'StorPortFreeDeviceBase':
             raise ValueError(name)
         u.reg_write(arm.UC_ARM64_REG_X0,result)
@@ -244,7 +252,9 @@ def suite(image, backing):
     with m.regular(backing,m.LU*m.BS).open('rb') as disk:
         for pci in (False,True):
             a=Mini(pe,disk,pci=pci)
+            if pci: a.reg[0] |= 1<<28
             check(a.attach(),'claim and validate')
+            check(a.reg[0x24]==(0x71881 if pci else 0x31881),'conditional crypto interrupt')
             check(not any(q[0]==0x2a for q in a.req),'no probe writes')
             check(a.io(bytes.fromhex('120000002400'),36,READ)==1,'INQUIRY')
             check(bytes(a.u.mem_read(BUF+16,8))==b'userdata','identity')
@@ -286,12 +296,15 @@ def suite(image, backing):
             print('PASS', 'QEMU PCI' if pci else 'K60 ACPI',
                   'claim, 1 disk, read/write 10/12/16, FUA, flush, boundaries, stop')
         for fault in ('allocate','discontinuous','pci-id','seal','sector','busy',
-                      'task','firmware','disabled','version','no-link','stale-irq','base'):
+                      'task','firmware','disabled','version','no-link','stale-irq','base',
+                      'stale-utrl','stale-utmrl','stale-utmrl-high','stale-utrl-high'):
             a=Mini(pe,disk,error=fault,pci=fault=='pci-id')
             if fault=='base': a.put(RNG,'Q',BAR+4096)
             for name,reg,v in [('busy',0x58,1),('task',0x78,4),('firmware',0x60,1),
                               ('disabled',0x34,0),('version',8,0x210),('no-link',0x30,8),
-                              ('stale-irq',0x24,1)]:
+                              ('stale-irq',0x24,1),('stale-utrl',0x50,1024),
+                              ('stale-utmrl',0x70,1024),('stale-utmrl-high',0x74,1),
+                              ('stale-utrl-high',0x54,1)]:
                 if name==fault:a.reg[reg]=v
             check(not a.attach() and not a.cache,fault)
             if fault not in ('seal','sector'):
@@ -307,6 +320,21 @@ def suite(image, backing):
                 check(a.get(SENSE+2,'B')==3 and a.get(SENSE+12,'B')==0x11,'autosense')
             else:
                 check(a.io(transfer(0x2a,m.START,1),PAGE,WRITE)==0x11,'fail closed')
+        for reg in (0x50,0x54,0x58,0x78):
+            a=Mini(pe,disk)
+            check(a.attach(),'racing request')
+            check(a.io(transfer(0x28,0,1),PAGE,READ,irq=False)==0,'in flight')
+            a.reg[reg]=a.reg.get(reg,0)^2
+            check(a.call(a.isr,EXT)==1 and a.get(REQ+3,'B')==0x84, 'owner change')
+            check(a.io(transfer(0x2a,m.START,1),PAGE,WRITE)==0x11, 'quarantine')
+        a=Mini(pe,disk)
+        check(a.attach(),'abort')
+        a.hang=True
+        a.error='abort-ok'
+        check(a.io(transfer(0x2a,m.START,1),PAGE,WRITE,irq=False)==0,'abort write')
+        check(a.call(a.reset,EXT,0)==1 and a.done==['reset'],'abort complete')
+        check(not a.cache and a.reg[0x60]==a.reg[0x50]==a.reg[0x54]==0,'DMA detached')
+        check(a.io(transfer(0x2a,m.START,1),PAGE,WRITE)==0x11,'no retry after reset')
         a=Mini(pe,disk)
         check(a.attach(),'reset')
         a.hang=True
@@ -315,6 +343,7 @@ def suite(image, backing):
             check(a.io(bytes(6),irq=False,slot=REQ+256*n)==0,'buffered SRB')
         check(a.io(bytes(6),slot=REQ+256*8)==5,'full queue')
         check(a.call(a.reset,EXT,0)==0 and a.done[-1]=='reset','stuck doorbell')
+        check(a.stalls==100 and a.reg[0x50]==a.bus,'no premature DMA detach')
         check(a.io(transfer(0x2a,m.START,1),PAGE,WRITE)==0x11,'no replay')
         check(not a.cache and a.reg[0x24]==0,'no outstanding host buffer')
         a=Mini(pe,disk)
@@ -327,7 +356,8 @@ def suite(image, backing):
             for n in range(8):
                 check(a.call(a.isr,EXT)==1 and a.done[-1]==REQ+n*256,'FIFO completion')
             check([r[0] for r in a.req[-8:]]==[0x2a]*7+[0x35],'flush ordering')
-        print('PASS 13 attach faults, 7 completion faults, stuck slot, reset, 3 FIFO cycles')
+        print('PASS 17 attach faults, 7 completion faults, 4 ownership races, '
+              'stuck slot, successful abort, reset, 3 FIFO cycles')
 
 
 if __name__ == '__main__':
