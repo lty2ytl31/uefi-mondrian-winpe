@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Included in Mesa's fd_wddm.c after its Windows and DRM headers.
 #include "adapter.h"
+#include "sync_wire.h"
 
 static bool
 k60_is_adapter(D3DKMT_HANDLE adapter)
@@ -75,6 +76,7 @@ k60_check_gpu(PFND3DKMT_ESCAPE send, D3DKMT_HANDLE adapter, D3DKMT_HANDLE device
 {
    struct topazgpu_version v = {0};
    struct drm_get_cap sync = {DRM_CAP_SYNCOBJ, 0};
+   struct k60_sync_msg protocol = {.abi=K60_SYNC_V1,.op=K60_SYNC_INFO};
    uint64_t id, chip, gmem, base, bank;
    _Static_assert(sizeof(v) == 28 && sizeof(sync) == 16 &&
                   sizeof(struct drm_msm_param) == 24 &&
@@ -92,5 +94,8 @@ k60_check_gpu(PFND3DKMT_ESCAPE send, D3DKMT_HANDLE adapter, D3DKMT_HANDLE device
        bank != 16)
       return false;
    return k60_xfer(send, adapter, device, TOPAZGPU_NR_GET_CAP, &sync, sizeof(sync)) &&
-          sync.capability == DRM_CAP_SYNCOBJ && sync.value == 1;
+          sync.capability == DRM_CAP_SYNCOBJ && sync.value == 1 &&
+          k60_xfer(send, adapter, device, K60_SYNC_NR, &protocol, sizeof(protocol)) &&
+          protocol.abi == K60_SYNC_V1 && protocol.op == K60_SYNC_INFO &&
+          !protocol.count && !protocol.flags && protocol.result == K60_SYNC_MAX;
 }
