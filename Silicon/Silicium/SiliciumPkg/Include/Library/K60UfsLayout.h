@@ -78,6 +78,12 @@ static const k60_byte k60_disk_guid[16] = {
 static const k60_byte k60_ntfs_guid[16] = {
   0xd1,0x54,0x6c,0xea,0x65,0x4c,0x62,0x42,0xa6,0xb4,0xed,0x59,0xcf,0xe4,0x07,0x90
 };
+static const k60_byte k60_boot_guid[16] = {
+  0xcc,0x9e,0xaf,0x6d,0x47,0x32,0xd6,0x49,0x93,0x5c,0x30,0x15,0x21,0x60,0x17,0x74
+};
+static const k60_byte k60_esp_guid[16] = {
+  0x6c,0x7a,0xc4,0x42,0x38,0x0d,0x23,0x4a,0x97,0x87,0x6b,0x33,0x8a,0xb7,0xe5,0x38
+};
 
 static inline int k60_gpt_header(k60_byte *h, k60_u32 self, k60_u32 peer,
                                  k60_u32 first, k60_u32 last, k60_u32 table,
@@ -113,8 +119,13 @@ static inline int k60_gpt(void *ctx, k60_reader read_blocks, k60_byte *tmp,
   static const k60_byte msdata[16] = {
     0xa2,0xa0,0xd0,0xeb,0xe5,0xb9,0x33,0x44,0x87,0xc0,0x68,0xb6,0xb7,0x26,0x99,0xc7
   };
-  k60_u32 base = inner ? K60_WINDOW : 0;
-  k60_u32 end = inner ? K60_DISK_BLOCKS - 1 : K60_LU_BLOCKS - 1;
+  static const k60_byte esp[16] = {
+    0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,0xba,0x4b,0x00,0xa0,0xc9,0x3e,0xc9,0x3b
+  };
+  static const k60_byte boot_name[] = {'K',0,'6',0,'0',0,'B',0,'O',0,'O',0,'T',0,0,0};
+  int boot = inner == 2;
+  k60_u32 base = boot ? K60_USER : inner ? K60_WINDOW : 0;
+  k60_u32 end = (boot ? K60_BOOT_BLOCKS : inner ? K60_DISK_BLOCKS : K60_LU_BLOCKS)-1;
   k60_u32 last = inner ? end - 5 : K60_LAST;
   k60_u32 blocks = inner ? 4 : 2;
   k60_byte *other = tmp + K60_BLOCK;
@@ -126,7 +137,7 @@ static inline int k60_gpt(void *ctx, k60_reader read_blocks, k60_byte *tmp,
       !k60_gpt_header(tmp,1,end,6,last,2,blocks*32) ||
       !k60_gpt_header(other,end,1,6,last,last+1,blocks*32) ||
       !k60_equal(tmp+56,other+56,16) ||
-      (inner && !k60_equal(tmp+56,k60_disk_guid,16)) ||
+      (inner && !k60_equal(tmp+56,boot ? k60_boot_guid : k60_disk_guid,16)) ||
       !read_blocks(ctx,base+2,blocks,a) ||
       !read_blocks(ctx,base+last+1,blocks,b) ||
       !k60_equal(a,b,blocks*K60_BLOCK) ||
@@ -147,7 +158,12 @@ static inline int k60_gpt(void *ctx, k60_reader read_blocks, k60_byte *tmp,
           (lo <= k60_le64(prev+40) && hi >= k60_le64(prev+32))) return 0;
     }
     used++;
-    if (k60_name(e)) {
+    if (boot) {
+      if (i || lo != 256 || hi != K60_BOOT_BLOCKS-257 ||
+          !k60_equal(e,esp,16) || !k60_equal(e+16,k60_esp_guid,16) ||
+          k60_le64(e+48) || !k60_equal(e+56,boot_name,sizeof(boot_name))) return 0;
+      match++;
+    } else if (k60_name(e)) {
       match++;
       if (inner) {
         if (i || lo != K60_NTFS || hi != K60_NTFS + K60_NTFS_BLOCKS - 1 ||
@@ -190,7 +206,8 @@ static inline int k60_validate(void *ctx, k60_reader read_blocks, k60_byte *t,
       t[11] != 0 || t[12] != 16 || t[13] != 1 ||
       k60_le64(t+40) != K60_NTFS_BLOCKS-1 ||
       t[510] != 0x55 || t[511] != 0xaa) return K60_BAD_NTFS;
-  if (!read_blocks(ctx,K60_USER+256,1,t) || t[11] || t[12] != 16 ||
+  if (!k60_gpt(ctx,read_blocks,t,2) ||
+      !read_blocks(ctx,K60_USER+256,1,t) || t[11] || t[12] != 16 ||
       k60_le32(t+32) != K60_BOOT_BLOCKS-512 ||
       !k60_equal(t+82,(const k60_byte *)"FAT32   ",8) ||
       t[510] != 0x55 || t[511] != 0xaa) return K60_BAD_BOOT;

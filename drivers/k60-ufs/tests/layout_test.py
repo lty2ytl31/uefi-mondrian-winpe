@@ -78,6 +78,17 @@ for changes in ('second', 'displaced', 'wrongtype', 'readonly', 'shrink'):
         overlay[m.WINDOW+block] = data
     expect(5)
     overlay.clear()
+for change in ('second', 'start', 'type', 'id', 'name'):
+    part = bytearray(m.entry(m.ESP, m.EFI_ID, m.GAP, m.GAP+m.FAT_BLOCKS-1, 'K60BOOT'))
+    entries = [part]
+    if change == 'second':
+        entries.append(m.entry(m.BASIC, m.NAMESPACE, 16, 32, 'hidden'))
+    else:
+        part[{'start': 32, 'type': 0, 'id': 16, 'name': 56}[change]] ^= 1
+    for block, data in m.tables(m.BOOT, m.BOOT_ID, entries).items():
+        overlay[m.USER+block] = data
+    expect(7)
+    overlay.clear()
 for change in ('overlap', 'duplicate', 'name', 'type', 'start', 'tail'):
     arr = m.outer()[2]
     table = [bytearray(arr[i*128:i*128+128]) for i in range(37)]
