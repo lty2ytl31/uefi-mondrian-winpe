@@ -2,18 +2,40 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Build a native Vulkan loader and separate per-application legacy Direct3D DLLs.
 set -euo pipefail
-work=$(realpath "${1:?usage: bash runtime.sh WORK loader|compat}")
+work=$(realpath "${1:?usage: bash runtime.sh WORK loader|loader-x86|compat|d7vk}")
 here=$(cd "$(dirname "$0")" && pwd)
 export PATH="$work/tools/mingw/bin:$PATH"
 root="$work/build/runtime"
 out="$work/artifacts"
-mkdir -p "$out/compat" "$root"
+target=aarch64
+processor=arm64
+case "$2" in
+  d7vk)
+    python3 "$here/d7vk.py" "$work"
+    bash "$here/runtime.sh" "$work" loader-arm64
+    exec bash "$here/runtime.sh" "$work" loader-x86"
+    ;;
+  loader-arm64)
+    root="$work/build/runtime-arm64"
+    out="$out/d7vk/arm64"
+    ;;
+  loader-x86)
+    root="$work/build/runtime-x86"
+    out="$out/d7vk/x86"
+    target=i686
+    processor=x86
+    ;;
+  compat) mkdir -p "$out/compat" ;;
+  loader) ;;
+  *) exit 2 ;;
+esac
+mkdir -p "$out" "$root" "$work/dist"
 cd "$root"
 python3 - "$here" "$work" "${2:?loader or compat}" <<'PY'
 import hashlib,sys,tarfile,urllib.request
 from pathlib import Path
 here,work = map(Path,sys.argv[1:3])
-loader = sys.argv[3]=='loader'
+loader = sys.argv[3].startswith('loader')
 for line in ((here/'d3d.lock').read_text()+(here/'runtime.lock').read_text()).splitlines():
     name,sha,repo,rev = line.split()
     if loader and not name.startswith('vk'): continue
@@ -37,11 +59,12 @@ for line in ((here/'d3d.lock').read_text()+(here/'runtime.lock').read_text()).sp
     (out/'.pin').write_text(sha)
 PY
 case "$2" in
-  loader)
-    cross=(-G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=arm64
-           -DCMAKE_C_COMPILER=aarch64-w64-mingw32-clang -DCMAKE_CXX_COMPILER=aarch64-w64-mingw32-clang++
-           -DCMAKE_ASM_COMPILER=aarch64-w64-mingw32-clang -DCMAKE_RC_COMPILER=aarch64-w64-mingw32-windres
+  loader|loader-arm64|loader-x86)
+    cross=(-G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR="$processor"
+           -DCMAKE_C_COMPILER="$target-w64-mingw32-clang" -DCMAKE_CXX_COMPILER="$target-w64-mingw32-clang++"
+           -DCMAKE_ASM_COMPILER="$target-w64-mingw32-clang" -DCMAKE_RC_COMPILER="$target-w64-mingw32-windres"
            -DCMAKE_BUILD_TYPE=Release)
+    if [[ "$2" != loader ]]; then cross+=(-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--no-insert-timestamp); fi
     cmake -S vkheaders -B headers "${cross[@]}" -DCMAKE_INSTALL_PREFIX="$root/kit" \
         -DVULKAN_HEADERS_ENABLE_TESTS=OFF -DVULKAN_HEADERS_ENABLE_MODULE=OFF
     cmake --install headers
