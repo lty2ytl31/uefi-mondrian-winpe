@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Shared by the Windows Storport miniport and both read-only UEFI paths.
+// All offsets here are 4096-byte logical blocks, never 512-byte sectors.
+#ifndef K60_UFS_LAYOUT_H
+#define K60_UFS_LAYOUT_H
+
+#define K60_BLOCK          4096u
+#define K60_LU_BLOCKS      124212224u
+#define K60_USER           3115520u
+#define K60_LAST           124212216u
+#define K60_BOOT_BLOCKS    (320u * 256u)
+#define K60_WINDOW         (K60_USER + K60_BOOT_BLOCKS + 256u)
+#define K60_NTFS           256u
+#define K60_NTFS_BLOCKS    (16u * 262144u)
+#define K60_DISK_BLOCKS    (K60_NTFS + K60_NTFS_BLOCKS + 256u)
+#define K60_PROBE_BYTES    (10u * K60_BLOCK)
+#if K60_WINDOW + K60_DISK_BLOCKS > K60_LAST + 1
+#error K60 disk exceeds userdata
+#endif
+
+typedef unsigned char k60_byte;
+typedef unsigned int k60_u32;
+typedef unsigned long long k60_u64;
+typedef int (*k60_reader)(void *, k60_u32, k60_u32, k60_byte *);
+
+static inline k60_u32 k60_le32(const k60_byte *p)
+{
+  return p[0] | (p[1] << 8) | (p[2] << 16) | ((k60_u32)p[3] << 24);
+}
+
+static inline k60_u64 k60_le64(const k60_byte *p)
+{
+  return k60_le32(p) | ((k60_u64)k60_le32(p+4) << 32);
+}
+
+static inline int k60_equal(const k60_byte *a, const k60_byte *b, k60_u32 n)
+{
+  while (n--) {
+    if (*a++ != *b++) return 0;
+  }
+  return 1;
+}
+
+static inline int k60_zero(const k60_byte *a, k60_u32 n)
+{
+  while (n--) {
+    if (*a++) return 0;
+  }
+  return 1;
+}
+
+static inline k60_u32 k60_crc(const k60_byte *p, k60_u32 n)
+{
+  k60_u32 crc = ~0u;
+  while (n--) {
+    crc ^= *p++;
+    for (unsigned bit = 0; bit < 8; bit++)
+      crc = (crc >> 1) ^ ((0u - (crc & 1u)) & 0xedb88320u);
+  }
+  return ~crc;
+}
+
+// Reject arithmetic overflow before converting a guest LBA to the physical
+// LUN. No request can change the MBR, GPT, hidden boot area, or Android tail.
+static inline int k60_translate(k60_u64 start, k60_u32 count, int write,
+                                k60_u32 *physical)
+{
+  k60_u32 limit = write ? K60_NTFS + K60_NTFS_BLOCKS : K60_DISK_BLOCKS;
+  if (!physical || !count || start >= limit || count > limit - start ||
+      (write && start < K60_NTFS)) return 0;
+  *physical = K60_WINDOW + (k60_u32)start;
+  return 1;
+}
+
+static const k60_byte k60_disk_guid[16] = {
+  0xfd,0xcd,0x7f,0x3b,0xfc,0x83,0x71,0x40,0xb4,0x7f,0xd6,0xc0,0x6b,0xa6,0x52,0xb4
+};
+static const k60_byte k60_ntfs_guid[16] = {
+  0xd1,0x54,0x6c,0xea,0x65,0x4c,0x62,0x42,0xa6,0xb4,0xed,0x59,0xcf,0xe4,0x07,0x90
+};
+
+static inline int k60_gpt_header(k60_byte *h, k60_u32 self, k60_u32 peer,
+                                 k60_u32 first, k60_u32 last, k60_u32 table,
+                                 k60_u32 entries)
+{
+  k60_u32 expected = k60_le32(h+16);
+  // Only the private copy in the caller's scratch space is modified.
+  for (unsigned i = 16; i < 20; i++) h[i] = 0;
+  return k60_equal(h, (const k60_byte *)"EFI PART", 8) &&
+         k60_le32(h+8) == 0x10000 && k60_le32(h+12) == 92 &&
+         k60_le32(h+20) == 0 && k60_crc(h,92) == expected &&
+         k60_le64(h+24) == self && k60_le64(h+32) == peer &&
+         k60_le64(h+40) == first && k60_le64(h+48) == last &&
+         !k60_zero(h+56,16) && k60_le64(h+72) == table &&
+         k60_le32(h+80) == entries && k60_le32(h+84) == 128;
+}
+
+static inline int k60_name(const k60_byte *e)
+{
+  static const k60_byte name[] = {'u',0,'s',0,'e',0,'r',0,'d',0,'a',0,'t',0,'a',0,0,0};
+  return k60_equal(e+56,name,sizeof(name));
+}
+
+// The K60 uses 64 entries with an unusual gap before the secondary header.
+// Validate both copies byte-for-byte. No address read from the disk controls
+// a raw read or changes the allowed write window.
+static inline int k60_gpt(void *ctx, k60_reader read_blocks, k60_byte *tmp,
+                          int inner)
+{
+  static const k60_byte android[16] = {
+    0xe6,0xe7,0x81,0x1b,0x0d,0xf5,0x9b,0x41,0xa7,0x39,0x2a,0xee,0xf8,0xda,0x33,0x35
+  };
+  static const k60_byte msdata[16] = {
+    0xa2,0xa0,0xd0,0xeb,0xe5,0xb9,0x33,0x44,0x87,0xc0,0x68,0xb6,0xb7,0x26,0x99,0xc7
+  };
+  k60_u32 base = inner ? K60_WINDOW : 0;
+  k60_u32 end = inner ? K60_DISK_BLOCKS - 1 : K60_LU_BLOCKS - 1;
+  k60_u32 last = inner ? end - 5 : K60_LAST;
+  k60_u32 blocks = inner ? 4 : 2;
+  k60_byte *other = tmp + K60_BLOCK;
+  k60_byte *a = tmp + 2 * K60_BLOCK;
+  k60_byte *b = tmp + 6 * K60_BLOCK;
+  k60_u32 used = 0, match = 0;
+  if (!read_blocks(ctx,base+1,1,tmp) ||
+      !read_blocks(ctx,base+end,1,other) ||
+      !k60_gpt_header(tmp,1,end,6,last,2,blocks*32) ||
+      !k60_gpt_header(other,end,1,6,last,last+1,blocks*32) ||
+      !k60_equal(tmp+56,other+56,16) ||
+      (inner && !k60_equal(tmp+56,k60_disk_guid,16)) ||
+      !read_blocks(ctx,base+2,blocks,a) ||
+      !read_blocks(ctx,base+last+1,blocks,b) ||
+      !k60_equal(a,b,blocks*K60_BLOCK) ||
+      k60_le32(tmp+88) != k60_le32(other+88) ||
+      k60_le32(tmp+88) != k60_crc(a,blocks*K60_BLOCK)) return 0;
+  for (k60_u32 i = 0; i < blocks*32; i++) {
+    k60_byte *e = a + 128*i;
+    if (k60_zero(e,16)) {
+      if (inner && !k60_zero(e,128)) return 0;
+      continue;
+    }
+    k60_u64 lo = k60_le64(e+32), hi = k60_le64(e+40);
+    if (k60_zero(e+16,16) || lo < 6 || hi < lo || hi > last) return 0;
+    for (k60_u32 j = 0; j < i; j++) {
+      k60_byte *prev = a + 128*j;
+      if (k60_zero(prev,16)) continue;
+      if (k60_equal(prev+16,e+16,16) ||
+          (lo <= k60_le64(prev+40) && hi >= k60_le64(prev+32))) return 0;
+    }
+    used++;
+    if (k60_name(e)) {
+      match++;
+      if (inner) {
+        if (i || lo != K60_NTFS || hi != K60_NTFS + K60_NTFS_BLOCKS - 1 ||
+            !k60_equal(e,msdata,16) || !k60_equal(e+16,k60_ntfs_guid,16) ||
+            k60_le64(e+48) != 0) return 0;
+      } else if (lo != K60_USER || hi != K60_LAST || !k60_equal(e,android,16)) {
+        return 0;
+      }
+    }
+  }
+  return match == 1 && used == (inner ? 1u : 37u);
+}
+
+enum k60_probe_error {
+  K60_VALID, K60_BAD_CAPACITY, K60_BAD_OUTER, K60_BAD_SEAL, K60_BAD_MBR,
+  K60_BAD_INNER, K60_BAD_NTFS, K60_BAD_BOOT
+};
+
+// Require the exact versioned offline layout, including a clean protective
+// MBR and NTFS BPB. The seal detects a missing/incomplete layout, not forgery.
+static inline int k60_validate(void *ctx, k60_reader read_blocks, k60_byte *t,
+                               k60_u64 blocks, k60_u32 size)
+{
+  if (!read_blocks || !t || blocks != K60_LU_BLOCKS || size != K60_BLOCK)
+    return K60_BAD_CAPACITY;
+  if (!k60_gpt(ctx,read_blocks,t,0)) return K60_BAD_OUTER;
+  if (!read_blocks(ctx,K60_WINDOW-1,1,t) ||
+      !k60_equal(t,(const k60_byte *)"K60UFS01",8) ||
+      k60_le32(t+8) != K60_USER || k60_le32(t+12) != K60_WINDOW ||
+      k60_le32(t+16) != K60_DISK_BLOCKS || k60_le32(t+20) != K60_NTFS ||
+      k60_le32(t+24) != K60_NTFS_BLOCKS ||
+      !k60_equal(t+28,k60_disk_guid,16) || !k60_equal(t+44,k60_ntfs_guid,16) ||
+      k60_le32(t+60) != k60_crc(t,60)) return K60_BAD_SEAL;
+  if (!read_blocks(ctx,K60_WINDOW,1,t) || t[446] != 0 || t[450] != 0xee ||
+      k60_le32(t+454) != 1 || k60_le32(t+458) != K60_DISK_BLOCKS - 1 ||
+      !k60_zero(t+462,48) || t[510] != 0x55 || t[511] != 0xaa) return K60_BAD_MBR;
+  if (!k60_gpt(ctx,read_blocks,t,1)) return K60_BAD_INNER;
+  if (!read_blocks(ctx,K60_WINDOW+K60_NTFS,1,t) ||
+      !k60_equal(t+3,(const k60_byte *)"NTFS    ",8) ||
+      t[11] != 0 || t[12] != 16 || t[13] != 1 ||
+      k60_le64(t+40) != K60_NTFS_BLOCKS-1 ||
+      t[510] != 0x55 || t[511] != 0xaa) return K60_BAD_NTFS;
+  if (!read_blocks(ctx,K60_USER,1,t) || t[11] || t[12] != 16 ||
+      k60_le32(t+32) != K60_BOOT_BLOCKS ||
+      !k60_equal(t+82,(const k60_byte *)"FAT32   ",8) ||
+      t[510] != 0x55 || t[511] != 0xaa) return K60_BAD_BOOT;
+  return K60_VALID;
+}
+
+#endif
