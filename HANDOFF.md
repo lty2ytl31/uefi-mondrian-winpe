@@ -1,12 +1,17 @@
 # Redmi K60 UEFI 接手说明
 
 本仓库维护 Redmi K60（`mondrian`，SM8475）的 EDK II / Mu-Silicium 固件与 BootShim。
-当前工作是完善 ARM64 WinPE 的设备支持，之后再进行 Windows 11 安装。已安装的八核固件
-源码见 [fix/k60-ddr-reservations](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/fix/k60-ddr-reservations)。
+当前工作是完善 ARM64 WinPE 的设备支持。早期八核内存固件源码见
+[fix/k60-ddr-reservations](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/fix/k60-ddr-reservations)。
 [WinPE 仓库](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/main) ·
 [原项目](https://github.com/Emilelu/uefi-mondrian)
 
 ## 电脑端进展（2026-12-14）
+
+最新的单卷测试副本包含 [GT9916 触控](drivers/k60-touch/README.md) 0.1.0.2
+和 [Adreno 触控画布](drivers/k60-a730/SCREEN.md) 0.4.0.1。两种 KMDF 驱动
+都需要清除终端服务器标志。触控仅在有效 OEM8 交接后访问 GPIO。新固件和 PE
+尚未上机。不要把下方旧版虚拟机结果当作新触控、硬件加速或手机读写的证据。
 
 [UFS 平铺启动](docs/K60-UFS-BOOT.md) 在电脑端完成。专用固件与 `K60Ufs` 0.1.0.0
 配套，Windows 仅见 `X: userdata`。自动测试连续两次冷启动保留 8 MiB 文件和

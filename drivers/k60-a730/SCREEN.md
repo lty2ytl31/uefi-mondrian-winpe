@@ -1,0 +1,52 @@
+# K60 触控画布与图形状态
+
+2026-12-14 · Adreno 730v3 · 0.4.0.1 · GPL-2.0-only
+
+打开桌面的 `K60-Screen.cmd` 或 `X:\K60GPU\K60-Screen-ARM64.exe`。在中间的
+画布按住拖动，右上角可以关闭。支持鼠标和 Windows 触控事件。界面显示当前触点、
+最近一个验证通过的栅栏、资源计数和当前状态。上电、初始化、硬件绘制都没有在手机上验证。
+
+## 如何判断结果
+
+- 橙色的「GDI · 未验证硬件绘制」表示窗口在使用软件画布。下面一行给出当前缺少的条件。
+  在模拟器里即使两份 SSDT 已安装，也没有真实的 OEM7 电源数据。
+- 驱动至少要收到 7 段内存资源和 3 个中断。还要有匹配的 OEM7、独占板级提供者、
+  成功的 D0 初始化以及通过检查的首帧。模拟测试使用的板级接口只存在于宿主测试。
+  目标还需要对电源、带宽、时钟、SMMU、PAS13 和复位负责的 Windows 提供者。
+- [present.c](render/present.c#L35-L110) 满足前置条件才从应用目录加载
+  `vulkan_freedreno.dll`。触点生成 128 × 128 的清屏和实色矩形，由 `K60EncodeR2D`、
+  `K60SubmitPM4` 走[专用提交路径](BO-IB.md)。每次确认栅栏递增、尺寸、全部
+  16,384 个像素及提交后的设备状态，才显示「Adreno 730 · 二维回读通过」。
+  最后的窗口呈现仍使用 GDI。指针抬起后恢复空画布，保留最近通过的栅栏。
+- 该窗口不能证明 Windows 桌面、通用 Vulkan、Direct3D、D7VK 或 OpenGL 已经加速。
+  现有 GPU 驱动是系统类 KMDF 驱动。通用应用还缺完整的 WDDM 图形驱动和呈现路径。
+  参见 [Microsoft WDDM 功能说明](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/wddm-driver-and-feature-caps)。
+
+## 加载修复
+
+在本次 ARM64 BYDJ PE 28000.1450 的 AAVMF 测试里，旧 GPU 和触控两个设备都匹配了
+INF，却报代码 39，状态 `0xC0000018`。对同一套触控目标文件使用同一证书比较
+八种链接方式。单独指定 `/tsaware:no` 就能让测试服务进入 RUNNING。三个成功组合均
+清除了 `IMAGE_DLLCHARACTERISTICS_TERMINAL_SERVER_AWARE`。0.4.0.1 的
+[链接脚本](install/kmd.sh) 和 [SYS 断言](install/test_driver.py#L18-L24) 固定这项差异。
+结论限于此次映像、链接器和 PE 环境。未更改 IB 协议，旧的 0.4.0.0 加载结果不能代表修订版。
+[虚拟机对照实验](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/1e8c94d0623f9d1da276f35030a5245fc85818d5/drivers/k60-touch/tests)
+仅在标记过的临时 PE 中运行。
+
+## 编译和复测
+
+从仓库根目录使用准备好的 LLVM-MinGW 编译画布。生成的 EXE 应与
+`vulkan_freedreno.dll` 放在同一目录。驱动、依赖、上游固定输入和授权说明见
+[BO-IB.md](BO-IB.md)。单 EXE 仅包含驱动安装器，不能替代板级服务。
+
+```sh
+aarch64-w64-mingw32-clang -std=c11 -O2 -Wall -Wextra -Werror -municode -mwindows \
+  drivers/k60-a730/render/present.c -static -luser32 -lgdi32 -lcfgmgr32 \
+  -Wl,--no-insert-timestamp -o "$WORK/K60-Screen-ARM64.exe"
+```
+
+先运行 `tests/first.sh` 构造 `bringup` 测试输入，构建并签署本地包，再以工作目录为
+参数按顺序运行 `install/test_driver.py`、`test_power.py`、`test_setup.py`、`test_ib.py`。
+上电测试为安装器生成首帧样本。本轮分别通过 14 个设备、74 个上电与故障场景、
+30 个安装器场景，以及 5 次有效提交、17 个非法流和额外回读故障。外设响应均由模型给出。
+公开仓库只放源码和文档。微码、Windows 文件、签名密钥及本地镜像均不在仓库内。
