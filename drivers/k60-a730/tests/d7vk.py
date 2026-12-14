@@ -33,6 +33,14 @@ for enc in ('A','W'):
     proxies['DirectDrawEnumerateEx'+enc] = (0x123,0x456,1)
 
 
+def code_section(pe):
+    # llvm-strip normalizes the file alignment padding beyond VirtualSize.
+    section = next(s for s in pe.sections if s.Name.rstrip(b'\0')==b'.text')
+    size = section.Misc_VirtualSize
+    assert 0 < size <= section.SizeOfRawData
+    return section.VirtualAddress, section.get_data()[:size]
+
+
 class Model:
     def __init__(self, root, arch, self_load=False):
         dll = root/arch/'ddraw.dll'
@@ -44,7 +52,7 @@ class Model:
         assert pe.FILE_HEADER.Machine == (0xaa64 if self.arm else 0x14c)
         assert pe.FILE_HEADER.Characteristics & 0x2000
         self.base = pe.OPTIONAL_HEADER.ImageBase
-        self.text = next(s.get_data() for s in pe.sections if s.Name.rstrip(b'\0')==b'.text')
+        self.text = code_section(pe)
         present = {s.name.decode():s.ordinal for s in pe.DIRECTORY_ENTRY_EXPORT.symbols if s.address}
         assert present == {n:i for i,n in enumerate(exports,1) if n!='-'}
         self.entry = {s.name.decode():self.base+s.address for s in pe.DIRECTORY_ENTRY_EXPORT.symbols if s.address}
@@ -176,8 +184,7 @@ class Model:
         linked = work/'build/d7vk'/key[:16]/arch/'src/ddraw/ddraw.dll'
         with pefile.PE(str(linked),fast_load=True) as before:
             assert before.OPTIONAL_HEADER.ImageBase == self.base
-            code = next(s.get_data() for s in before.sections if s.Name.rstrip(b'\0')==b'.text')
-            assert self.text == code
+            assert self.text == code_section(before)
         symbols = subprocess.check_output([work/'tools/mingw/bin/llvm-nm',linked],text=True)
         # Only the object -> common device -> D3D9 device chain is needed.
         # Fill each pointer-sized member so this is independent of member offsets.
