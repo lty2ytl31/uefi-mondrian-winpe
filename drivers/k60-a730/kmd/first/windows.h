@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include "../wddm.h"
+#include "../binary.h"
 #include "smmu.h"
 #include "rails.h"
 #include "PongAdrenoZap.h"
@@ -44,6 +45,12 @@ _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS A730FirstStart(struct a730_windows *, const DXGKRNL_INTERFACE *,
     const struct a730_board *, const struct a730_blob images[IMAGE_COUNT],
     uint32_t sequence);
+
+// A private, fixed first frame. Never call this from the escape callback.
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS A730FirstSynced(struct a730_sync *,uint32_t handle,struct a730_windows *,
+    const DXGKRNL_INTERFACE *,const struct a730_board *,
+    const struct a730_blob images[IMAGE_COUNT],uint32_t sequence);
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS A730FirstRelease(struct a730_windows *);

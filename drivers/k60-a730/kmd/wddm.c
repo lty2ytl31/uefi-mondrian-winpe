@@ -11,7 +11,7 @@ NTSTATUS A730AdapterCaps(const struct a730_state *backend, const struct k60_caps
         return STATUS_NOT_SUPPORTED;
     if (!query->pOutputData || query->OutputDataSize != sizeof(*caps))
         return STATUS_INVALID_PARAMETER;
-    if (!backend || !backend->ready || backend->missing || backend->msm_minor < 6 ||
+    if (!a730_backend_ready(backend) ||
         !caps || !caps->api || (caps->api & ~(K60_CAP_D3D11 | K60_CAP_D3D12)) ||
         !k60_has_caps(caps, caps->api) || caps->gmem != backend->gmem ||
         (backend->chip != caps->chip && backend->chip != (0xffff00000000ULL | caps->chip)))

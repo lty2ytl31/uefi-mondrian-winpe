@@ -45,9 +45,7 @@ enum a730_reply a730_query(const struct a730_state *s, void *packet, size_t leng
     if (n > 1024) return A730_BAD;
     if (nr != 0x1000 && nr != 0x40) return A730_OTHER;
     if ((nr == 0x1000 && n != 28) || (nr == 0x40 && n != 24)) return A730_BAD;
-    if (!s || !s->ready || s->missing || s->msm_minor < 6 ||
-        (s->chip != 0x07030002 && s->chip != 0xffff07030002ULL) ||
-        s->gmem != 2097152) return A730_OFFLINE;
+    if (!a730_backend_ready(s)) return A730_OFFLINE;
     uint8_t *data = h + 16;
     if (nr == 0x1000) {
         for (unsigned i = 0; i < 28; i++) data[i] = 0;
