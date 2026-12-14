@@ -86,8 +86,9 @@ k60_check_gpu(PFND3DKMT_ESCAPE send, D3DKMT_HANDLE adapter, D3DKMT_HANDLE device
       return false;
    if (!k60_param(send, adapter, device, MSM_PARAM_GPU_ID, &id) || id != 730 ||
        !k60_param(send, adapter, device, MSM_PARAM_CHIP_ID, &chip) ||
+       !k60_chip_id(chip) ||
        !k60_param(send, adapter, device, MSM_PARAM_GMEM_SIZE, &gmem) ||
-       !k60_chip_match(chip, gmem) ||
+       gmem != K60_GMEM_BYTES ||
        !k60_param(send, adapter, device, MSM_PARAM_GMEM_BASE, &base) ||
        (base & 4095) || base + gmem <= base ||
        !k60_param(send, adapter, device, MSM_PARAM_HIGHEST_BANK_BIT, &bank) ||
