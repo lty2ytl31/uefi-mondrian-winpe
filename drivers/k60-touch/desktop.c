@@ -130,8 +130,9 @@ static void display(int allow)
 {
     DEVMODEW dm={0};
     dm.dmSize=sizeof(dm);
-    EnumDisplaySettingsW(NULL,ENUM_CURRENT_SETTINGS,&dm);
-    int w=GetSystemMetrics(SM_CXSCREEN),h=GetSystemMetrics(SM_CYSCREEN);
+    int ok_dm=EnumDisplaySettingsW(NULL,ENUM_CURRENT_SETTINGS,&dm);
+    int w=(ok_dm && dm.dmPelsWidth>0)?(int)dm.dmPelsWidth:GetSystemMetrics(SM_CXSCREEN);
+    int h=(ok_dm && dm.dmPelsHeight>0)?(int)dm.dmPelsHeight:GetSystemMetrics(SM_CYSCREEN);
     if (w==width && h==height && dm.dmDisplayOrientation==rotation) return;
     cancel();width=w;height=h;rotation=dm.dmDisplayOrientation;
     WCHAR key[48];
@@ -139,7 +140,7 @@ static void display(int allow)
     turn=GetPrivateProfileIntW(L"Rotation",key,9,ini);
     unsaved=(unsigned)turn>3;
     if (unsaved) {
-        turn=w>h?((rotation==3)?1:3):((rotation==2)?2:0);
+        turn=w>h?((rotation==3)?1:3):((rotation==2)?0:2);
         if (allow) calibrate();
     } else {cal=0;ShowWindow(toast,SW_HIDE);}
 }
@@ -261,7 +262,12 @@ static void missing(DWORD error)
 #endif
 static int setup(HINSTANCE instance)
 {
-    SetProcessDPIAware();
+    {
+        HMODULE u32=GetModuleHandleW(L"user32.dll");
+        typedef BOOL (WINAPI *set_ctx_fn)(void *);
+        set_ctx_fn fn=u32?(set_ctx_fn)(void *)GetProcAddress(u32,"SetProcessDpiAwarenessContext"):NULL;
+        if (!fn || !fn((void *)(intptr_t)-4)) SetProcessDPIAware();
+    }
     if (!GetModuleFileNameW(NULL,ini,MAX_PATH) || ini[MAX_PATH-1]) return 0;
     WCHAR *end=wcsrchr(ini,L'\\');
     if (!end || end-ini>MAX_PATH-18) return 0;
