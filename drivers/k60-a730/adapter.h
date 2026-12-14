@@ -32,10 +32,14 @@ static inline bool k60_pnp_match(const wchar_t *s, size_t cap)
     return false;
 }
 
-static inline bool k60_chip_match(uint64_t chip, uint64_t gmem)
+static inline bool k60_chip_id(uint64_t chip)
 {
     // Mesa freedreno_devices.py also recognizes the no-speedbin form.
-    return (chip == K60_CHIP_ID || chip == (UINT64_C(0xffff00000000) | K60_CHIP_ID))
-           && gmem == K60_GMEM_BYTES;
+    return chip == K60_CHIP_ID || chip == (UINT64_C(0xffff00000000) | K60_CHIP_ID);
+}
+
+static inline bool k60_chip_match(uint64_t chip, uint64_t gmem)
+{
+    return k60_chip_id(chip) && gmem == K60_GMEM_BYTES;
 }
 #endif
