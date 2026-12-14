@@ -28,11 +28,18 @@ for stage in vert frag; do
     spirv-val --target-env vulkan1.0 "$gen/$stage.spv"
 done
 python3 - "$gen" <<'PY'
-import sys,struct
+import re,sys,struct
 from pathlib import Path
 p=Path(sys.argv[1])
 for suffix,name in [('vert','vertex'),('frag','fragment')]:
-    words=struct.iter_unpack('<I',(p/(suffix+'.spv')).read_bytes())
+    raw=(p/(suffix+'.spv')).read_bytes()
+    prev=p.parent/'vkframe'/(name+'.h')
+    if prev.exists():
+        reference=b''.join(struct.pack('<I',int(w,16))
+                           for w in re.findall(r'0x[0-9a-fA-F]+',prev.read_text()))
+        if raw!=reference: raise ValueError(f'{name} differs from Windows SPIR-V')
+        print(name,'matches the Vulkan application SPIR-V')
+    words=struct.iter_unpack('<I',raw)
     (p/(name+'.h')).write_text('static const uint32_t '+name+'[]={'+
                                ','.join(hex(w) for w, in words)+'};\n')
 PY

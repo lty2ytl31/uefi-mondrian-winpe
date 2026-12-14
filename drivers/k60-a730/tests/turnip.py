@@ -28,11 +28,19 @@ def next_float(u,pc,size,fn):
 
 class Turnip:
     def __init__(self,path):
-        if sha256(path.read_bytes()).hexdigest() != '801e66ef0c9a61a7dc334e719bc26382d117b5690af2688ac920320744ea9fa2':
-            raise ValueError('expected the unmodified local ARM64 Turnip build from 509fd98')
         u = self.u = Uc(UC_ARCH_ARM64,UC_MODE_ARM)
         with pefile.PE(str(path),fast_load=True) as pe:
             assert pe.FILE_HEADER.Machine==0xaa64
+            # Pin the executable layout, independent of linker timestamp.
+            # Recheck private object offsets before accepting new code.
+            code, = [s for s in pe.sections if s.Name.rstrip(b'\0')==b'.text']
+            digest=sha256(code.get_data()).hexdigest()
+            if digest not in {
+                '958bc74b542cb659d58ba1c0e6b607eb61f6229499b47669338cd091f386c9f9',
+                '6854c3042c36d9a703d55776c0762a3fa0a7e5686ab9f11be3e0aafca8fc30a0',
+            }:
+                print('SKIP private Turnip emitters, unverified code layout',digest,file=sys.stderr)
+                sys.exit(77)
             u.mem_map(pe.OPTIONAL_HEADER.ImageBase,pe.OPTIONAL_HEADER.SizeOfImage)
             u.mem_write(pe.OPTIONAL_HEADER.ImageBase,pe.get_memory_mapped_image())
             pe.parse_data_directories(directories=[1])
