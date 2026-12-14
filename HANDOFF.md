@@ -8,6 +8,14 @@
 
 ## 电脑端进展（2026-12-14）
 
+[Adreno 730 0.4.0.0](drivers/k60-a730/BO-IB.md) 已在电脑端完成动态 BO、
+独立页表、受限二维 PM4 IB 和等待回归。已在独立 BYDJ PE 副本中用原生 DISM
+预置为 `oem0.inf`。新建了 RAM 和 [可写 NTFS 平铺版本](docs/K60-PE-FLAT.md)。
+用户文件与部分应用设置通过 ARM64 虚拟机重启测试。仍无可供当前手机使用的
+Windows UFS 写入通路、完整 GPU 板级服务或通用 Vulkan 提交。原版保留。
+
+### 0.3.0.0 历史结果
+
 `feat/k60-a730-render` 已完成 [Adreno 730 首帧和 Vulkan 后端的离线验证](drivers/k60-a730/RENDER.md)。
 0.3.0.0 安装器在 `out/winpe-performance/k60-a730/render/`，同目录 `artifacts/`
 有对应的 Vulkan 测试程序和 Turnip DLL。ARM64 内核库、PnP、签名 SYS 和安装器
