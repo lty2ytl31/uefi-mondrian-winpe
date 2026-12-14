@@ -45,6 +45,10 @@ DEVICE(DECLARE)
 #define LOAD_INSTANCE(n) n=(PFN_vk##n)get(instance,"vk"#n); REQUIRE(n);
 #define LOAD_DEVICE(n) n=(PFN_vk##n)GetDeviceProcAddr(device,"vk"#n); REQUIRE(n);
 
+#ifdef K60_CAPTURE_IR3
+#include "ir3.inc"
+#endif
+
 static PFN_vkGetInstanceProcAddr open_icd(void)
 {
 #ifdef _WIN32
@@ -92,7 +96,12 @@ static uint32_t memtype(const VkPhysicalDeviceMemoryProperties *info,
 
 int main(int argc,char **argv)
 {
-#ifdef _WIN32
+#if defined(K60_CAPTURE_IR3)
+    (void)argv;
+    const int hardware=1;
+    if (argc!=1) return 2;
+    puts("Offline Turnip compiler with Mesa no-op DRM. No queue submission.");
+#elif defined(_WIN32)
     const int hardware=1;
 #else
     // Negative test only. Never select a different accelerator or CPU as K60.
@@ -165,6 +174,15 @@ int main(int argc,char **argv)
         .queueFamilyIndex=family,.queueCount=1,.pQueuePriorities=&priority};
     VkDeviceCreateInfo dc={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .queueCreateInfoCount=1,.pQueueCreateInfos=&qci};
+#ifdef K60_CAPTURE_IR3
+    const char *extension=VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR capture={
+        .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR,
+        .pipelineExecutableInfo=VK_TRUE};
+    dc.pNext=&capture;
+    dc.enabledExtensionCount=1;
+    dc.ppEnabledExtensionNames=&extension;
+#endif
     VK(CreateDevice(gpu,&dc,NULL,&device));
     DEVICE(LOAD_DEVICE)
     VkQueue queue=VK_NULL_HANDLE;
@@ -246,6 +264,9 @@ int main(int argc,char **argv)
         .stageCount=2,.pStages=stages,.pVertexInputState=&input,.pInputAssemblyState=&topology,
         .pViewportState=&views,.pRasterizationState=&raster,.pMultisampleState=&ms,
         .pColorBlendState=&colors,.pDynamicState=&dyn,.layout=layout,.renderPass=pass};
+#ifdef K60_CAPTURE_IR3
+    gi.flags=VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR;
+#endif
     VK(CreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gi,NULL,&pipeline));
 
     VkCommandPoolCreateInfo pc={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.queueFamilyIndex=family};
@@ -285,6 +306,10 @@ int main(int argc,char **argv)
     CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,
                        0,1,&host,0,NULL,0,NULL);
     VK(EndCommandBuffer(cmd));
+#ifdef K60_CAPTURE_IR3
+    REQUIRE(print_ir3(device,pipeline));
+    printf("Recorded %u draws and the image copy. No queue submission or pixel result.\n",K60_RECTS);
+#else
     VkFenceCreateInfo fc={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VK(CreateFence(device,&fc,NULL,&fence));
     VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
@@ -306,7 +331,7 @@ int main(int argc,char **argv)
             goto fail;
         }
     }
-    if (argc==2) {
+    if (argc==2 && strcmp(argv[1],"--require-a730")) {
         FILE *f=fopen(argv[1],"wbx");
         REQUIRE(f);
         size_t bytes=fwrite(pixels,1,K60_PIXELS*4,f);
@@ -314,6 +339,7 @@ int main(int argc,char **argv)
     }
     printf("%s offscreen verified. %u draws, %u pixels, FNV-1a %08x\n",
            hardware ? "Turnip A730" : "CPU Vulkan reference",K60_RECTS,K60_PIXELS,k60_frame_hash(pixels));
+#endif
     rc=0;
 fail:
     if (mapped) UnmapMemory(device,bmem);
