@@ -75,6 +75,43 @@ static inline void h_put_be(volatile k60_byte *p, k60_u32 v)
     p[1] = (k60_byte)(v >> 16);
     p[0] = (k60_byte)(v >> 24);
 }
+static inline void h_copy_to_dma(volatile k60_byte *dst, const k60_byte *src, k60_u32 bytes)
+{
+    volatile k60_u64 *d64 = (volatile k60_u64 *)dst;
+    k60_u32 q = bytes >> 3;
+    if ((((k60_u64)(unsigned long long)src) & 7u) == 0) {
+        const k60_u64 *s64 = (const k60_u64 *)src;
+        for (k60_u32 i = 0; i < q; i++) d64[i] = s64[i];
+    } else {
+        for (k60_u32 i = 0; i < q; i++) {
+            const k60_byte *s = src + ((k60_u32)i << 3);
+            d64[i] = (k60_u64)s[0] | ((k60_u64)s[1] << 8) |
+                     ((k60_u64)s[2] << 16) | ((k60_u64)s[3] << 24) |
+                     ((k60_u64)s[4] << 32) | ((k60_u64)s[5] << 40) |
+                     ((k60_u64)s[6] << 48) | ((k60_u64)s[7] << 56);
+        }
+    }
+    for (k60_u32 i = q << 3; i < bytes; i++) dst[i] = src[i];
+}
+static inline void h_copy_from_dma(k60_byte *dst, const volatile k60_byte *src, k60_u32 bytes)
+{
+    const volatile k60_u64 *s64 = (const volatile k60_u64 *)src;
+    k60_u32 q = bytes >> 3;
+    if ((((k60_u64)(unsigned long long)dst) & 7u) == 0) {
+        k60_u64 *d64 = (k60_u64 *)dst;
+        for (k60_u32 i = 0; i < q; i++) d64[i] = s64[i];
+    } else {
+        for (k60_u32 i = 0; i < q; i++) {
+            k60_u64 v = s64[i];
+            k60_byte *d = dst + ((k60_u32)i << 3);
+            d[0] = (k60_byte)v;       d[1] = (k60_byte)(v >> 8);
+            d[2] = (k60_byte)(v >> 16); d[3] = (k60_byte)(v >> 24);
+            d[4] = (k60_byte)(v >> 32); d[5] = (k60_byte)(v >> 40);
+            d[6] = (k60_byte)(v >> 48); d[7] = (k60_byte)(v >> 56);
+        }
+    }
+    for (k60_u32 i = q << 3; i < bytes; i++) dst[i] = src[i];
+}
 
 static inline k60_u32 h_be(const volatile k60_byte *p)
 {
@@ -210,7 +247,7 @@ static inline int h_start(struct k60_hci *h, unsigned op, k60_u32 lba,
         h_put(prd+12,bytes-1);
     }
     if (dd == 1) {
-        for (unsigned i = 0; i < bytes; i++) h->dma[H_DATA+i] = payload[i];
+        h_copy_to_dma(h->dma + H_DATA, payload, bytes);
     }
     h->pending = 1;
     h->from_device = dd == 2;
@@ -253,7 +290,7 @@ static inline int h_finish(struct k60_hci *h, k60_byte *dest)
     if ((rsp[1] & 0x60) || h_be(rsp+12)) return h_latch(h,H_SHORT);
     if (h->from_device) {
         if (!dest) return h_latch(h,H_INVALID);
-        for (unsigned i = 0; i < h->length; i++) dest[i] = h->dma[H_DATA+i];
+        h_copy_from_dma(dest, h->dma + H_DATA, h->length);
     }
     return H_OK;
 }
