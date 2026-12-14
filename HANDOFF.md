@@ -6,6 +6,15 @@
 [WinPE 仓库](https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/main) ·
 [原项目](https://github.com/Emilelu/uefi-mondrian)
 
+## 电脑端进展（2026-12-14）
+
+`feat/k60-d7vk` 已加入 [D7VK 2.5](drivers/k60-a730/D7VK.md)。
+公开驱动源码在 [adreno730-windows-arm64](https://github.com/lty2ytl31/adreno730-windows-arm64)。
+新版图形工具与独立压缩包在 `out/winpe-performance/k60-a730/d7vk/`，
+保留原图形工具和 0.2.0.0 内核安装器。x86、ARM64 分别完成 346 项导入核对和
+58 次 D3D6、7 状态调用模拟。仍缺可用于渲染的 Vulkan ICD 和完整 GPU 后端。
+此次未启动手机，未写入 PE、U 盘或任何手机分区。
+
 ## 实机状态（2026-12-13）
 
 - [GPU 独立公开仓库](https://github.com/lty2ytl31/adreno730-windows-arm64)
