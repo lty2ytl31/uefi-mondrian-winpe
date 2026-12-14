@@ -13,7 +13,7 @@ case "$2" in
   d7vk)
     python3 "$here/d7vk.py" "$work"
     bash "$here/runtime.sh" "$work" loader-arm64
-    exec bash "$here/runtime.sh" "$work" loader-x86"
+    exec bash "$here/runtime.sh" "$work" loader-x86
     ;;
   loader-arm64)
     root="$work/build/runtime-arm64"
