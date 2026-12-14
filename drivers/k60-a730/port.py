@@ -54,18 +54,59 @@ if not (mesa / ".wddm").exists():
 for filename in ("adapter.h", "query.inc"):
     shutil.copy2(here / filename, wddm)
 
-# Filter WDDM adapters before the private version escape. Then verify the
-# two parameters that distinguish 730v3 from the reference 740 and WARP.
+# Restrict the WDDM transport to the negotiated K60 command channel.
 fd = wddm / "fd_wddm.c"
 if '#include "query.inc"' not in fd.read_text():
     edit(fd, "static bool\nfd_wddm_probe_adapter(",
          '#include "query.inc"\n\nstatic bool\nfd_wddm_probe_adapter(')
-edit(fd, "   e.nr = TOPAZGPU_NR_VERSION;\n   e.size = sizeof(struct topazgpu_version);",
-     "   if (!k60_is_adapter(hAdapter)) return false;\n   e.nr = TOPAZGPU_NR_VERSION;\n"
-     "   e.ret = -1;\n   e.size = sizeof(struct topazgpu_version);")
-edit(fd, 'if (strncmp(v->name, "msm", 3) == 0)\n         ok = true;',
-     'if (v->major == 1 && memcmp(v->name, "msm", 4) == 0)\n'
-     '         ok = k60_check_gpu(pfnEscape, hAdapter, hDevice);')
+
+def splice(start, end, replacement):
+    text = fd.read_text()
+    if text.count(start) != 1:
+        sys.exit(f"missing or ambiguous WDDM anchor {start!r}")
+    a = text.index(start) + len(start)
+    b = text.index(end, a)
+    fd.write_text(text[:a] + replacement + text[b:])
+
+splice("fd_wddm_probe_adapter(PFND3DKMT_ESCAPE pfnEscape, D3DKMT_HANDLE hAdapter, "
+       "D3DKMT_HANDLE hDevice)\n{\n", "\n}",
+       "   return k60_is_adapter(hAdapter) && k60_check_gpu(pfnEscape, hAdapter, hDevice);")
+# c33f57b fd_wddm.c:128-214,623-674,731-751,786-788,933-939.
+# No A740 telemetry submissions, four-ring priority override or synthetic
+# sync capability. Preserve the caller's priority and the KMD's errno.
+for first, last in (("/* Fire-and-forget Node", "static int\nfd_wddm_kmt_escape("),
+                    ("/* Standard WDDM process GPU scheduling", "static int\nesc("),
+                    ("   /* Fallback for older KMD", "   *value = 0;"),
+                    (" else if (nr == DRM_COMMAND_BASE + DRM_MSM_GEM_SUBMIT &&",
+                     "\n      }\n   } else {\n      ret = -EIO;")):
+    text = fd.read_text()
+    if first in text:
+        a = text.index(first)
+        fd.write_text(text[:a] + text[text.index(last, a):])
+splice("   if (!fn)\n      return -EBADF;\n", "   if (ret == 0) {\n         if (nr ==",
+       """
+   union {
+      struct topazgpu_escape e;
+      uint64_t align8;
+   } pkt = {0};
+   pkt.e.magic = TOPAZGPU_ESC_MAGIC;
+   pkt.e.nr = nr;
+   pkt.e.size = size;
+   pkt.e.ret = -EIO;
+   if (size) memcpy(pkt.e.data, data, size);
+   int ret = fn(ctx, &pkt.e, sizeof(pkt.e));
+   if (ret == 0 && k60_envelope(&pkt.e, nr, size) &&
+       pkt.e.ret <= 0 && pkt.e.ret >= -4095) {
+      ret = pkt.e.ret;
+      if (ret == 0 && size) memcpy(data, pkt.e.data, size);
+   """)
+edit(fd, "size > TOPAZGPU_ESC_MAX_DATA)\n      return -EINVAL;",
+     "size > TOPAZGPU_ESC_MAX_DATA || (size && !data))\n      return -EINVAL;")
+splice("   int ret = esc(fd, TOPAZGPU_NR_GET_CAP, &req, sizeof(req));\n",
+       "   if (ret == 0) {\n      *value = req.value;",
+       "   if (ret == 0 && (req.capability != capability ||\n"
+       "       ((capability == DRM_CAP_SYNCOBJ || capability == DRM_CAP_SYNCOBJ_TIMELINE) &&\n"
+       "        req.value > 1))) ret = -EIO;\n")
 edit(fd, "wddm://adreno740", "wddm://adreno730", 2)
 edit(fd, "qcom,adreno-740.0", "qcom,adreno-730.2")
 vk = mesa / "src/freedreno/vulkan"
