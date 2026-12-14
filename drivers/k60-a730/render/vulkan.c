@@ -53,7 +53,7 @@ static PFN_vkGetInstanceProcAddr open_icd(void)
     DWORD count=GetModuleFileNameW(NULL,path,MAX_PATH);
     if (!count || count>=MAX_PATH) return NULL;
     WCHAR *last=wcsrchr(path,L'\\');
-    if (!last || last+1-path>MAX_PATH-sizeof(leaf)/sizeof(WCHAR)) return NULL;
+    if (!last || (size_t)(last+1-path)>MAX_PATH-sizeof(leaf)/sizeof(WCHAR)) return NULL;
     memcpy(last+1,leaf,sizeof(leaf));
     HMODULE lib=LoadLibraryExW(path,NULL,LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR);
     if (!lib) return NULL;
