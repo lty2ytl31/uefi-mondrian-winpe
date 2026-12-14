@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <cfgmgr32.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "touch.h"
 
 static const GUID id=GT_GUID;
@@ -191,6 +192,7 @@ static void frame(const struct gt_frame *f,ULONGLONG now)
         return;
     }
     if (mode) {
+        if (mask==active && !mask) return;
         if (native(mask,f)) return;
         note("touch-injection",GetLastError(),0);
         cancel();mode=0;ignore=n!=0;
@@ -301,7 +303,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prev,PWSTR cmd,int sw)
             note("ready",f.state,f.supply);
             width=0;display(1);ready=1;retry=0;seq=f.seq;
         }
-        if (seq!=f.seq || f.mask || ignore) { frame(&f,now);seq=f.seq; }
+        if (seq!=f.seq || (!mode && f.mask) || ignore) { frame(&f,now);seq=f.seq; }
         Sleep(8);
     }
 quit:
