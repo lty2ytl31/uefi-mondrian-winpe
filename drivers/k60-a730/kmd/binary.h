@@ -10,6 +10,8 @@ struct a730_sync {
     EX_PUSH_LOCK lock;
     HANDLE device;
     uint64_t serial;
+    struct a730_waiter *waiters;
+    unsigned sleepers;
     struct a730_point {
         uint32_t generation, state;
         uint64_t flight;

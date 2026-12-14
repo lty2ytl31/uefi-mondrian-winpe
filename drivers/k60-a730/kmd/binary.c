@@ -30,6 +30,19 @@ static struct a730_point *point(struct a730_sync *s,uint32_t handle)
     return p->state!=UNUSED && p->generation==(handle>>6) ? p : NULL;
 }
 
+// Escape workers may sleep at PASSIVE_LEVEL. One stack event per waiter
+// prevents a second waiter from clearing a wake. Link and test under the
+// same lock. KernelMode wait guarantees the stack stays resident.
+struct a730_waiter {
+    struct a730_waiter *next;
+    KEVENT event;
+};
+static void notify(struct a730_sync *s)
+{
+    for (struct a730_waiter *p=s->waiters;p;p=p->next)
+        KeSetEvent(&p->event,IO_NO_INCREMENT,FALSE);
+}
+
 // One private token per submission, never exposed as a handle. A late
 // completion cannot satisfy a later wait, even across reset and reuse.
 uint64_t A730SyncArm(struct a730_sync *s,uint32_t handle)
@@ -41,6 +54,7 @@ uint64_t A730SyncArm(struct a730_sync *s,uint32_t handle)
     if (p && p->state==EMPTY && s->serial!=UINT64_MAX) {
         token=p->flight=++s->serial;
         p->state=SUBMITTED;
+        notify(s);
     }
     leave(s);
     return token;
@@ -55,6 +69,7 @@ int A730SyncFinish(struct a730_sync *s,uint32_t handle,uint64_t ticket,int succe
     if (ok) {
         p->flight=0;
         p->state=success ? SIGNALED : LOST;
+        notify(s);
     }
     leave(s);
     return ok;
@@ -118,6 +133,33 @@ static int operate(struct a730_sync *s,struct k60_sync_msg *m)
     return 0;
 }
 
+static int wait_for_points(struct a730_sync *s,struct k60_wait_msg *w)
+{
+    if (w->op.op!=K60_SYNC_POLL || !w->usec || w->usec>50000) return INVALID;
+    struct a730_waiter node;
+    LARGE_INTEGER timeout;
+    timeout.QuadPart=-(LONGLONG)w->usec*10;
+    enter(s);
+    int rc=operate(s,&w->op);
+    if (rc==-K60_SYNC_PENDING && s->sleepers>=K60_SYNC_MAX) rc=FULL;
+    if (rc==-K60_SYNC_PENDING) {
+        KeInitializeEvent(&node.event,NotificationEvent,FALSE);
+        node.next=s->waiters;
+        s->waiters=&node;
+        ++s->sleepers;
+        leave(s);
+        NTSTATUS st=KeWaitForSingleObject(&node.event,Executive,KernelMode,FALSE,&timeout);
+        enter(s);
+        struct a730_waiter **walk=&s->waiters;
+        while (*walk!=&node) walk=&(*walk)->next;
+        *walk=node.next;
+        --s->sleepers;
+        rc=(st==STATUS_SUCCESS || st==STATUS_TIMEOUT) ? operate(s,&w->op) : IO_ERROR;
+    }
+    leave(s);
+    return rc;
+}
+
 struct wire {
     uint32_t magic,nr,size;
     int32_t ret;
@@ -134,9 +176,15 @@ NTSTATUS A730SessionEscape(struct a730_sync *s,const struct a730_state *backend,
     struct wire h;
     RtlCopyMemory(&h,packet,sizeof(h));
     if (h.magic!=0x55504754) return STATUS_INVALID_PARAMETER;
-    if (h.nr!=K60_SYNC_NR && h.nr!=0x0c) return A730Escape(backend,args);
+    if (h.nr!=K60_WAIT_NR && h.nr!=K60_SYNC_NR && h.nr!=0x0c) return A730Escape(backend,args);
     if (!a730_backend_ready(backend)) return STATUS_DEVICE_NOT_READY;
-    if (h.nr==0x0c) {
+    if (h.nr==K60_WAIT_NR) {
+        struct k60_wait_msg w;
+        if (h.size!=sizeof(w)) return STATUS_INVALID_PARAMETER;
+        RtlCopyMemory(&w,packet+sizeof(h),sizeof(w));
+        h.ret=wait_for_points(s,&w);
+        if (!h.ret) RtlCopyMemory(packet+sizeof(h),&w,sizeof(w));
+    } else if (h.nr==0x0c) {
         struct capability c;
         if (h.size!=sizeof(c)) return STATUS_INVALID_PARAMETER;
         RtlCopyMemory(&c,packet+sizeof(h),sizeof(c));
@@ -150,6 +198,8 @@ NTSTATUS A730SessionEscape(struct a730_sync *s,const struct a730_state *backend,
         RtlCopyMemory(&m,packet+sizeof(h),sizeof(m));
         enter(s);
         h.ret=operate(s,&m);
+        if (!h.ret && (m.op==K60_SYNC_SIGNAL || m.op==K60_SYNC_RESET ||
+                       m.op==K60_SYNC_DESTROY)) notify(s);
         leave(s);
         if (!h.ret) RtlCopyMemory(packet+sizeof(h),&m,sizeof(m));
     }

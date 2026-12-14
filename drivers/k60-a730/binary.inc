@@ -20,7 +20,16 @@ k60_binary(int fd,unsigned op,unsigned flags,const uint32_t *handles,
    struct k60_sync_msg m={.abi=K60_SYNC_V1,.op=op,.count=n,.flags=flags};
    if (n) memcpy(m.handle,handles,n*sizeof(uint32_t));
    for (;;) {
-      int rc=esc(fd,K60_SYNC_NR,&m,sizeof(m));
+      int64_t now=op==K60_SYNC_POLL && deadline>0 ? os_time_get_nano() : 0;
+      int rc;
+      if (op==K60_SYNC_POLL && now>=0 && deadline>now) {
+         int64_t ns=deadline-now;
+         struct k60_wait_msg req={m,ns>50000000 ? 50000u : (uint32_t)((ns+999)/1000)};
+         rc=esc(fd,K60_WAIT_NR,&req,sizeof(req));
+         if (!rc) m=req.op;
+      } else {
+         rc=esc(fd,K60_SYNC_NR,&m,sizeof(m));
+      }
       if (!rc) {
          if (m.abi!=K60_SYNC_V1 || m.op!=op || m.count!=n || m.flags!=flags ||
              (op==K60_SYNC_CREATE ? m.result<64 :
@@ -38,7 +47,7 @@ k60_binary(int fd,unsigned op,unsigned flags,const uint32_t *handles,
          errno=fd_wddm_linux_errno_to_ucrt(-rc);
          return -1;
       }
-      Sleep(1);
+      /* Recompute the remaining budget after wake or bounded timeout. */
    }
 }
 

@@ -51,7 +51,7 @@ if not (mesa / ".wddm").exists():
     shutil.copytree(overlay / "overlay/src/freedreno/drm/wddm", wddm, dirs_exist_ok=True)
     subprocess.run([sys.executable, overlay / "apply_turnip_27.py", mesa], check=True)
     (mesa / ".wddm").touch()
-for filename in ("adapter.h", "query.inc", "sync_wire.h", "binary.inc"):
+for filename in ("adapter.h", "query.inc", "sync_wire.h", "binary.inc", "ib_wire.h", "ib_send.inc"):
     shutil.copy2(here / filename, wddm)
 
 # Restrict the WDDM transport to the negotiated K60 command channel.
@@ -119,6 +119,17 @@ if '#include "binary.inc"' not in text:
 edit(fd, "wddm://adreno740", "wddm://adreno730", 2)
 edit(fd, "qcom,adreno-740.0", "qcom,adreno-730.2")
 vk = mesa / "src/freedreno/vulkan"
+for path, filename in ((fd, "ib_send.inc"), (vk / "tu_clear_blit.cc", "ib_turnip.inc")):
+    shutil.copy2(here / filename, path.parent / filename)
+    shutil.copy2(here / "ib_wire.h", path.parent / "ib_wire.h")
+    if filename not in path.read_text():
+        text = path.read_text()
+        if path.parent == vk:
+            # External R2D recording has no debug renderpass to inject.
+            start = text.index("r2d_setup_common(struct tu_cmd_buffer")
+            pos = text.index("if (!cmd->state.pass &&", start)
+            text = text[:pos] + text[pos:].replace("if (!cmd->state.pass &&", "if (cmd && !cmd->state.pass &&", 1)
+        path.write_text(text + '\n#include "' + filename + '"\n')
 # Mesa normally implements pending waits on binary-only drivers through
 # Linux sync_file exports. K60 has direct WAIT_AVAILABLE and no such FDs.
 runtime = mesa / "src/vulkan/runtime/vk_drm_syncobj.c"
