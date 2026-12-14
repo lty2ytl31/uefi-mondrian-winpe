@@ -92,7 +92,10 @@ if '--graphics' in sys.argv:
                    'k60_d3d12umd.dll':['OpenAdapter12'],
                    'k60_zink.dll':['DrvCreateContext','DrvSetContext','DrvGetProcAddress','DrvSwapBuffers'],
                    'vulkan-1.dll':['vkCreateInstance','vkGetInstanceProcAddr','vkCreateDevice']})
-if '--installer' in sys.argv:
+if '--offscreen' in sys.argv:
+    checks.pop('k60-check.exe')
+    checks['K60-Vulkan-ARM64.exe']=[]
+elif '--installer' in sys.argv:
     # The driver installer ships no user-mode graphics stack.
     checks = {Path(sys.argv[sys.argv.index('--installer')+1]).resolve():[]}
 elif '--portable' in sys.argv:

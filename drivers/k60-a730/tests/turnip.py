@@ -87,8 +87,26 @@ class Turnip:
                 self.emit('r2d_run',CMD,CS))
 
 
+def compare(model,path):
+    # Check every draw actually consumed by the simulated GPU, without using
+    # the C emitter, C reference colors or the simulator's packet encoder.
+    words = unpack('<540I',path.read_bytes())
+    assert words[10:20] == model.setup()
+    for i in range(32):
+        block = words[20+i*16:36+i*16]
+        x,y = block[6]&65535,block[6]>>16
+        w,h = (block[7]&65535)-x+1,(block[7]>>16)-y+1
+        assert 0<=x<x+w<=24 and 0<=y<y+h<=24
+        assert block[:15] == model.rect(x,y,w,h,block[1:5]),i
+        assert block[15]==0x70268000
+    print('Turnip A7xx setup and 32 R2D operations match all 490 emitted words.')
+
+
 if __name__=='__main__':
     if not __debug__: sys.exit('Assertions required')
     model = Turnip(Path(sys.argv[1]))
-    for group in (model.setup(), model.rect(2,3,11,12,(32,64,128,255))):
-        print(' '.join('%08x'%n for n in group))
+    if len(sys.argv)==3:
+        compare(model,Path(sys.argv[2]))
+    else:
+        for group in (model.setup(), model.rect(2,3,11,12,(32,64,128,255))):
+            print(' '.join('%08x'%n for n in group))
