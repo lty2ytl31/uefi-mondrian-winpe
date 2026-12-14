@@ -8,12 +8,16 @@
 #include "../../k60-ufs/tests/loader.c"
 #undef efi_main
 
+#ifndef K60_SKIP_TOUCH
 static UINT8 touch[] = {
 #include "WinPeTouch.inc"
 };
+#endif
+#ifndef K60_SKIP_GPU
 static UINT8 gpu[] = {
 #include "WinPeGpuResources.inc"
 };
+#endif
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,EFI_SYSTEM_TABLE *table)
 {
     EFI_ACPI_TABLE_PROTOCOL *acpi;
@@ -21,10 +25,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image,EFI_SYSTEM_TABLE *table)
     UINTN key;
     EFI_STATUS status=table->BootServices->LocateProtocol(&id,NULL,(VOID **)&acpi);
     if (EFI_ERROR(status)) return status;
+#ifndef K60_SKIP_TOUCH
     status=acpi->InstallAcpiTable(acpi,touch,sizeof(touch),&key);
     if (EFI_ERROR(status)) return status;
+#endif
+#ifndef K60_SKIP_GPU
     status=acpi->InstallAcpiTable(acpi,gpu,sizeof(gpu),&key);
     if (EFI_ERROR(status)) return status;
+#endif
     table->ConOut->OutputString(table->ConOut,L"K60 test SSDTs published\r\n");
     return ufs_start(image,table);
 }

@@ -13,10 +13,17 @@ for name in ('WinPeTouch','WinPeGpuResources'):
         raise ValueError(name)
     (out/(name+'.inc')).write_text(','.join(map(str,raw))+'\n')
 PY
-clang --target=aarch64-pc-windows-msvc -fshort-wchar -fno-builtin -ffreestanding \
+for profile in touch ts-only gpu-only; do
+case "$profile" in
+  touch)    extra=() ;;
+  ts-only)  extra=(-DK60_SKIP_GPU) ;;
+  gpu-only) extra=(-DK60_SKIP_TOUCH) ;;
+esac
+clang "${extra[@]}" --target=aarch64-pc-windows-msvc -fshort-wchar -fno-builtin -ffreestanding \
     -mno-implicit-float -O2 -Wall -Werror -Wno-unused-function \
     -I Mu_Basecore/MdePkg/Include/AArch64 -I Mu_Basecore/MdePkg/Include \
     -I Silicon/Silicium/SiliciumPkg/Include -I "$out" \
-    -c drivers/k60-touch/tests/loader.c -o "$out/touch.obj"
+    -c drivers/k60-touch/tests/loader.c -o "$out/$profile.obj"
 lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:arm64 \
-    "/out:$out/touch.efi" "$out/touch.obj"
+    "/out:$out/$profile.efi" "$out/$profile.obj"
+done
