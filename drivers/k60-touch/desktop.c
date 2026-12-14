@@ -13,7 +13,7 @@ static const GUID id=GT_GUID;
 static WCHAR ini[MAX_PATH],logpath[MAX_PATH];
 static HWND toast;
 static HFONT face;
-static int width,height,turn,cal,ignore,mode,init_touch;
+static int width,height,turn,cal,ignore,mode,init_touch,unsaved;
 static unsigned rotation;
 static ULONGLONG hide_at,started;
 static int last_id=-1,pressed,phase,scroll;
@@ -38,7 +38,7 @@ static LRESULT CALLBACK window(HWND w,UINT code,WPARAM wp,LPARAM lp)
         HBRUSH bg=CreateSolidBrush(RGB(12,32,54));
         FillRect(dc,&rc,bg); DeleteObject(bg);
         int m=rc.bottom/2;
-        HBRUSH dot=CreateSolidBrush(RGB(84,234,196));
+        HBRUSH dot=CreateSolidBrush(cal?RGB(84,234,196):RGB(255,197,97));
         HGDIOBJ old=SelectObject(dc,dot);
         Ellipse(dc,m/2,m/2,3*m/2,3*m/2);
         SelectObject(dc,old);DeleteObject(dot);
@@ -136,7 +136,8 @@ static void display(int allow)
     WCHAR key[48];
     swprintf(key,48,L"%dx%d-%u",w,h,rotation);
     turn=GetPrivateProfileIntW(L"Rotation",key,9,ini);
-    if ((unsigned)turn>3) {
+    unsaved=(unsigned)turn>3;
+    if (unsaved) {
         turn=w>h?((rotation==3)?1:3):((rotation==2)?2:0);
         if (allow) calibrate();
     } else {cal=0;ShowWindow(toast,SW_HIDE);}
@@ -146,10 +147,10 @@ static void save(int value)
     WCHAR key[48],s[4];
     swprintf(key,48,L"%dx%d-%u",width,height,rotation);
     swprintf(s,4,L"%d",value);
-    WritePrivateProfileStringW(L"Rotation",key,s,ini);
+    unsaved=!WritePrivateProfileStringW(L"Rotation",key,s,ini);
     turn=value;cal=0;ignore=1;
     note("rotation",turn,rotation);
-    show(L"已校准 · 三指打开键盘",2300);
+    show(unsaved?L"本次已校准 · 未能保存":L"已校准 · 三指打开键盘",2300);
 }
 static void keyboard(void)
 {
@@ -233,11 +234,29 @@ static HANDLE connect(void)
 {
     WCHAR names[512]={0};
     GUID guid=id;
-    if (CM_Get_Device_Interface_ListW(&guid,NULL,names,512,CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
-        || !*names || names[511] || wcslen(names)>=511 || names[wcslen(names)+1])
+    CONFIGRET cr=CM_Get_Device_Interface_ListW(&guid,NULL,names,512,CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+    if (cr || !*names || names[511] || wcslen(names)>=511 || names[wcslen(names)+1]) {
+        SetLastError(cr?ERROR_INVALID_DATA:!*names?ERROR_NOT_FOUND:ERROR_DUP_NAME);
         return INVALID_HANDLE_VALUE;
+    }
     return CreateFileW(names,GENERIC_READ,0,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
 }
+#ifndef GT_TEST
+static void missing(DWORD error)
+{
+    WCHAR path[]=GT_HWID L"\\0",s[80];
+    DEVINST node;
+    ULONG flags=0,problem=0;
+    CONFIGRET cr=CM_Locate_DevNodeW(&node,path,CM_LOCATE_DEVNODE_NORMAL);
+    if (cr==CR_SUCCESS) cr=CM_Get_DevNode_Status(&flags,&problem,node,0);
+    note("no-interface",error,cr);
+    note("pnp",flags,problem);
+    if (cr!=CR_SUCCESS) swprintf(s,80,L"未检测到触控设备 · CM %lu",cr);
+    else if (problem) swprintf(s,80,L"触控驱动 · 设备问题码 %lu",problem);
+    else swprintf(s,80,L"触控接口未打开 · 错误 %lu",error);
+    show(s,12000);
+}
+#endif
 static int setup(HINSTANCE instance)
 {
     SetProcessDPIAware();
@@ -263,7 +282,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prev,PWSTR cmd,int sw)
     MSG msg;
     HANDLE dev=INVALID_HANDLE_VALUE;
     ULONGLONG next=0;
-    unsigned retry=0,ready=0,seq=0;
+    unsigned retry=0,ready=0,seq=0,shell=0;
     DeleteFileW(logpath);
     note("starting",GT_ABI,0);
     while (1) {
@@ -272,31 +291,42 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prev,PWSTR cmd,int sw)
             DispatchMessageW(&msg);
         }
         ULONGLONG now=GetTickCount64();
-        if (now>=next) {display(ready);next=now+750;}
+        if (now>=next) {
+            display(ready);next=now+750;
+            // Explorer may take longer than the first calibration timeout.
+            if (!shell && FindWindowW(L"Shell_TrayWnd",NULL)) {
+                shell=1;
+                if (ready && unsaved && !active && !pressed && !phase) calibrate();
+                if (!ready) retry=0;
+            }
+        }
         if (hide_at && now>=hide_at) {hide_at=0;ShowWindow(toast,SW_HIDE);if(cal){cal=0;ignore=1;}}
         if (dev==INVALID_HANDLE_VALUE) {
             dev=connect();
             if (dev==INVALID_HANDLE_VALUE) {
-                if (++retry==12) {note("no-interface",GetLastError(),0);show(L"未检测到 K60 触控驱动",8000);}
-                if (retry>=120) break;
+                if (++retry==12) missing(GetLastError());
+                if (retry>=(shell?120u:1800u)) break;
                 Sleep(500);continue;
             }
         }
         DWORD bytes=0;
         if (!DeviceIoControl(dev,GT_READ,NULL,0,&f,sizeof(f),&bytes,NULL) ||
             bytes!=sizeof(f) || f.abi!=GT_ABI || f.mask>=1u<<GT_N) {
-            cancel();CloseHandle(dev);dev=INVALID_HANDLE_VALUE;ready=0;
-            note("read-error",GetLastError(),0);Sleep(500);continue;
+            DWORD error=GetLastError();
+            cancel();cal=0;CloseHandle(dev);dev=INVALID_HANDLE_VALUE;ready=0;
+            if (++retry==1) {note("read-error",error,0);show(L"触控数据读取失败",12000);}
+            if (retry>=(shell?120u:1800u)) break;
+            Sleep(500);continue;
         }
         if (f.state!=GT_READY) {
-            cancel();ready=0;
-            if (++retry==1 || retry%20==0) {
+            cancel();cal=0;ready=0;
+            if (++retry==1 || (shell && retry%20==0)) {
                 WCHAR s[64];
                 note("controller",f.state,f.supply);
                 swprintf(s,64,L"触控未就绪  %u / %u",f.state,f.supply);
                 show(s,6000);
             }
-            if (retry>=120) break;
+            if (retry>=(shell?120u:1800u)) break;
             Sleep(500);continue;
         }
         if (!ready) {

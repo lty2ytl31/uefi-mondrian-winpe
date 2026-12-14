@@ -57,6 +57,8 @@ def main():
     orig='/K60Persist/Prepare.cmd'
     act='/K60Persist/K60Touch.exe'
     gpu='/K60GPU/K60-Screen-ARM64.exe'
+    link='/Users/Default/Desktop/K60-Screen.cmd'
+    launch=b'@echo off\r\nstart "" "%SystemDrive%\\K60GPU\\K60-Screen-ARM64.exe"\r\n'
     startup=b'if exist "%P%\\K60Touch.exe" start "" "%P%\\K60Touch.exe"\r\n'
     exe=(args.kit/'K60Touch.exe').read_bytes()
     ui=args.screen.read_bytes()
@@ -64,14 +66,18 @@ def main():
     if args.finish_copy:
         require(b'K60Touch' not in data and data.endswith(b'exit /b 0\r\n') and
                 b'K60State.exe" watch' in data and 'K60Touch.exe' not in ls('/K60Persist')
-                and 'K60-Screen-ARM64.exe' not in ls('/K60GPU'),'already prepared or foreign volume')
+                and 'K60-Screen-ARM64.exe' not in ls('/K60GPU') and
+                'K60-Screen.cmd' not in ls('/Users/Default/Desktop'),'already prepared or foreign volume')
         install(act,exe)
         install(gpu,ui)
+        install(link,launch)
         install(orig,data[:-11]+startup+b'exit /b 0\r\n')
         data=read(orig)
     require(data.count(startup)==1 and b'K60State.exe" watch\r\n'+startup+b'exit /b 0\r\n' in data,
             'startup chain')
     require(read(act)==exe and read(gpu)==ui,'apps')
+    require(read(link)==launch,'screen launcher')
+    print('PASS desktop shortcut opens the ARM64 screen test')
     require(not set(ls('/K60Persist'))&{'Touch.ini','Touch.log','Check.exe'},'dirty calibration')
     for path in (act,gpu,repo+'K60Touch.sys'):
         data=read(path)
