@@ -63,13 +63,13 @@ def member(name,digest):
         attr("2.1.4",seq(kind,seq(SHA256,octets(digest))))])
     return seq(octets(digest),der(0x31,*attrs))
 
-def create(src):
-    inf = (src/"K60A730.inf").read_bytes()
-    syshash = authenticode((src/"K60A730.sys").read_bytes())
-    names = {"K60A730.inf":sha256(inf).digest(),"K60A730.sys":syshash}
+def create(src, stem="K60A730", hwid=r"acpi\k60g0730"):
+    inf = (src/(stem+".inf")).read_bytes()
+    syshash = authenticode((src/(stem+".sys")).read_bytes())
+    names = {stem+".inf":sha256(inf).digest(),stem+".sys":syshash}
     entries = [member(k,v) for k,v in sorted(names.items(),key=lambda kv:kv[1])]
     extensions = [seq(oid(MS+"12.2.1"),octets(name_value(k,v))) for k,v in
-                  [("OS","_v100_ARM64_RS3"),("HWID1",r"acpi\k60g0730")]]
+                  [("OS","_v100_ARM64_RS3"),("HWID1",hwid)]]
     ctl = seq(seq(oid(MS+"12.1.1")),octets(uuid.uuid4().bytes_le),
               core.UTCTime(datetime.now(timezone.utc)).dump(),
               seq(oid(MS+"12.1.3"),core.Null().dump()),seq(*entries),
