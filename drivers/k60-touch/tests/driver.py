@@ -109,15 +109,17 @@ class Model:
         elif k==305: v=RES+32*c
         elif k=='RtlCompareMemory': v=c if u.mem_read(a,c)==u.mem_read(b,c) else 0
         elif k=='MmMapIoSpaceEx':
+            assert self.case not in ('absent','invalid','checksum','duplicate')
             assert c==0x204 and a in [GPIO,AVDD,RSC]
             if self.case!='map' or a!=RSC:
                 self.mapped.append(a);v=a
         elif k=='MmUnmapIoSpace': self.mapped.remove(a)
         elif k=='ExEnumerateSystemFirmwareTables':
             assert a==0x41435049
-            names=b'OEM8'*(2 if self.case=='duplicate' else 1)
+            names=b'FACP' if self.case=='absent' else b'OEM8'*(2 if self.case=='duplicate' else 1)
             u.mem_write(b,names);self.set(d,len(names))
         elif k=='ExGetSystemFirmwareTable':
+            assert self.case not in ('absent','duplicate')
             assert b==0x384d454f
             data=bytearray(pack('<4sIBB6s8sI4sII8s',b'OEM8',48,1,0,b'QCOMM ',b'K60TS001',
                                 1,b'K60T',1,RAIL+int(self.case=='invalid'),b'ldoc2'))
@@ -211,7 +213,10 @@ class Model:
         assert not self.call('TouchEnter',123,0)
         f=self.poll(b'')
         assert f[0]==0x99160001
-        if self.case in ('ok','v3','live'):
+        if self.case in ('absent','invalid','checksum','duplicate'):
+            assert not self.mapped and not self.votes and not self.sent
+            assert f[1]==2 and f[3]==0 and f[5]==0
+        elif self.case in ('ok','v3','live'):
             assert f[1]==8 and self.sent==[144,145] and bool(self.votes)==(self.case!='live')
             for n in range(1,11):
                 pts=[(i,i*1599,i*3555) for i in range(n)]
@@ -235,8 +240,8 @@ class Model:
         assert not self.call('TouchRelease',123,1) and not self.mapped
         for i in range(6): assert self.get(GPIO+i*4096)==(12 if not i and self.case=='mux' else 0)
 
-cases='id mismatch shared map mux invalid checksum duplicate busy irq stale foreign bad-list alias cmd live ok v3'
+cases='id mismatch shared map mux absent invalid checksum duplicate busy irq stale foreign bad-list alias cmd live ok v3'
 for case in cases.split():
     Model(case).check()
     print('PASS',case,flush=True)
-print('ARM64 signed SYS: 18 simulated cases. No phone or physical SPI traffic.')
+print('ARM64 signed SYS:',len(cases.split()),'simulated cases. No phone or physical SPI traffic.')

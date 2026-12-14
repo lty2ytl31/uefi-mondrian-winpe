@@ -13,7 +13,7 @@ typedef struct {
     ULONG cfg[NPINS], latch[NPINS];
     struct gt gt;
     struct gt_bus bus;
-    ULONG poll,bad,reset_count;
+    ULONG poll,bad,reset_count,rail;
     ULONGLONG last;
     BOOLEAN saved,uncertain;
 } PANEL;
@@ -126,6 +126,7 @@ static ULONG rail_address(void)
 }
 static void unmap(PANEL *p)
 {
+    p->rail=0;
     for (unsigned i=0;i<3;i++) {
         if (p->win[i]) MmUnmapIoSpace((PVOID)p->win[i],sizes[i]);
         p->win[i]=NULL;
@@ -150,6 +151,11 @@ NTSTATUS TouchPrepare(WDFDEVICE dev,WDFCMRESLIST raw,WDFCMRESLIST translated)
             t->u.Memory.Length==sizes[j]) seen|=1u<<j;
     }
     if (seen!=7) return STATUS_DEVICE_CONFIGURATION_ERROR;
+    // An SSDT alone cannot attest that the target MMIO actually exists.
+    // Without the K60 command DB handoff even a GPIO read can abort the CPU.
+    // Keep the status interface alive and do not map or probe any aperture.
+    p->rail=rail_address();
+    if (!p->rail) return STATUS_SUCCESS;
     for (unsigned i=0;i<3;i++) {
         PHYSICAL_ADDRESS a;
         a.QuadPart=bases[i];
@@ -179,12 +185,12 @@ NTSTATUS TouchEnter(WDFDEVICE dev,WDF_POWER_DEVICE_STATE previous)
 {
     (void)previous;
     PANEL *p=Panel(dev);
-    if (!p->win[2] || p->saved) return STATUS_INVALID_DEVICE_STATE;
+    if (p->saved || (p->rail && !p->win[2])) return STATUS_INVALID_DEVICE_STATE;
     p->bus=(struct gt_bus){p,transfer,sleep_ms};
     p->reset_count=p->bad=p->poll=0;
     p->last=0;
     p->gt.f=(struct gt_frame){.abi=GT_ABI,.state=GT_RAIL};
-    if (p->uncertain) return STATUS_SUCCESS;
+    if (!p->rail || p->uncertain) return STATUS_SUCCESS;
     p->gt.f.state=GT_PINS;
     if (!pins(p)) goto failed;
     // Prefer already powered, identified silicon. No rail writes on this path.
@@ -192,10 +198,8 @@ NTSTATUS TouchEnter(WDFDEVICE dev,WDF_POWER_DEVICE_STATE previous)
         p->gt.f.supply=1;
     } else {
         p->gt.f.state=GT_RAIL;
-        unsigned addr=rail_address();
-        if (!addr) goto failed;
         const struct gt_rsc r={p,read_rsc,write_rsc,wait_tcs};
-        int v=gt_vote(&r,addr);
+        int v=gt_vote(&r,p->rail);
         if (v<=0) {p->uncertain=v<0; p->gt.f.supply=v<0?4:3; goto failed;}
         p->gt.f.supply=2;
         sleep_ms(NULL,3);
