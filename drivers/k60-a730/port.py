@@ -51,7 +51,7 @@ if not (mesa / ".wddm").exists():
     shutil.copytree(overlay / "overlay/src/freedreno/drm/wddm", wddm, dirs_exist_ok=True)
     subprocess.run([sys.executable, overlay / "apply_turnip_27.py", mesa], check=True)
     (mesa / ".wddm").touch()
-for filename in ("adapter.h", "query.inc"):
+for filename in ("adapter.h", "query.inc", "sync_wire.h", "binary.inc"):
     shutil.copy2(here / filename, wddm)
 
 # Restrict the WDDM transport to the negotiated K60 command channel.
@@ -107,6 +107,15 @@ splice("   int ret = esc(fd, TOPAZGPU_NR_GET_CAP, &req, sizeof(req));\n",
        "   if (ret == 0 && (req.capability != capability ||\n"
        "       ((capability == DRM_CAP_SYNCOBJ || capability == DRM_CAP_SYNCOBJ_TIMELINE) &&\n"
        "        req.value > 1))) ret = -EIO;\n")
+# The stock array ioctls contain raw user addresses. Replace the binary
+# operations with the bounded, device-local wire format. No FD sharing.
+text = fd.read_text()
+if '#include "binary.inc"' not in text:
+    a = text.index("int\ndrmSyncobjCreate(")
+    b = text.index("int\ndrmSyncobjHandleToFD(", a)
+    c = text.index("int\ndrmSyncobjWait(", b)
+    d = text.index("int\ndrmSyncobjTimelineSignal(", c)
+    fd.write_text(text[:a] + '#include "binary.inc"\n\n' + text[b:c] + text[d:])
 edit(fd, "wddm://adreno740", "wddm://adreno730", 2)
 edit(fd, "qcom,adreno-740.0", "qcom,adreno-730.2")
 vk = mesa / "src/freedreno/vulkan"
