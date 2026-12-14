@@ -190,15 +190,19 @@ class Model:
         # Fill each pointer-sized member so this is independent of member offsets.
         ptr = '<Q' if self.arm else '<I'
         width = 8 if self.arm else 4
-        obj,common,self.device,table = (DATA+i*4096 for i in range(1,5))
-        for source,target in ((obj,common),(common,self.device),(self.device,table)):
-            self.u.mem_write(source,pack(ptr,target)*(4096//width))
+        common,self.device,table = (DATA+i*4096 for i in range(1,4))
+        self.u.mem_write(common,pack(ptr,self.device)*(4096//width))
+        self.u.mem_write(self.device,pack(ptr,table))
         # d3d9.h IDirect3DDevice9 slots for Get/SetTextureStageState and
         # Get/SetSamplerState. Leave all other calls unmapped.
         for slot in range(66,70):
             self.u.mem_write(table+width*slot,pack(ptr,self.stub('device:'+str(slot))))
         count = 0
         for version in (6,7):
+            # D3D6 updates m_alphaOpSet in its own object. A D3D7 instance
+            # has a different layout and must not reuse the modified storage.
+            obj = DATA+version*4096
+            self.u.mem_write(obj,pack(ptr,common)*(4096//width))
             for action in ('Get','Set'):
                 key = f'D3D{version}Device20{action}TextureStageState'
                 matches = [l for l in symbols.splitlines() if ' T ' in l and key in l]
