@@ -11,6 +11,7 @@ from test_driver import Device, X0, IOCTL, OUTPUT, j
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'))
 from first import Model, SEQ, ZAP, STATE, HIGH, CORE, CC, PDC, MMU, BLOBS
+import r2d
 
 RSC, GCC, TOKEN = 100<<20, 0x6000000, 0x7e57
 A, B, IRQ = RSC+0x14e0, RSC+0x1780, RSC+0xd04
@@ -22,11 +23,14 @@ BEFORE = {'revision','denied','revoked','bad-rsc','no-pas','bad-reserved','model
           'map','oom','alias','slots','invalid-seq','bad-gcc','changed-oem7'}
 RAILS = {'bad-address':2,'cap':2,'pll':3,'alpha':3,'version':4,'capacity':4,
          'busy':5,'armed':5,'irq-owned':5,'overlap':6,'stale':8,'lost':1,
-         'partial':8,'ahb':8,'clock-back':9,'unlock':3,'bus-off':7}
+         'partial':8,'ahb':8,'ahb-auto':8,'clock-back':9,'unlock':3,'bus-off':7,'pll-open':3}
 CORE_FAIL = {'gx-running':5,'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
              'smmu-fault':8,'no-fence':10,'no-write':15,'bad-ack':12,'foreign':6,
              'prior-wdog':8,'cm3-irq':8,'ahb-irq':8,'gx-drop':8,'link-drop':8,
-             'fence-irq':8,'late-wdog':8}
+             'fence-irq':8,'late-wdog':8,'pll-drop':8,'ahb-drop':8,
+             'no-blit':18,'partial-image':18,'pixel':18,'old-tag':14,'hdr':17,'tail':17,
+             'padding':17,'early-image':14,'image-timeout':10,'image-stale':14,
+             'image-rptr':14,'image-gx':8,'image-smmu':8,'image-cp':8}
 
 
 class Power(Device):
@@ -47,10 +51,10 @@ class Power(Device):
         self.stride = 24 if case=='v3' else 20
         self.idle = self.wait+8
         self.vote = (3 if case=='floor' else 2,2)
-        m.set(GCC,0 if case=='pll' else 1<<31)
+        m.set(GCC,{'pll':0,'pll-open':0xffffffff}.get(case,1<<31))
         m.set(GCC+16,31)
         m.set(GCC+20,0x4001 if case=='alpha' else 0x4000)
-        m.set(GCC+0x81004,{'ahb':1<<31,'bus-off':0xffffffff}.get(case,0))
+        m.set(GCC+0x81004,{'ahb':1<<31,'ahb-auto':0x80000002,'bus-off':0xffffffff}.get(case,0))
         m.set(RSC,{'v3':0x30000,'version':0x20600}.get(case,0x20700))
         m.set(RSC+12,(16<<27) | ((7 if case=='capacity' else 8)<<12))
         m.set(self.idle,int(case!='busy'))
@@ -75,6 +79,9 @@ class Power(Device):
         assert not self.lost and len(self.maps)==5 and len(self.gpu.alloc)==12
         self.writes.append((at,val))
         m = self.gpu
+        if at==CORE+4*0x807 and val==23 and self.mode=='pll-drop': m.set(GCC,0)
+        if at==CORE+4*0x807 and val==r2d.END and self.mode=='ahb-drop':
+            m.set(GCC+0x81004,0x80000003)
         if RSC <= at < RSC+0x10000:
             assert not self.ready and size==4
             if at == IRQ+4:
@@ -256,8 +263,8 @@ class Power(Device):
         assert status[2:5]==(0,7,3) and status[8:10]==(0,1)
         assert fence==(mode in GOOD) and bool(code)==(not fence)
         if mode in GOOD:
-            assert state==6 and step==11 and not rail and writes and phase==14 and not fault
-            assert accepted==5 and engine and m.hfi==[4,3,14,30,10] and m.doorbells==[10,12,23]
+            assert state==6 and step==11 and not rail and writes and phase==16 and not fault
+            assert accepted==5 and engine and m.hfi==[4,3,14,30,10] and m.doorbells==r2d.BELLS
             assert not m.hold and self.scm==3 and self.published==2 and self.hashes==12
             assert len(m.alloc)==12 and not m.freed and self.events==['query','acquire']
             assert m.word(self.idle)==1 and m.word(IRQ)==0 and not m.word(self.wait+12)
@@ -268,27 +275,50 @@ class Power(Device):
         elif mode in RAILS:
             assert state==5 and rail==RAILS[mode] and not phase and not engine
             assert not m.smmu and not m.hfi and not self.scm
-            assert bool(writes)==(mode in ('lost','stale','partial','ahb','clock-back','unlock','bus-off'))
+            assert bool(writes)==(mode in ('lost','stale','partial','ahb','ahb-auto','clock-back','unlock','bus-off'))
             if mode in ('lost','stale','partial'):
                 assert self.triggered and not self.ready
             assert all(at>=GCC for at,_ in self.writes)
         else:
-            assert state==5 and step==11 and writes and not rail and fault==CORE_FAIL[mode]
+            assert state==5 and step==11 and writes and fault==CORE_FAIL[mode]
+            assert rail==(3 if mode in ('pll-drop','ahb-drop') else 0)
             if mode=='prior-wdog':
                 assert not m.smmu
             if mode in ('prior-wdog','ahb-irq','cm3-irq'):
                 assert not self.scm and not m.doorbells
             if mode in ('gx-drop','link-drop'):
                 assert not self.scm and m.doorbells==[10]
-            if mode in ('fence-irq','late-wdog'):
+            if mode in ('fence-irq','early-image','pll-drop'):
                 assert self.scm==3 and m.doorbells==[10,12,23] and not fence
+            if phase>=14 and mode!='early-image':
+                assert self.scm==3 and m.doorbells==r2d.BELLS and not fence
+        count=len(self.writes)
+        self.call('K60Request',10,11,r2d.FRAME_BYTES,0,IOCTL+4)
+        if mode in GOOD:
+            assert self.reply==(0,r2d.FRAME_BYTES)
+            frame=bytes(self.u.mem_read(OUTPUT,r2d.FRAME_BYTES))
+            r2d.validate(frame,m.pixels,SEQ)
+            if mode=='ok':
+                (j/'checks/initialized.frame').write_bytes(frame)
+                (j/'checks/initialized.pm4').write_bytes(m.packets)
+            # Prove that the readback no longer aliases DMA storage.
+            self.u.mem_write(m.alloc[8][0]+256,b'xxxx')
+            self.call('K60Request',10,11,r2d.FRAME_BYTES,0,IOCTL+4)
+            assert self.reply==(0,r2d.FRAME_BYTES) and self.u.mem_read(OUTPUT,len(frame))==frame
+        else:
+            assert self.reply==(0xc00000a3,0)
+        assert len(self.writes)==count
         if mode in ('ok','stale'):
             (j/'checks'/('initialized.status' if mode=='ok' else 'failed.status')).write_bytes(wire)
         if mode=='removal':
             self.lost=True
+            self.call('K60Request',10,11,r2d.FRAME_BYTES,0,IOCTL+4)
+            assert self.reply==(0xc00000a3,0)
             self.call('K60Request',10,11,80,0,IOCTL)
             assert self.reply==(0xc00000a3,0)
         rc=self.call('K60D0Exit',123,3)
+        self.call('K60Request',10,11,r2d.FRAME_BYTES,0,IOCTL+4)
+        assert self.reply==(0xc00000a3,0)
         if mode in ('drain','reset'):
             assert rc&0x80000000 and self.maps and not m.freed
             assert self.call('K60D0Entry',123,0)==0xc0000184

@@ -71,7 +71,8 @@ int k60_pll_locked(const struct k60_access *io)
         !io->read(io->cookie,K60_GCC,0x14,&alpha) ||
         !io->read(io->cookie,K60_GCC,0,&b) || !(b & 0x80000000)) return 0;
     // 19.2 MHz TCXO, GPLL0 = 600 MHz. Do not retune this shared PLL.
-    return (l & 0xffff)==31 && (alpha & 0xffff)==0x4000;
+    return a!=UINT32_MAX && b!=UINT32_MAX &&
+           (l & 0xffff)==31 && (alpha & 0xffff)==0x4000;
 }
 
 static int layout(struct seq *s)
@@ -168,6 +169,19 @@ static int transaction(struct seq *s)
         wr(s,ACTIVE+s->enable,0) && poll(s,ACTIVE+s->enable,UINT32_MAX,0) &&
         wr(s,ACTIVE+s->wait,0) && clear(s);
 }
+static int cfg_running(uint32_t v)
+{
+    // An enabled branch in hardware-control mode can still be halted.
+    return (v&1) && !(v&0x80000000u);
+}
+int k60_supply_live(const struct k60_access *io)
+{
+    uint32_t before,after;
+    return io && io->live && io->read && io->live(io->cookie) &&
+        io->read(io->cookie,K60_GCC,CFG_AHB,&before) && cfg_running(before) &&
+        k60_pll_locked(io) && io->live(io->cookie) &&
+        io->read(io->cookie,K60_GCC,CFG_AHB,&after) && cfg_running(after);
+}
 static int cfg_ahb(struct seq *s)
 {
     const struct k60_access *io=s->io;
@@ -185,7 +199,7 @@ static int cfg_ahb(struct seq *s)
         if (!valid(s) || !io->read(io->cookie,K60_GCC,CFG_AHB,&v)) return fail(s,RAIL_IO);
         s->p->cfg=v;
         if (v==UINT32_MAX) return fail(s,RAIL_IO);
-        if ((v&1) && ((v&2) || !(v&0x80000000) || (v>>28)==2)) return 1;
+        if (cfg_running(v)) return 1;
         if (!delay(s,1)) return 0;
     }
     return fail(s,RAIL_TIMEOUT);
@@ -205,7 +219,7 @@ enum k60_power_error k60_power_on(struct k60_power *p,const struct k60_access *i
     if (!layout(&s) || !transaction(&s)) return p->fault;
     p->step=RAIL_AHB;
     if (!cfg_ahb(&s)) return p->fault;
-    if (!k60_pll_locked(io)) return p->fault=RAIL_PARENT;
+    if (!k60_supply_live(io)) return p->fault=RAIL_PARENT;
     p->step=RAIL_READY;
     return RAIL_OK;
 }

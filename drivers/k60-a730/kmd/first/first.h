@@ -2,6 +2,7 @@
 #ifndef K60_FIRST_H
 #define K60_FIRST_H
 #include "../power.h"
+#include "../../render/frame.h"
 
 // Fixed, kernel-only diagnostic. No escape, user submission or display handoff.
 // Caller serializes the entire cold attempt and keeps all buffers pinned until
@@ -40,12 +41,12 @@ struct a730_io {
 };
 enum a730_phase {
     NEW, INPUT, POWER, DMA, CM3, HFI_LINK, VOTES, HOLD, GX, CONFIG,
-    ME_INIT, ZAP, SWITCH_MODE, WRITE_FENCE, COMPLETE
+    ME_INIT, ZAP, SWITCH_MODE, WRITE_FENCE, OFFSCREEN, READBACK, COMPLETE
 };
 enum a730_failure {
     PASS, BAD_INPUT, BAD_DB, NO_LEASE, CLOCK_FAIL, BUSY, DMA_FAIL,
     MMIO_FAIL, HW_FAULT, TIME_FAIL, TIMEOUT, IMAGE_FAIL, HFI_FAIL,
-    ZAP_FAIL, STALE, BAD_RESULT, REUSED
+    ZAP_FAIL, STALE, BAD_RESULT, REUSED, FRAME_GUARD, FRAME_COLOR
 };
 struct a730_attempt {
     enum a730_phase phase;
@@ -54,6 +55,7 @@ struct a730_attempt {
     uint32_t wptr, rptr, scratch, fence, tag, seq;
     uint64_t last_us;
     struct a730_boot boot;
+    struct k60_frame frame;   // snapshot copied while both DMA contexts are held
 };
 // Entry for a trusted adapter only, after A730Firmware has checked every blob.
 // This internal engine never sets a730_state.ready or advertises a WDDM device.

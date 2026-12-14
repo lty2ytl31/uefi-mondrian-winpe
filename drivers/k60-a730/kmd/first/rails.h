@@ -36,3 +36,4 @@ int k60_plan_votes(const uint8_t *,size_t,const struct k60_limit *,struct k60_vo
 enum k60_power_error k60_power_on(struct k60_power *,const struct k60_access *,
     const struct k60_limit *,const uint8_t *,size_t);
 int k60_pll_locked(const struct k60_access *);
+int k60_supply_live(const struct k60_access *);

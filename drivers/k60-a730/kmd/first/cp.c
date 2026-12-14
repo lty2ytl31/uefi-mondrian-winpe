@@ -99,7 +99,7 @@ static uint32_t type7(uint32_t op, uint32_t n)
     return 0x70000000 | (op << 16) | (odd(op) << 23) | n | (odd(n) << 15);
 }
 
-// One cold, empty 32 KiB ring, three fixed packets groups, no wrap or reuse.
+// One cold, empty 32 KiB ring, three boot groups plus the fixed R2D probe.
 // Wait for an unambiguous write pointer and RPTR plus idle before advancing.
 static int submit(struct engine *e, const uint32_t *v, uint32_t n, int final)
 {
@@ -139,6 +139,8 @@ static int submit(struct engine *e, const uint32_t *v, uint32_t n, int final)
     return stop(e,TIMEOUT);
 }
 
+#include "offscreen.inc"
+
 int a730_first_cp(struct engine *e)
 {
     struct a730_attempt *a = e->a;
@@ -160,5 +162,5 @@ int a730_first_cp(struct engine *e)
         0x40000001 | (reg<<8) | (odd(reg)<<27),a->seq,
         type7(0x46,4),0x88000031,a730_layout[SHADOW].va+4,0,a->seq
     };
-    return submit(e,probe,LENGTH(probe),1);
+    return submit(e,probe,LENGTH(probe),1) && offscreen(e);
 }

@@ -131,7 +131,7 @@ class Device:
         elif name == 265:
             self.reply = (c & 0xffffffff,d)
         elif name == 270:
-            assert c == 80
+            assert c in (80,2336)
             u.mem_write(d,pack('<Q',OUTPUT))
         elif name == 304:
             ret = self.count
@@ -200,14 +200,16 @@ class Device:
             data = bytes(self.u.mem_read(OUTPUT,80))
             fields = unpack('<20I',data)
             resources = (0x5f8,3,1) if mode == 'installed' else (0,7,3)
-            assert fields[:8] == (0x07300002,0x07030002,*resources,0x1730158,0x40000007,208896), fields
+            assert fields[:8] == (0x07300003,0x07030002,*resources,0x1730158,0x40000007,208896), fields
             assert (fields[8]==0) == (fields[9]==1) == (mode not in ('installed','duplicate','bad-table'))
             assert fields[10] == {'candidate':3,'duplicate':2,'bad-table':2}.get(mode,1), fields
             assert fields[11] and not any(fields[12:]) and len(self.alloc)==1
             if mode in ('installed','candidate'):
                 print(mode,'missing',hex(fields[2]),'staged',fields[7],'HFI plan',fields[9])
                 (j/'checks'/(mode+'.status')).write_bytes(data)
-            for args in [(40,0,IOCTL),(80,4,IOCTL),(80,0,IOCTL+4)]:
+            self.call('K60Request',10,11,2336,0,IOCTL+4)
+            assert self.reply == (0xc00000a3,0)
+            for args in [(40,0,IOCTL),(80,4,IOCTL),(80,0,IOCTL+4),(2336,4,IOCTL+4)]:
                 self.call('K60Request',10,11,*args)
                 assert self.reply == (0xc0000010,0)
             assert not self.call('K60D0Exit',123,3)

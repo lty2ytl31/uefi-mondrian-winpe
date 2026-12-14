@@ -15,7 +15,7 @@ BEGIN
     LTEXT "Adreno 730    /    平台初始化驱动", -1, 46, 10, 280, 14
     LTEXT "Redmi K60     ·     Windows PE ARM64     ·     开发版 0.2", -1, 46, 26, 284, 13
     CONTROL "", -1, "Static", SS_ETCHEDHORZ, 14, 45, 312, 1
-    LTEXT "仅安装到本次 PE。板级服务授权后会尝试上电和初始化 GPU。暂无图形加速。", -1, 14, 54, 312, 27
+    LTEXT "仅本次 PE 有效。取得板级授权后会尝试上电并回读离屏测试图。暂无图形加速。", -1, 14, 54, 312, 27
     LTEXT "使用本地测试签名。安装器不会修改证书信任或启动设置。", -1, 14, 83, 312, 23
     DEFPUSHBUTTON "安装并检查(&I)", INSTALL_BUTTON, 14, 108, 130, 23
     PUSHBUTTON "关闭", IDCANCEL, 259, 108, 67, 23
@@ -24,8 +24,8 @@ BEGIN
 END
 
 1 VERSIONINFO
- FILEVERSION 0,2,0,0
- PRODUCTVERSION 0,2,0,0
+ FILEVERSION 0,3,0,0
+ PRODUCTVERSION 0,3,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -34,10 +34,10 @@ BEGIN
         BLOCK "080404B0"
         BEGIN
             VALUE "FileDescription", "Adreno 730 平台初始化驱动安装器\0"
-            VALUE "FileVersion", "0.2.0.0\0"
+            VALUE "FileVersion", "0.3.0.0\0"
             VALUE "OriginalFilename", "K60-Adreno730-PE-Setup-ARM64.exe\0"
             VALUE "ProductName", "K60 Windows PE 开发版\0"
-            VALUE "ProductVersion", "0.2.0.0\0"
+            VALUE "ProductVersion", "0.3.0.0\0"
         END
     END
     BLOCK "VarFileInfo"
