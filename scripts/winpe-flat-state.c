@@ -25,16 +25,16 @@ static const WCHAR *const skip[] = {
     L"Setup",L"WOW6432Node",L"Windows",L"Intel"
 };
 static HANDLE lock;
-static DWORD errors, done;
+static DWORD errors, done, protected_keys;
 static void report(const WCHAR *what, DWORD code)
 {
     FILE *f = _wfopen(L"status.log", L"ab");
     if (f) {
         SYSTEMTIME t;
         GetSystemTime(&t);
-        fprintf(f,"%04u-%02u-%02u %02u:%02u:%02uZ %ls rc=%lu groups=%lu errors=%lu\r\n",
+        fprintf(f,"%04u-%02u-%02u %02u:%02u:%02uZ %ls rc=%lu groups=%lu errors=%lu protected=%lu\r\n",
             t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,what,
-            (unsigned long)code,(unsigned long)done,(unsigned long)errors);
+            (unsigned long)code,(unsigned long)done,(unsigned long)errors,(unsigned long)protected_keys);
         fclose(f);
     }
 }
@@ -121,7 +121,7 @@ static LONG overlay(HKEY from,HKEY to,unsigned depth)
         if (e) return e;
         if (!len || wcschr(sub,L'\\') || !_wcsicmp(sub,L"SessionInfo")) continue;
         HKEY src=NULL,dst=NULL;
-        e=RegOpenKeyExW(from,sub,REG_OPTION_OPEN_LINK,KEY_READ,&src);
+        e=RegOpenKeyExW(from,sub,REG_OPTION_OPEN_LINK,KEY_QUERY_VALUE|KEY_ENUMERATE_SUB_KEYS,&src);
         DWORD link=0;
         if (!e && RegQueryValueExW(src,L"SymbolicLinkValue",NULL,&link,NULL,NULL)==0 &&
             link==REG_LINK) { RegCloseKey(src);continue; }
@@ -132,6 +132,9 @@ static LONG overlay(HKEY from,HKEY to,unsigned depth)
         if (!e) e=overlay(src,dst,depth+1);
         if (dst) RegCloseKey(dst);
         if (src) RegCloseKey(src);
+        // Some shell subkeys reject even SYSTEM. Respect the denial only
+        // for this subkey, and count omissions in the checkpoint log.
+        if (e==ERROR_ACCESS_DENIED) { ++protected_keys;continue; }
         if (!first && e) first=e;
     }
 }
@@ -162,6 +165,7 @@ static LONG snapshot(HKEY src,const WCHAR *tmp,const WCHAR *path,const WCHAR *ol
     LONG e=RegLoadAppKeyW(tmp,&out,KEY_ALL_ACCESS,REG_PROCESS_APPKEY,0);
     if (e) return e;
     e=overlay(src,out,0);
+    if (e) report(L"copy-to-new-hive",e);
     if (!e) e=RegFlushKey(out);
     RegCloseKey(out);
     if (e) return e;
@@ -196,6 +200,7 @@ static void group(HKEY root, const WCHAR *key, WCHAR prefix, BOOL restore)
         if (!e) e=RegCreateKeyExW(root,key,0,NULL,0,
             KEY_SET_VALUE|KEY_CREATE_SUB_KEY|KEY_QUERY_VALUE,NULL,&dst,NULL);
         if (!e) e=overlay(src,dst,0);
+        if (e) report(L"restore-tree",e);
     } else {
         e=RegOpenKeyExW(root,key,0,KEY_READ,&src);
         if (e==ERROR_FILE_NOT_FOUND) return;
@@ -212,7 +217,7 @@ static int checkpoint(BOOL restore)
 {
     DWORD wait=WaitForSingleObject(lock,30000);
     if (wait!=WAIT_OBJECT_0 && wait!=WAIT_ABANDONED) return 3;
-    done=errors=0;
+    done=errors=protected_keys=0;
     for (size_t i=0;i<ARRAYSIZE(users);i++) group(HKEY_CURRENT_USER,users[i],L'u',restore);
     for (unsigned b=0;b<2;b++) {
         HKEY key;
