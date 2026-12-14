@@ -15,7 +15,7 @@ import r2d
 
 RSC, GCC, TOKEN = 100<<20, 0x6000000, 0x7e57
 A, B, IRQ = RSC+0x14e0, RSC+0x1780, RSC+0xd04
-GUID = UUID('c10b384e-82ef-4019-9180-79d573361022').bytes_le
+GUID = UUID('c10b384e-82ef-4019-9180-79d573361023').bytes_le
 MAPS = [(CORE,0x40000),(CORE+0x68000,0x37000),(CORE+0x50000,0x10000),
         (PDC,0x10000),(MMU,0x40000)]
 GOOD = {'ok','v3','floor','drain','reset','removal','irq-only'}
@@ -24,7 +24,7 @@ BEFORE = {'revision','denied','revoked','bad-rsc','no-pas','bad-reserved','model
 RAILS = {'bad-address':2,'cap':2,'pll':3,'alpha':3,'version':4,'capacity':4,
          'busy':5,'armed':5,'irq-owned':5,'overlap':6,'stale':8,'lost':1,
          'partial':8,'ahb':8,'ahb-auto':8,'clock-back':9,'unlock':3,'bus-off':7,'pll-open':3}
-CORE_FAIL = {'gx-running':5,'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
+CORE_FAIL = {'probe':6,'gx-running':5,'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
              'smmu-fault':8,'no-fence':10,'no-write':15,'bad-ack':12,'foreign':6,
              'prior-wdog':8,'cm3-irq':8,'ahb-irq':8,'gx-drop':8,'link-drop':8,
              'fence-irq':8,'late-wdog':8,'pll-drop':8,'ahb-drop':8,
@@ -158,8 +158,13 @@ class Power(Device):
         a,b,c,d,e,f,g = [u.reg_read(X0+i) for i in range(7)]
         ret = 0
         if name == 131:
-            assert a==42 and b==123 and u.mem_read(c,16)==GUID and e==72 and f==2 and not g
-            self.query(d)
+            assert a==42 and b==123 and e==72 and f==2 and not g
+            guid=bytes(u.mem_read(c,16))
+            if case=='probe' and guid==GUID:
+                ret=0xc00000bb
+            else:
+                assert guid==(GUID[:-1]+bytes([36]) if case=='probe' else GUID)
+                self.query(d)
         elif name == 'ExGetSystemFirmwareTable' and case=='changed-oem7' and self.events:
             super().fn(u,pc,sz,ctx)
             # A different valid DB version with updated payload CRC and ACPI sum.
@@ -283,6 +288,8 @@ class Power(Device):
         else:
             assert state==5 and step==11 and writes and fault==CORE_FAIL[mode]
             assert rail==(3 if mode in ('pll-drop','ahb-drop') else 0)
+            if mode=='probe':
+                assert phase==3 and not m.smmu and not self.scm and not m.doorbells
             if mode=='prior-wdog':
                 assert not m.smmu
             if mode in ('prior-wdog','ahb-irq','cm3-irq'):

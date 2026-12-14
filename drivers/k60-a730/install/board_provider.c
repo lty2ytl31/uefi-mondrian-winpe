@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// SM8475 (Redmi K60 mondrian) KMDF LowerFilter board service provider for K60_BOARD_V2.
+// SM8475 (Redmi K60 mondrian) KMDF LowerFilter board service provider for K60_CX_PROBE.
 // Gates all MMIO mappings and leases on a valid ACPI OEM7 handoff from UEFI.
 #include "owner.h"
 #include "../kmd/first/power_table.h"
@@ -120,56 +120,16 @@ static int pas_ready(void *cookie)
 
 static int pas_publish(void *cookie, const PongZapMemory *mem, size_t len)
 {
-    if (!BoardLive(cookie) || !mem || !mem->cpu || !len || len > mem->bytes) return 1;
-    uintptr_t start = (uintptr_t)mem->cpu & ~(uintptr_t)63u;
-    uintptr_t end = (uintptr_t)mem->cpu + len;
-    for (uintptr_t p = start; p < end; p += 64) {
-        __asm__ volatile("dc civac, %0" :: "r"(p) : "memory");
-    }
-    __asm__ volatile("dsb sy\n\tisb" ::: "memory");
-    return 0;
-}
-
-static int pas_scm_raw(uint32_t fn, uint32_t arginfo, const uint64_t args[3],
-                       int32_t *transport, int64_t *secure_result)
-{
-    uint64_t session = 0;
-    for (unsigned attempt = 0; attempt < 64; attempt++) {
-        register uint64_t r0 __asm__("x0") = (uint64_t)fn;
-        register uint64_t r1 __asm__("x1") = (uint64_t)arginfo;
-        register uint64_t r2 __asm__("x2") = args[0];
-        register uint64_t r3 __asm__("x3") = args[1];
-        register uint64_t r4 __asm__("x4") = args[2];
-        register uint64_t r5 __asm__("x5") = 0;
-        register uint64_t r6 __asm__("x6") = session;
-        __asm__ volatile(
-            "smc #0"
-            : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r4), "+r"(r5), "+r"(r6)
-            :
-            : "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
-        int64_t res = (int64_t)r0;
-        if (res == 1) {
-            session = r6;
-            continue;
-        }
-        if (res == -2 && attempt < 30 && KeGetCurrentIrql() == PASSIVE_LEVEL) {
-            LARGE_INTEGER d;
-            d.QuadPart = -10000LL;
-            KeDelayExecutionThread(KernelMode, FALSE, &d);
-            continue;
-        }
-        *transport = (int32_t)res;
-        *secure_result = (int64_t)r1;
-        return 0;
-    }
+    (void)cookie; (void)mem; (void)len;
     return 1;
 }
 
 static int pas_scm(void *cookie, uint32_t fn, uint32_t arginfo, const uint64_t args[3],
                    int32_t *transport, int64_t *secure_result)
 {
-    if (!BoardLive(cookie) || !args || !transport || !secure_result) return 1;
-    return pas_scm_raw(fn, arginfo, args, transport, secure_result);
+    (void)cookie; (void)fn; (void)arginfo; (void)args;
+    (void)transport; (void)secure_result;
+    return 1;
 }
 
 static NTSTATUS BoardAcquire(PVOID ctx, struct k60_grant *g, ULONG len)
@@ -200,12 +160,10 @@ static NTSTATUS BoardRecover(PVOID ctx)
 {
     K60_BOARD_CTX *b = ctx;
     if (!b) return STATUS_INVALID_PARAMETER;
-    uint64_t args[3] = { PongZapPasId, 0, 0 };
-    int32_t tr = 0;
-    int64_t sr = 0;
-    if (InterlockedCompareExchange(&b->ready, 1, 1) == 1) {
-        (void)pas_scm_raw(0x42000206u, 1u, args, &tr, &sr);
-    }
+    // Only the probe interface can acquire this lease. Its bind callback
+    // always refuses DMA. Close the clock access lease, never claim PAS reset.
+    if (!BoardLive(b)) return STATUS_DEVICE_NOT_READY;
+    InterlockedExchange(&b->ready, 0);
     InterlockedExchange(&b->stopped, 1);
     return STATUS_SUCCESS;
 }
@@ -235,7 +193,7 @@ NTSTATUS BoardPrepare(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST translated)
     UNREFERENCED_PARAMETER(translated);
     K60_BOARD_CTX *b = BoardCtx(dev);
     InterlockedExchange(&b->ready, 0);
-    if (!ParseOem7Limits(b->limits)) return STATUS_SUCCESS;
+    if (b->seq || !ParseOem7Limits(b->limits)) return STATUS_SUCCESS;
     PHYSICAL_ADDRESS pa;
     pa.QuadPart = (LONGLONG)BOARD_RSC_PA;
     b->rsc = MmMapIoSpaceEx(pa, BOARD_RSC_LEN, PAGE_READWRITE | PAGE_NOCACHE);
@@ -292,7 +250,7 @@ NTSTATUS BoardAdd(WDFDRIVER drv, PWDFDEVICE_INIT init)
     iface.release = BoardReleaseLease;
 
     WDF_QUERY_INTERFACE_CONFIG cfg;
-    WDF_QUERY_INTERFACE_CONFIG_INIT(&cfg, &iface.header, &K60_BOARD_V2, NULL);
+    WDF_QUERY_INTERFACE_CONFIG_INIT(&cfg, &iface.header, &K60_CX_PROBE, NULL);
     return WdfDeviceAddQueryInterface(dev, &cfg);
 }
 

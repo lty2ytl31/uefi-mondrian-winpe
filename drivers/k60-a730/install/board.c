@@ -127,6 +127,11 @@ static NTSTATUS connect(WDFDEVICE dev,struct k60_session *s,struct k60_status *o
     struct k60_owner *o=&s->owner;
     struct k60_grant *g=&s->grant;
     NTSTATUS st=WdfFdoQueryForInterface(dev,&K60_BOARD_V2,&o->header,sizeof(*o),2,NULL);
+    if (st==STATUS_NOT_SUPPORTED) {
+        RtlZeroMemory(o,sizeof(*o));
+        s->supply.probe_only=1;
+        st=WdfFdoQueryForInterface(dev,&K60_CX_PROBE,&o->header,sizeof(*o),2,NULL);
+    }
     if (st!=STATUS_SUCCESS) return st;
     if (!o->header.InterfaceDereference) return STATUS_INVALID_DEVICE_STATE;
     s->referenced=TRUE;

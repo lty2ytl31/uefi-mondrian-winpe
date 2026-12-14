@@ -61,6 +61,7 @@ NTSTATUS A730FirstRelease(struct a730_windows *);
 // The KMDF caller verifies the complete translated resource set and raw
 // interrupt identities. Shared windows remain leased by the board owner.
 struct k60_supply {
+    unsigned probe_only;
     struct k60_limit limits[K60_RAILS];
     const uint8_t *oem7; // PnP lifetime snapshot, compared before MMIO mapping
     int (*read)(void *,enum k60_bus,uint32_t,uint32_t *);

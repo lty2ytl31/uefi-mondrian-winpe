@@ -133,6 +133,13 @@ static int powered(void *cookie)
     w->power.fault=RAIL_PARENT;
     return 0;
 }
+// P3/E6 is the deliberate endpoint. Never publish a stream or start CM3.
+static int deny_attach(void *cookie, const struct a730_memory *mem)
+{
+    (void)cookie;
+    (void)mem;
+    return 0;
+}
 static int attach(void *cookie, const struct a730_memory *mem)
 {
     struct a730_windows *w = cookie;
@@ -296,7 +303,7 @@ static NTSTATUS start(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
     }
     if (NT_SUCCESS(st)) {
         const struct a730_io ops = {w,read_word,write_word,time_us,delay_us,
-                                    powered,attach,check,authenticate};
+            powered,(supply && supply->probe_only) ? deny_attach : attach,check,authenticate};
         enum a730_failure rc = a730_run(&w->attempt,&ops,&w->mem,&fw,snap->db,sizeof(snap->db),seq);
         if (rc != PASS || w->attempt.phase != COMPLETE || !check(w) ||
             !k60_smmu_observe(&w->mmu,1)) {

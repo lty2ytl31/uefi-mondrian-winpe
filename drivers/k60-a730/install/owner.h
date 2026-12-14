@@ -10,7 +10,11 @@
 // must serialize both active sets, mask/own the three GPU interrupts, exclude
 // competing bus masters and hold a fresh cold generation for this client.
 static const GUID K60_BOARD_V2 =
-    {0xc10b384e,0x82ef,0x4019,{0x91,0x80,0x79,0xd5,0x73,0x36,0x10,0x22}};
+    {0xc10b384e,0x82ef,0x4019,{0x91,0x80,0x79,0xd5,0x73,0x36,0x10,0x23}};
+// Never accept the old 1022 provider: it cannot prove DMA drain.
+// This distinct interface can only lease clocks for one CX diagnostic.
+static const GUID K60_CX_PROBE =
+    {0xc10b384e,0x82ef,0x4019,{0x91,0x80,0x79,0xd5,0x73,0x36,0x10,0x24}};
 struct k60_region {
     volatile ULONG *cpu;
     uint64_t physical, bytes;
