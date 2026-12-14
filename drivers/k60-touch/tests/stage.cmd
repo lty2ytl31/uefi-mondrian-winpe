@@ -8,7 +8,7 @@ if not exist "%M%\K60Touch.cat" exit /b 42
 if not exist "%M%\K60Touch.sys" exit /b 43
 call :install >"%M%\stage.log" 2>&1
 set "RC=%ERRORLEVEL%"
-echo result=%RC%>>"%M%\stage.log"
+>>"%M%\stage.log" echo result=%RC%
 type "%M%\stage.log"
 wpeutil shutdown
 exit /b %RC%
