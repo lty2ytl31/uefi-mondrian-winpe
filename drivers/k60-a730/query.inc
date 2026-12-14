@@ -21,6 +21,40 @@ k60_is_adapter(D3DKMT_HANDLE adapter)
    return query && NT_SUCCESS(query(&q)) && n <= 512 && k60_pnp_match(path, 512);
 }
 
+// msm_drm.h:74-95, drm.h:763-774 and tu_knl_drm_msm.cc:1557-1665.
+// Never let a callback which returned success without answering a request
+// make an adapter look usable. The generic transport uses the same checks.
+static bool
+k60_envelope(const struct topazgpu_escape *e, unsigned nr, unsigned bytes)
+{
+   return e->magic == TOPAZGPU_ESC_MAGIC && e->nr == nr &&
+          e->size == bytes && bytes <= sizeof(e->data);
+}
+
+static bool
+k60_xfer(PFND3DKMT_ESCAPE send, D3DKMT_HANDLE adapter, D3DKMT_HANDLE device,
+         unsigned nr, void *body, unsigned bytes)
+{
+   struct topazgpu_escape e = {0};
+   if (!send || !adapter || !device || bytes > sizeof(e.data))
+      return false;
+   e.magic = TOPAZGPU_ESC_MAGIC;
+   e.nr = nr;
+   e.size = bytes;
+   e.ret = -1;
+   memcpy(e.data, body, bytes);
+   D3DKMT_ESCAPE msg = {0};
+   msg.hAdapter = adapter;
+   msg.hDevice = device;
+   msg.Type = D3DKMT_ESCAPE_DRIVERPRIVATE;
+   msg.pPrivateDriverData = &e;
+   msg.PrivateDriverDataSize = sizeof(e);
+   if (!NT_SUCCESS(send(&msg)) || e.ret || !k60_envelope(&e, nr, bytes))
+      return false;
+   memcpy(body, e.data, bytes);
+   return true;
+}
+
 static bool
 k60_param(PFND3DKMT_ESCAPE send, D3DKMT_HANDLE adapter, D3DKMT_HANDLE device,
           unsigned param, uint64_t *val)
@@ -28,33 +62,35 @@ k60_param(PFND3DKMT_ESCAPE send, D3DKMT_HANDLE adapter, D3DKMT_HANDLE device,
    struct drm_msm_param p = {0};
    p.pipe = MSM_PIPE_3D0;
    p.param = param;
-   struct topazgpu_escape e = {0};
-   e.magic = TOPAZGPU_ESC_MAGIC;
-   e.nr = DRM_COMMAND_BASE + DRM_MSM_GET_PARAM;
-   e.size = sizeof(p);
-   e.ret = -1;
-   memcpy(e.data, &p, sizeof(p));
-   D3DKMT_ESCAPE msg = {0};
-   msg.hAdapter = adapter;
-   msg.hDevice = device;
-   msg.Type = D3DKMT_ESCAPE_DRIVERPRIVATE;
-   msg.pPrivateDriverData = &e;
-   msg.PrivateDriverDataSize = sizeof(e);
-   if (!NT_SUCCESS(send(&msg)) || e.ret || e.size != sizeof(p) ||
-       e.magic != TOPAZGPU_ESC_MAGIC || e.nr != DRM_COMMAND_BASE + DRM_MSM_GET_PARAM)
-      return false;
-   memcpy(&p, e.data, sizeof(p));
-   if (p.param != param || p.pipe != MSM_PIPE_3D0 || p.len || p.pad)
+   if (!k60_xfer(send, adapter, device, DRM_COMMAND_BASE + DRM_MSM_GET_PARAM,
+                 &p, sizeof(p)) || p.param != param || p.pipe != MSM_PIPE_3D0 ||
+       p.len || p.pad)
       return false;
    *val = p.value;
    return true;
 }
 
-static bool
+static __declspec(noinline) bool
 k60_check_gpu(PFND3DKMT_ESCAPE send, D3DKMT_HANDLE adapter, D3DKMT_HANDLE device)
 {
-   uint64_t chip, gmem;
-   return k60_param(send, adapter, device, MSM_PARAM_CHIP_ID, &chip) &&
-          k60_param(send, adapter, device, MSM_PARAM_GMEM_SIZE, &gmem) &&
-          k60_chip_match(chip, gmem);
+   struct topazgpu_version v = {0};
+   struct drm_get_cap sync = {DRM_CAP_SYNCOBJ, 0};
+   uint64_t id, chip, gmem, base, bank;
+   _Static_assert(sizeof(v) == 28 && sizeof(sync) == 16 &&
+                  sizeof(struct drm_msm_param) == 24 &&
+                  sizeof(struct topazgpu_escape) == 1040, "MSM escape ABI");
+   if (!k60_xfer(send, adapter, device, TOPAZGPU_NR_VERSION, &v, sizeof(v)) ||
+       v.major != 1 || v.minor < 6 || memcmp(v.name, "msm", 4))
+      return false;
+   if (!k60_param(send, adapter, device, MSM_PARAM_GPU_ID, &id) || id != 730 ||
+       !k60_param(send, adapter, device, MSM_PARAM_CHIP_ID, &chip) ||
+       !k60_param(send, adapter, device, MSM_PARAM_GMEM_SIZE, &gmem) ||
+       !k60_chip_match(chip, gmem) ||
+       !k60_param(send, adapter, device, MSM_PARAM_GMEM_BASE, &base) ||
+       (base & 4095) || base + gmem <= base ||
+       !k60_param(send, adapter, device, MSM_PARAM_HIGHEST_BANK_BIT, &bank) ||
+       bank != 16)
+      return false;
+   return k60_xfer(send, adapter, device, TOPAZGPU_NR_GET_CAP, &sync, sizeof(sync)) &&
+          sync.capability == DRM_CAP_SYNCOBJ && sync.value == 1;
 }
