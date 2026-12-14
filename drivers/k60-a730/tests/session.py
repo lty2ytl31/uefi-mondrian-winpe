@@ -124,6 +124,9 @@ class ICD(Arm64):
             self.lock=None
         elif fn=='_errno':
             ret=ERR
+        elif fn in ('QueryPerformanceFrequency','QueryPerformanceCounter'):
+            u.mem_write(a,pack('<Q',1000000000 if fn=='QueryPerformanceFrequency' else self.now))
+            ret=1
         elif fn=='Sleep':
             assert a==1 and not self.lock
             self.now+=1000000
@@ -247,12 +250,46 @@ def binary(d):
     print('64 binary slots passed. Atomic arrays, stale handles, delayed completion, reset, loss, wait-any and wait-all checked.')
 
 
+def runtime(d):
+    # AAPCS64 x8 is the indirect result location for struct vk_sync_type.
+    # Mesa vk_sync.h:38-121,156-161,325-335. Inspect the actual producer.
+    typ,obj,wait,dev=[base+i for i in (0x800,0x1000,0x1100,0x2000)]
+    d.u.reg_write(X0+8,typ)
+    d.call('vk_drm_syncobj_get_type',d.fd)
+    size,features=unpack('<QI',d.u.mem_read(typ,12))
+    assert size==24 and features & 0x193==0x191,(size,features)
+    provider=d.call('util_sync_provider_drm',d.fd)
+    assert provider
+    # The private vk_device.sync offset depends on the Mesa build. Give
+    # the wait helper a synthetic device carrying just this pointer. The
+    # timeout and success paths may use only the sync provider.
+    d.u.mem_write(dev,pack('<Q',provider)*1024)
+    h=d.create()
+    d.u.mem_write(obj,pack('<QIII',typ,0,0,h))
+    d.u.mem_write(wait,pack('<QQQ',obj,0,0))
+    def vk_wait(flags):
+        return d.call('vk_drm_syncobj_wait_many',dev,1,wait,flags,0)&0xffffffff
+    assert vk_wait(1)==2  # VK_TIMEOUT, not submitted
+    ticket=d.k.call('arm',STATE,h)
+    assert ticket and not vk_wait(1) and vk_wait(0)==2
+    d.call('c23_timespec_get_init')
+    assert d.call('os_time_get_nano')==d.now
+    d.op('Wait',h,timeout=d.now+1000000,error=137)
+    assert d.now==1000010
+    d.wake=lambda: d.k.call('finish',STATE,h,ticket,1)
+    assert d.op('Wait',h,timeout=d.now+4000000)==0
+    assert d.now==2000010 and not d.wake and not vk_wait(0)
+    d.op('Destroy',h)
+    print('Mesa vk_sync binary discovery, pending vs complete, deadline and delayed completion passed.')
+
+
 def render(path,case):
     k=Kernel(case)
     d=ICD(path,k)
     if case=='ok':
         connect(d)
         binary(d)
+        runtime(d)
     h=d.create()
     k.call('signal_frame',STATE,h)
     d.op('Wait',h,error=137)
