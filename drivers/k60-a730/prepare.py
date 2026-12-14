@@ -13,6 +13,9 @@ import zipfile
 work = Path(sys.argv[1]).resolve()
 kernel_only = sys.argv[2:] == ['--kernel-only']
 pe_driver = sys.argv[3:] == ['--pe-driver']
+d7vk = sys.argv[2:] == ['--d7vk'] or sys.argv[3:] == ['--d7vk']
+if '--d7vk' in sys.argv and not d7vk:
+    sys.exit('usage: prepare.py WORK [BOOT.WIM] --d7vk')
 dist = work/'dist'
 tools = work/'tools'
 for path in (dist,tools): path.mkdir(exist_ok=True,parents=True)
@@ -36,7 +39,9 @@ for kind, package, sha in [
         ('sdk','microsoft.windows.sdk.cpp','bd4d044d4ebde9841fcb89572f803ecf617f13740c433a87a5c1bab6e275fece'),
         ('wdk','microsoft.windows.wdk.arm64','c91f748d805909294c6d83e3ce921bbd86e090cbcfe2673695b10b4e7cb3eb14')]:
     pins[kind+'.nupkg'] = (sha,f'{nuget}{package}/{version}/{package}.{version}.nupkg')
-if kernel_only:
+if d7vk:
+    pins = {'llvm.tar.xz': pins['llvm.tar.xz']}
+elif kernel_only:
     pins = {n:p for n,p in pins.items() if n in ('sdk.nupkg','wdk.nupkg')}
 elif pe_driver:
     pins = {n:p for n,p in pins.items()
@@ -61,7 +66,7 @@ if pe_driver and not (work/'src/zlib').exists():
     with tarfile.open(dist/'zlib.tar.gz') as t:
         t.extractall(src,filter='data')
     (src/'zlib-1.3.1').rename(src/'zlib')
-for kit in ('wdk','sdk'):
+for kit in (() if d7vk else ('wdk','sdk')):
     tree = tools/kit
     if not tree.exists():
         with zipfile.ZipFile(dist/(kit+'.nupkg')) as z:
@@ -73,7 +78,7 @@ for kit in ('wdk','sdk'):
             lower = f.with_name(f.name.lower())
             if not lower.exists() and not lower.is_symlink(): lower.symlink_to(f.name)
 
-if len(sys.argv)>2 and not kernel_only:
+if len(sys.argv)>2 and not kernel_only and sys.argv[2] != '--d7vk':
     wim = Path(sys.argv[2])
     with wim.open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest() != 'fdea3a3e88cd81d48af1fa74e1d7de71a3d0506a241df43ce3dc7169a3a24636':
@@ -84,5 +89,14 @@ if len(sys.argv)>2 and not kernel_only:
         bcrypt cfgmgr32 combase comctl32 crypt32 d3d10_1 d3d11 d3d9 dxgi gdi32 gdi32full
         glu32 imm32 kernel32 msasn1 msimg32 msvcrt ntdll ole32 opengl32 psapi rpcrt4
         sechost setupapi shell32 shlwapi ucrtbase user32 version win32u winmm wintrust ws2_32"""
+    if d7vk:
+        files += ' ddraw'
+        wow = work/'pe-x86'
+        wow.mkdir(exist_ok=True)
+        hosts = """DXCore KernelBase SHCore advapi32 cfgmgr32 combase ddraw gdi32 gdi32full
+            kernel32 ntdll ole32 rpcrt4 sechost setupapi ucrtbase user32 win32u"""
+        subprocess.run(['wimlib-imagex','extract',wim,'1',
+                        *[f'/Windows/SysWOW64/{n}.dll' for n in hosts.split()],
+                        '--dest-dir='+str(wow),'--no-acls','--no-attributes'],check=True)
     subprocess.run(['wimlib-imagex','extract',wim,'1',*[f'/Windows/System32/{n}.dll' for n in files.split()],
                     '--dest-dir='+str(dst),'--no-acls','--no-attributes'],check=True)
