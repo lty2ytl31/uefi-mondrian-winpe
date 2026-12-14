@@ -27,8 +27,9 @@ static int bo_new(struct a730_windows *w,unsigned index,uint32_t size,unsigned a
                   ArmSmmu4KRange *ranges)
 {
     struct a730_job *j=w->retained;
+    if (!size || size>0x12000 || index>=IB_COUNT) return 0;
     struct a730_bo *b=&j->bo[index];
-    if (!size || size>0x12000 || index>=IB_COUNT || b->cpu) return 0;
+    if (b->cpu) return 0;
     b->bytes=(size+4095)&~4095u;
     b->cpu=alloc_nc(b->bytes,&b->pa,36);
     if (!b->cpu || !k60_dma_valid(&w->lease,b->pa,b->bytes)) return 0;
@@ -165,7 +166,7 @@ NTSTATUS A730SubmitIB(struct a730_windows *w,const struct k60_ib *q,struct k60_p
         w->attempt.phase!=COMPLETE || w->attempt.fault || !powered(w) ||
         !k60_smmu_observe(&w->mmu,1)) return STATUS_DEVICE_NOT_READY;
     // Avoid wrapping across an unread packet. A cold generation owns one ring.
-    if (w->attempt.wptr+12>=w->mem.buf[RING].bytes/4 || w->job_serial==UINT32_MAX)
+    if (w->attempt.wptr>=w->mem.buf[RING].bytes/4-12 || w->job_serial==UINT32_MAX)
         return STATUS_INSUFFICIENT_RESOURCES;
     struct a730_job *j=ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(*j),0x30333741);
     if (!j) return STATUS_INSUFFICIENT_RESOURCES;

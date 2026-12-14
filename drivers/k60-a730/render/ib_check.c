@@ -2,6 +2,7 @@
 // Private platform path; require real readback. No Vulkan adapter spoofing.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winioctl.h>
 #include <cfgmgr32.h>
 #include <stdio.h>
 #include "../ib_wire.h"
