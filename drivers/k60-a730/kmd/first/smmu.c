@@ -13,9 +13,33 @@ static int descriptor(void *cookie, uint64_t pa, uint64_t *v)
     return 0;
 }
 
+static int in_range(uint64_t p,uint64_t n)
+{
+    return n && n<=(1ULL<<36) && p && !((p|n)&4095) && p<=(1ULL<<36)-n;
+}
+static int outside(const struct a730_lease *l,uint64_t p,uint64_t n)
+{
+    for (unsigned i=0;i<2;++i) {
+        const struct a730_span *r=&l->reserved[i];
+        if (!in_range(r->start,r->size) || (p<r->start+r->size && p+n>r->start)) return 0;
+    }
+    return 1;
+}
+// For new BOs also exclude all resident firmware, metadata and page tables.
+int k60_dma_valid(const struct a730_lease *l,uint64_t p,uint64_t n)
+{
+    if (!in_range(p,n) || !outside(l,p,n)) return 0;
+    for (unsigned i=0;i<NBUF+3;i++) {
+        uint64_t pa=i<NBUF ? l->data_pa[i] : i<NBUF+2 ? l->table_pa[i-NBUF] : l->metadata_pa;
+        uint64_t size=i<NBUF ? a730_layout[i].size : i<NBUF+2 ? K60_TABLE_PAGES*4096 : 4096;
+        if (p<pa+size && p+n>pa) return 0;
+    }
+    return 1;
+}
+
 int k60_validate_lease(const struct a730_lease *l)
 {
-    if (!l || !l->gmu_bank || l->gmu_bank >= 21 ||
+    if (!l || l->reserved[0].size!=A730_DB_BYTES || !l->gmu_bank || l->gmu_bank >= 21 ||
         (l->smccc_width != 32 && l->smccc_width != 64) ||
         (l->smccc_width == 32 && l->metadata_pa > 0xfffff000ULL)) return 0;
     for (unsigned i = 0; i < 6; i++) {
@@ -32,8 +56,9 @@ int k60_validate_lease(const struct a730_lease *l)
                    i < NBUF+2 ? l->table_pa[i-NBUF] : l->metadata_pa;
         if (!begin[i] || (begin[i] & 4095) || begin[i] > (1ULL<<36)-n) return 0;
         end[i] = begin[i] + n;
-        if ((begin[i] < 0x80880000ULL && end[i] > 0x80860000ULL) ||
-            (begin[i] < 0x8b91c000ULL && end[i] > 0x8b91a000ULL)) return 0;
+        if (!outside(l,begin[i],n)) return 0;
+        if (l->reserved[0].start<l->reserved[1].start+l->reserved[1].size &&
+            l->reserved[1].start<l->reserved[0].start+l->reserved[0].size) return 0;
         for (unsigned j = 0; j < i; j++)
             if (begin[i] < end[j] && begin[j] < end[i]) return 0;
     }
@@ -125,7 +150,7 @@ int k60_smmu_observe(struct k60_smmu *s, int audit)
 {
     if (!s || !s->active) return 0;
     for (unsigned i = 0; i < 2; i++) {
-        struct k60_domain *d = &s->dom[i];
+        struct k60_domain *d = i==GPU_DOMAIN && s->job ? s->job : &s->dom[i];
         s->last = audit ?
             ArmSmmu4KObserveStreams(&s->io,&d->routes,&d->ctx,&s->stream) :
             ArmSmmu4KObserveOwnedStreams(&s->io,&d->routes,&d->ctx,&s->stream);
@@ -136,4 +161,50 @@ int k60_smmu_observe(struct k60_smmu *s, int audit)
         }
     }
     return 1;
+}
+
+// Keep the GMU and bootstrap mappings intact. A private translation root
+// is built while invisible. Only an idle, exclusively leased GPU can bind it.
+int k60_context_build(struct k60_smmu *s,struct k60_domain *d,uint64_t *table,
+                      uint64_t pa,const ArmSmmu4KRange *bo,unsigned n)
+{
+    struct k60_domain *base=&s->dom[GPU_DOMAIN];
+    if (!s->active || s->job || !table || !n || n>3 || d==base ||
+        !in_range(pa,K60_TABLE_PAGES*4096) || ((uintptr_t)table&4095)) return 0;
+    d->table=table;
+    d->bank=base->bank;
+    d->at=base->at;
+    d->routes=base->routes;
+    d->config=base->config;
+    d->config.table_physical=pa;
+    for (unsigned i=0;i<5;i++) d->ranges[i]=base->ranges[i];
+    for (unsigned i=0;i<n;i++) d->ranges[5+i]=bo[i];
+    s->last=ArmSmmu4KBuild(&d->config,d->ranges,n+5,table,K60_TABLE_PAGES,&d->built);
+    if (s->last) return 0;
+    d->ctx=base->ctx;
+    d->ctx.lower=&d->config;
+    d->ctx.lower_tables=&d->built;
+    d->region=(ArmSmmu4KAuditRegion){d->ranges,n+5,K60_TABLE_PAGES,
+        K60_TABLE_PAGES*512,d->seen,sizeof(d->seen)};
+    d->audit=(ArmSmmu4KAuditConfig){{d,descriptor},&d->region,NULL};
+    __asm__ volatile("dsb sy" ::: "memory");
+    return !ArmSmmu4KAuditDeclaredContext(&d->ctx,&d->audit,&s->walk);
+}
+
+// Same ASID, same root geometry, serialized on the power-managed queue.
+// On uncertain writes the caller quarantines BOTH roots until board reset.
+int k60_context_swap(struct k60_smmu *s,struct k60_domain *from,struct k60_domain *to)
+{
+    struct k60_domain *boot=&s->dom[GPU_DOMAIN];
+    ArmSmmu4KContextImage image;
+    if ((s->job?s->job:boot)!=from || (from==boot)==(to==boot) ||
+        !k60_smmu_observe(s,1) || to->bank!=from->bank || to->at!=from->at ||
+        to->ctx.asid!=from->ctx.asid || ArmSmmu4KEncodeContext(&to->ctx,&image) ||
+        ArmSmmu4KAuditDeclaredContext(&to->ctx,&to->audit,&s->walk)) return 0;
+    ArmSmmu4KIo *io=&s->io;
+    if (io->barrier(io->cookie) || io->write64(io->cookie,to->at+0x20,image.ttbr0) ||
+        io->barrier(io->cookie) ||
+        ArmSmmu4KSynchronizeOwnedContext(io,to->bank,&to->ctx,4096,&s->program)) return 0;
+    s->job=to==boot?NULL:to;
+    return k60_smmu_observe(s,1);
 }

@@ -43,13 +43,16 @@ if __name__ == '__main__':
         if not target.is_file():
             target.write_bytes(data)
         if name == 'PongAdrenoZap.h':
-            # The MS ABI gives a plain enum a signed int type. Comparing
-            # 0x8b91a000 with uint64_t would sign-extend the board address.
-            enum = b'PongZapReservedPhysical=0x8b91a000,'
-            if data.count(enum) != 1:
-                sys.exit('unexpected PAS header')
-            data = data.replace(enum, b'')
-            data = data.replace(b'#include <stdint.h>', b'#include <stdint.h>\n'
-                b'/* ARM64 Windows: use a physical address, not a signed enum. */\n'
-                b'#define PongZapReservedPhysical UINT64_C(0x8b91a000)')
+            # Board v2 owns the verified relocatable PAS13 carve-out.
+            import re
+            data, n = re.subn(rb'PongZapReservedPhysical=0x[0-9a-f]+,', b'', data)
+            if n != 1:
+                raise ValueError('ZAP header drift')
+        if name == 'PongAdrenoZap.c':
+            check = b'reserved->physical!=PongZapReservedPhysical'
+            if data.count(check) != 1:
+                raise ValueError('ZAP implementation drift')
+            data = data.replace(check, b'!reserved->physical || (reserved->physical&4095u) || '
+                b'reserved->physical>(UINT64_C(1)<<36)-PongZapReservedBytes || '
+                b'(ops->smccc_width==32 && reserved->physical>UINT64_C(0x100000000)-PongZapReservedBytes)')
         (out / target.name).write_bytes(data)

@@ -40,6 +40,11 @@ NTSTATUS K60ReadFrame(struct k60_session *s,struct k60_frame *out)
     }
     return STATUS_SUCCESS;
 }
+NTSTATUS K60Render(struct k60_session *s,const struct k60_ib *q,struct k60_pixels *out)
+{
+    if (!K60BoardCurrent(s)) return STATUS_DEVICE_NOT_READY;
+    return A730SubmitIB(&s->w,q,out);
+}
 static int stopped(void *cookie)
 {
     struct k60_session *s=cookie;
@@ -121,11 +126,11 @@ static NTSTATUS connect(WDFDEVICE dev,struct k60_session *s,struct k60_status *o
 {
     struct k60_owner *o=&s->owner;
     struct k60_grant *g=&s->grant;
-    NTSTATUS st=WdfFdoQueryForInterface(dev,&K60_BOARD_V1,&o->header,sizeof(*o),1,NULL);
+    NTSTATUS st=WdfFdoQueryForInterface(dev,&K60_BOARD_V2,&o->header,sizeof(*o),2,NULL);
     if (st!=STATUS_SUCCESS) return st;
     if (!o->header.InterfaceDereference) return STATUS_INVALID_DEVICE_STATE;
     s->referenced=TRUE;
-    if (o->header.Size!=sizeof(*o) || o->header.Version!=1 ||
+    if (o->header.Size!=sizeof(*o) || o->header.Version!=2 ||
         !o->header.InterfaceReference || !o->acquire || !o->live ||
         !o->recover || !o->stopped || !o->release) return STATUS_REVISION_MISMATCH;
     out->state=K60_REFUSED;
@@ -137,7 +142,7 @@ static NTSTATUS connect(WDFDEVICE dev,struct k60_session *s,struct k60_status *o
         !window(&g->gcc,0x100000,0x1f4200))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     s->board=(struct a730_board){s,live,stopped,gcc_read,gcc_write,{0},
-                                  g->gmu_bank,g->pas,g->reserved};
+                                  g->gmu_bank,g->pas,g->reserved,g->command_db};
     RtlCopyMemory(s->board.slots,g->slots,sizeof(g->slots));
     RtlCopyMemory(s->supply.limits,g->limits,sizeof(g->limits));
     s->supply.read=read_parent;

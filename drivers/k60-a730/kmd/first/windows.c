@@ -181,6 +181,7 @@ static void release_nc(void *p, size_t n)
         MmFreeContiguousMemorySpecifyCache(p,n,MmNonCached);
     }
 }
+#include "ib.inc"
 NTSTATUS A730FirstRelease(struct a730_windows *w)
 {
     if (!w || !w->used || w->released) return STATUS_INVALID_DEVICE_STATE;
@@ -194,6 +195,7 @@ NTSTATUS A730FirstRelease(struct a730_windows *w)
         } else MmUnmapIoSpace(w->map[i],spaces[i].size);
         w->map[i] = NULL;
     }
+    release_job(w);
     release_nc((void *)w->config.metadata.cpu,4096);
     for (unsigned i = 0; i < 2; i++) release_nc(w->lease.tables[i],K60_TABLE_PAGES*4096);
     for (unsigned i = 0; i < NBUF; i++) release_nc(w->mem.buf[i].cpu,w->mem.buf[i].bytes);
@@ -229,6 +231,8 @@ static NTSTATUS prepare(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
     RtlCopyMemory(w->lease.slots,w->board->slots,sizeof(w->lease.slots));
     w->lease.gmu_bank = w->board->gmu_bank;
     w->config.reserved = w->board->reserved;
+    w->lease.reserved[0]=w->board->command_db;
+    w->lease.reserved[1]=(struct a730_span){w->config.reserved.physical,w->config.reserved.bytes};
     w->lease.smccc_width = w->board->pas.smccc_width;
     w->config.metadata.cpu = alloc_nc(4096,&w->config.metadata.physical,
                                       w->lease.smccc_width == 32 ? 32 : 36);
@@ -254,7 +258,9 @@ static NTSTATUS start(struct a730_windows *w, const DXGKRNL_INTERFACE *dx,
         !board->pas.platform_ready || !board->pas.publish || !board->pas.scm ||
         (board->pas.smccc_width != 32 && board->pas.smccc_width != 64) ||
         !board->reserved.cpu || board->reserved.bytes != 0x2000 ||
-        board->reserved.physical != PongZapReservedPhysical ||
+        !board->reserved.physical || (board->reserved.physical&4095) ||
+        board->reserved.physical > (1ULL<<36)-board->reserved.bytes ||
+        (board->pas.smccc_width==32 && board->reserved.physical>(1ULL<<32)-board->reserved.bytes) ||
         ((uintptr_t)board->reserved.cpu & 4095)) return STATUS_INVALID_PARAMETER;
     RtlZeroMemory(w,sizeof(*w));
     w->used = 1;

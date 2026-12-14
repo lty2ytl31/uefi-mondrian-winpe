@@ -133,7 +133,7 @@ class Power(Device):
 
     def query(self,out):
         # The framework already took one reference before returning this interface.
-        self.u.mem_write(out,pack('<HH4xQ',72,2 if self.mode=='revision' else 1,TOKEN))
+        self.u.mem_write(out,pack('<HH4xQ',72,1 if self.mode=='revision' else 2,TOKEN))
         for i,key in enumerate(('reference','deref','acquire','live','recover','stopped','release')):
             self.hook(out+16+8*i,key)
         self.events.append('query')
@@ -150,6 +150,7 @@ class Power(Device):
         self.u.mem_write(p+112,pack('<QI',TOKEN,64))
         for i,key in enumerate(('pas-ready','publish','scm')):
             self.hook(p+128+8*i,key)
+        self.u.mem_write(p+176,pack('<2Q',0x80860000,0x20000))
         self.u.mem_write(p+152,pack('<3Q',ZAP,0x8b91a000,4096 if case=='bad-reserved' else 8192))
 
     def fn(self,u,pc,sz,ctx):
@@ -157,7 +158,7 @@ class Power(Device):
         a,b,c,d,e,f,g = [u.reg_read(X0+i) for i in range(7)]
         ret = 0
         if name == 131:
-            assert a==42 and b==123 and u.mem_read(c,16)==GUID and e==72 and f==1 and not g
+            assert a==42 and b==123 and u.mem_read(c,16)==GUID and e==72 and f==2 and not g
             self.query(d)
         elif name == 'ExGetSystemFirmwareTable' and case=='changed-oem7' and self.events:
             super().fn(u,pc,sz,ctx)
@@ -200,7 +201,7 @@ class Power(Device):
             elif name=='pas-ready':
                 ret=int(case=='no-pas')
             elif name=='acquire':
-                assert c==176
+                assert c==192
                 self.events.append(name)
                 if case=='denied':
                     ret=0xc0000022

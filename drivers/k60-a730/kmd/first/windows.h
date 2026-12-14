@@ -18,6 +18,7 @@ struct a730_board {
     unsigned slots[6], gmu_bank;
     PongZapOps pas;            // native interface: 0 success
     PongZapMemory reserved;
+    struct a730_span command_db;
 };
 
 struct a730_windows {
@@ -36,6 +37,8 @@ struct a730_windows {
     DXGKCB_UNMAP_MEMORY unmap;
     uint32_t missing;
     unsigned used, released;
+    struct a730_job *retained;
+    uint32_t job_serial;
 };
 
 // Call from a serialized PASSIVE_LEVEL startup worker, never from a DPC.
@@ -67,3 +70,8 @@ int A730ExactResources(const struct a730_span *,unsigned);
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS A730ColdStart(struct a730_windows *, const struct a730_board *,
     const struct k60_supply *, const struct a730_blob images[IMAGE_COUNT], uint32_t);
+
+#include "../../ib_wire.h"
+// Trusted serialized PASSIVE_LEVEL worker, with locked kernel buffers.
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS A730SubmitIB(struct a730_windows *,const struct k60_ib *,struct k60_pixels *);

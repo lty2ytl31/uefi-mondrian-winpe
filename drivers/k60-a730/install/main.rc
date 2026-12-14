@@ -24,8 +24,8 @@ BEGIN
 END
 
 1 VERSIONINFO
- FILEVERSION 0,3,0,0
- PRODUCTVERSION 0,3,0,0
+ FILEVERSION 0,4,0,0
+ PRODUCTVERSION 0,4,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -34,10 +34,10 @@ BEGIN
         BLOCK "080404B0"
         BEGIN
             VALUE "FileDescription", "Adreno 730 平台初始化驱动安装器\0"
-            VALUE "FileVersion", "0.3.0.0\0"
+            VALUE "FileVersion", "0.4.0.0\0"
             VALUE "OriginalFilename", "K60-Adreno730-PE-Setup-ARM64.exe\0"
             VALUE "ProductName", "K60 Windows PE 开发版\0"
-            VALUE "ProductVersion", "0.3.0.0\0"
+            VALUE "ProductVersion", "0.4.0.0\0"
         END
     END
     BLOCK "VarFileInfo"

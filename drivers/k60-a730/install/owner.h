@@ -9,7 +9,7 @@
 // the two noncached mappings, DDR bandwidth, SCM clocks and PAS memory. It
 // must serialize both active sets, mask/own the three GPU interrupts, exclude
 // competing bus masters and hold a fresh cold generation for this client.
-static const GUID K60_BOARD_V1 =
+static const GUID K60_BOARD_V2 =
     {0xc10b384e,0x82ef,0x4019,{0x91,0x80,0x79,0xd5,0x73,0x36,0x10,0x22}};
 struct k60_region {
     volatile ULONG *cpu;
@@ -21,6 +21,7 @@ struct k60_grant {
     struct k60_region rsc, gcc;
     PongZapOps pas;
     PongZapMemory reserved;
+    struct a730_span command_db;
 };
 struct k60_owner {
     INTERFACE header;
@@ -32,5 +33,5 @@ struct k60_owner {
     int (*stopped)(PVOID);
     void (*release)(PVOID);
 };
-_Static_assert(sizeof(struct k60_owner)==72 && sizeof(struct k60_grant)==176,
-               "K60 owner v1 ARM64 ABI");
+_Static_assert(sizeof(struct k60_owner)==72 && sizeof(struct k60_grant)==192,
+               "K60 owner v2 ARM64 ABI");

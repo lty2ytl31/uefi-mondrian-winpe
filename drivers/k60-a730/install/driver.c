@@ -196,6 +196,24 @@ VOID K60Request(WDFQUEUE queue, WDFREQUEST request, size_t out, size_t in, ULONG
 {
     NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
     ULONG_PTR written = 0;
+    if (code==K60_IB_IOCTL && in==sizeof(struct k60_ib) && out==sizeof(struct k60_pixels)) {
+        K60_CONTEXT *c=ContextFor(WdfIoQueueGetDevice(queue));
+        PVOID src,dst;
+        st=c->entered && c->status.state==K60_INITIALIZED && c->session ?
+            WdfRequestRetrieveInputBuffer(request,in,&src,NULL) : STATUS_DEVICE_NOT_READY;
+        if (NT_SUCCESS(st)) st=WdfRequestRetrieveOutputBuffer(request,out,&dst,NULL);
+        if (NT_SUCCESS(st)) {
+            // METHOD_BUFFERED aliases the two buffers. Freeze the input first.
+            struct k60_ib *q=ExAllocatePool2(POOL_FLAG_NON_PAGED,in,TAG);
+            if (!q) st=STATUS_INSUFFICIENT_RESOURCES;
+            else {
+                RtlCopyMemory(q,src,in);
+                st=K60Render(c->session,q,dst);
+                if (st==STATUS_SUCCESS) written=16+4*q->width*q->height;
+                ExFreePoolWithTag(q,TAG);
+            }
+        }
+    }
     if (code == K60_FRAME_IOCTL && !in && out == sizeof(struct k60_frame)) {
         K60_CONTEXT *c = ContextFor(WdfIoQueueGetDevice(queue));
         PVOID buffer;
