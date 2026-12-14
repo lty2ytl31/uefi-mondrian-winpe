@@ -39,7 +39,8 @@ class Portable(Machine):
         assert not self.handles
         if action == 1 and not expected:
             assert self.written == {dest+'\\'+k:v for k,v in original.items()}
-            assert self.dirs == {dest, dest+'\\kernel',dest+'\\compat'}
+            assert self.dirs == {dest, dest+'\\kernel', dest+'\\compat', dest+'\\d7vk',
+                                 dest+'\\d7vk\\arm64', dest+'\\d7vk\\x86'}
             assert self.checked == 2*len(original)
         else:
             assert not self.written and not self.dirs

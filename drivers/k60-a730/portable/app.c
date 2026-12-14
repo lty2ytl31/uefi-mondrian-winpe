@@ -9,7 +9,9 @@
 
 #include "files.inc"
 enum { VERIFY, EXPORT_FILES, CHECK_GRAPHICS, PROBE_FILES = 2 };
-static const WCHAR *const subdirs[] = {L"compat", L"kernel"};
+static const WCHAR *const subdirs[] = {
+    L"compat", L"kernel", L"d7vk", L"d7vk\\arm64", L"d7vk\\x86"
+};
 
 // Only the existing standalone detector runs, with its verified Turnip
 // library in a new temporary directory. Never put the DXVK shims beside it.

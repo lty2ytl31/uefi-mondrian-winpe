@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Turn the two checked local builds into fixed, individually verifiable PE resources."""
+"""Turn checked local builds into fixed, individually verifiable PE resources."""
 from hashlib import sha256
 from pathlib import Path
 import struct
@@ -10,9 +10,10 @@ import zlib
 
 inputs = (
     ('K60-A730-ARM64-development.zip', 'K60-A730-dev/',
-     '8fbd6e3abdc9e3c216a23e81460f5e66bc9fa38ce8603cdb666d3515fec98d76'),
+     ('8fbd6e3abdc9e3c216a23e81460f5e66bc9fa38ce8603cdb666d3515fec98d76',
+      '48a36e5eaeb241f216021bc9924ca14cd1684f9f4fdc37c677fb39abcc23e787')),
     ('bringup/K60-A730-first-submit-development.zip', 'K60-A730-first-submit-development/',
-     'b61a96a6d0a632dff17c07e1061f7a4ece6e679107ea49f64f6ff717e1b1dc0f'))
+     ('b61a96a6d0a632dff17c07e1061f7a4ece6e679107ea49f64f6ff717e1b1dc0f',)))
 # Paths never come from a runtime archive. Keep the DXVK shims away from the probe.
 probe = ('k60-check.exe','vulkan_freedreno.dll')
 graphics = probe + ('k60_turnip.json','vulkan-1.dll','k60_zink.dll','k60_d3d11umd.dll',
@@ -27,10 +28,11 @@ def utf8(text):
 
 
 def files(work):
+    import legacy
     out, notices = {}, []
-    for i,(filename,top,digest) in enumerate(inputs):
+    for i,(filename,top,digests) in enumerate(inputs):
         path = work/filename
-        if sha256(path.read_bytes()).hexdigest() != digest:
+        if sha256(path.read_bytes()).hexdigest() not in digests:
             raise ValueError('unexpected build: '+filename)
         with ZipFile(path) as z:
             rel = 'work/artifacts/' if i else 'artifacts/'
@@ -49,6 +51,10 @@ def files(work):
             for k in sorted(checks):
                 if k.startswith('licenses/') or k in ('work/dist/sm8475/ArmSmmu4K/LICENSE','source/LICENSE'):
                     notices.append(f'--- {k} ---\n'+z.read(top+k).decode('utf-8',errors='replace'))
+    # Remain outside the kernel installer's shared resource emitter.
+    out.update(legacy.verify(work,work/legacy.product))
+    notices.append('D7VK and Vulkan loader notices are in d7vk/NOTICE.txt.')
+    notices.append((Path(__file__).resolve().parents[1]/'LICENSE').read_text())
     out['NOTICE.txt'] = utf8('\n\n'.join(notices))
     out['README.txt'] = utf8("""Redmi K60   |   Adreno 730   |   Windows ARM64 开发版
 
@@ -63,15 +69,17 @@ vulkan-1.dll、k60_turnip.json 和 vulkan_freedreno.dll 为 Vulkan 加载器与 
 k60_zink.dll 为 Mesa Zink 的 OpenGL 组件。
 k60_d3d11umd.dll 与 k60_d3d12umd.dll 为 Direct3D 用户态组件。
 compat 目录包含独立的 DXVK 兼容库。请保留该目录，勿将其中的 DLL 复制到系统目录或检测程序旁边。
+d7vk 目录提供 Direct3D 3、5、6、7 即时模式兼容层。先读 d7vk/README.txt。
+按应用架构选 x86 或 arm64，勿混用。两种架构仍需匹配的 Vulkan 驱动。
 kernel 目录包含 k60-first-submit.lib 和首版 k60-a730.lib，供开发人员分别链接。
 首次命令提交只在模拟环境中验证过，实际设备仍需板级供电、地址隔离、可信认证及完整 WDDM 后端。
 本包不含启动镜像、GPU 微码、PE 或微软开发工具包。
 
 构建来源
-https://github.com/lty2ytl31/uefi-mondrian-winpe/tree/feat/k60-a730-portable/drivers/k60-a730
+https://github.com/lty2ytl31/adreno730-windows-arm64/tree/main/drivers/k60-a730
 图形组件与基础内核库来自 K60-A730-ARM64-development.zip，提交 509fd98。
 首次提交内核库来自 K60-A730-first-submit-development.zip，提交 fcc38ef。
-同一工作区的两份开发包中另有构建源码、上游输入和许可证。许可文本见 NOTICE.txt。
+自有代码按 GPL-2.0-only 发布。第三方许可见 NOTICE.txt 和 d7vk/NOTICE.txt。
 文件校验值见 SHA256SUMS.txt。
 """)
     out['SHA256SUMS.txt'] = ''.join(sha256(b).hexdigest()+'  '+n+'\n' for n,b in sorted(out.items())).encode()
