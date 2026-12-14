@@ -9,8 +9,45 @@ struct fixture {
     struct a730_board board;
     DXGKRNL_INTERFACE dx;
     union { CM_RESOURCE_LIST list; unsigned char buf[1024]; } resources;
+    struct a730_sync sync;
+    unsigned signal;
 };
 _Static_assert(sizeof(struct fixture) <= 65536, "fixture storage");
+
+// Only this test peer supplies a synthetic initialized adapter. The platform
+// driver does not advertise a display miniport or accept these packets.
+__declspec(dllexport) void session(struct fixture *f)
+{
+    A730SyncInit(&f->sync,f);
+}
+__declspec(dllexport) NTSTATUS transfer(struct fixture *f,void *packet,unsigned len,unsigned mode)
+{
+    struct a730_state backend={0x07030002,2097152,0,0,6,1};
+    DXGKARG_ESCAPE args={0};
+    args.hDevice=f;
+    args.pPrivateDriverData=packet;
+    args.PrivateDriverDataSize=len;
+    switch (mode) {
+    case 1: backend.ready=0; break;
+    case 2: backend.missing=UNIT_BIT(A730_SMMU); break;
+    case 3: args.hDevice=&f->sync; break;
+    case 4: backend.gmem_base=1; break;
+    case 5: backend.chip=0xffff07030002ULL; break;
+    }
+    return A730SessionEscape(&f->sync,&backend,&args);
+}
+__declspec(dllexport) void signal_frame(struct fixture *f,unsigned handle)
+{
+    f->signal=handle;
+}
+__declspec(dllexport) uint64_t arm(struct fixture *f,unsigned h)
+{
+    return A730SyncArm(&f->sync,h);
+}
+__declspec(dllexport) int finish(struct fixture *f,unsigned h,uint64_t t,int ok)
+{
+    return A730SyncFinish(&f->sync,h,t,ok);
+}
 
 static NTSTATUS APIENTRY info(HANDLE h, PDXGK_DEVICE_INFO i)
 {
@@ -130,6 +167,8 @@ __declspec(dllexport) NTSTATUS start(struct fixture *f, unsigned mode,
         r->Type = CmResourceTypeInterrupt;
         r->u.Interrupt.Vector = 80+i;
     }
+    if (f->signal)
+        return A730FirstSynced(&f->sync,f->signal,&f->w,&f->dx,&f->board,blobs,seq);
     return A730FirstStart(&f->w,&f->dx,&f->board,blobs,seq);
 }
 
