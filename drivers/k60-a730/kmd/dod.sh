@@ -18,4 +18,4 @@ for n in dod desktop; do
 done
 lld-link /driver /subsystem:native,10.0 /release /tsaware:no /opt:ref /opt:icf /include:A730SetVidPnSourceAddress /machine:arm64 /nodefaultlib /entry:GsDriverEntry /map:"$out/obj/dod.map" \
     /export:A730PanelAttach /export:A730PanelDetach /Brepro /dynamicbase /nxcompat /out:"$out/K60Panel.sys" /libpath:"$w/Lib/$v/km/ARM64" \
-    "$out/obj/dod.obj" "$out/obj/desktop.obj" "$out/artifacts/kernel/k60-first-submit.lib" displib.lib ntoskrnl.lib hal.lib bufferoverflowfastfailk.lib libcntpr.lib
+    "$out/obj/dod.obj" "$out/obj/desktop.obj" "$out/artifacts/kernel/k60-first-submit.lib" displib.lib cng.lib ntoskrnl.lib hal.lib bufferoverflowfastfailk.lib libcntpr.lib
