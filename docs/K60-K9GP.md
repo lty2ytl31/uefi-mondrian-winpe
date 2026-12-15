@@ -111,3 +111,15 @@ ld.lld -Ttext=0x10000 --oformat=binary ../resident/test.o -o ../resident/test.bi
 llvm-nm ../resident/test.o |head
 python3 scripts/test-resident.py ../resident/test.bin
 ```
+
+### 常驻后端回执更新
+
+私有 K60_RECEIPT 新增 Reservation 和 CompletedFence。前者由可信
+后端在 Pin 时建立，在复位、排空和交接时保持相同且非零、非全一。
+后者在 Pin 和 HoldReset 时必须为零，仅在确认下游完成后返回对应
+冻结栅栏，并在 Commit 再次核对。隔离仍须在 Pin 回执遗失时可运行。
+没有修改 ACPI 表或 Windows 驱动 ABI。后端需重新编译。
+
+这些字段只做一致性检查，不能证明后端可信，不能由本地 PAS 状态
+或栅栏副本生成。没有找到符合要求的原厂提供者，仍只在模型中使用。
+测试为 1 个正常场景和 47 个故障场景。
