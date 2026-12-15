@@ -8,7 +8,7 @@
 struct k60_domain {
     uint64_t *table;
     ArmSmmu4KConfig config;
-    ArmSmmu4KRange ranges[8];
+    ArmSmmu4KRange ranges[9];
     ArmSmmu4KResult built;
     ArmSmmu4KContextConfig ctx;
     ArmSmmu4KAuditRegion region;

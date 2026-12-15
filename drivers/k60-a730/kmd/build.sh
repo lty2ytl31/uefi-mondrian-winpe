@@ -22,9 +22,11 @@ print('};')
 PY
 power=power.c
 sources=()
+flags=()
 vendor="$work/dist/sm8475"
 target="$lib/k60-a730.lib"
 if [[ ${2:-} == --first ]]; then
+    flags+=(-DA730_DISPLAY_QUEUE)
     python3 first/inputs.py "$vendor" "$out"
     power=first/power_table.c
     sources+=(first/rails.c first/engine.c first/cp.c "$out/PongAdrenoClocks.c" "$out/PongAdrenoZap.c")
@@ -38,7 +40,7 @@ sources=(firmware.c transport.c gmu.c hfi.c "$power" handshake.c wddm.c desktop.
 objects=()
 for src in "${sources[@]}"; do
     f=$(basename "$src" .c)
-    clang --target=aarch64-pc-windows-msvc -std=c11 -O2 -ffreestanding -fno-builtin \
+    clang "${flags[@]}" --target=aarch64-pc-windows-msvc -std=c11 -O2 -ffreestanding -fno-builtin \
         -fms-extensions -fms-compatibility -fms-compatibility-version=19.38 \
         -D_ARM64_ -DARM64 -D_WIN64 -D_KERNEL_MODE -DNTDDI_VERSION=0x0A00000F \
         -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-pragma-pack -Wno-ignored-attributes \

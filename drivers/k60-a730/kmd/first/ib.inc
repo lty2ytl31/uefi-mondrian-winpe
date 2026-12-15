@@ -27,7 +27,7 @@ static int bo_new(struct a730_windows *w,unsigned index,uint32_t size,unsigned a
                   ArmSmmu4KRange *ranges)
 {
     struct a730_job *j=w->retained;
-    if (!size || size>0x12000 || index>=IB_COUNT) return 0;
+    if (!size || size>(index==IB_IMAGE?0x30000:0x12000) || index>=IB_COUNT) return 0;
     struct a730_bo *b=&j->bo[index];
     if (b->cpu) return 0;
     b->bytes=(size+4095)&~4095u;
@@ -158,6 +158,29 @@ static int ib_read(struct a730_job *j,const struct k60_ib *q,struct k60_pixels *
     return j->bo[IB_FENCE].cpu[0]==j->serial;
 }
 
+static NTSTATUS dispatch_job(struct a730_windows *w,ArmSmmu4KRange *ranges,
+                             unsigned n,unsigned words)
+{
+    struct a730_job *j=w->retained;
+    if (!k60_context_build(&w->mmu,&j->domain,(uint64_t *)j->bo[IB_ROOT].cpu,
+                           j->bo[IB_ROOT].pa,ranges,n)) {
+        release_job(w);
+        return STATUS_INVALID_ADDRESS;
+    }
+    const struct a730_io ops={w,read_word,write_word,time_us,delay_us,powered,attach,check,authenticate};
+    struct engine engine={&w->attempt,&w->mem,&ops,NULL};
+    struct k60_domain *boot=&w->mmu.dom[GPU_DOMAIN];
+    if (!ib_hold(&engine) || !k60_context_swap(&w->mmu,boot,&j->domain) ||
+        !ib_run(&engine,j,words) || !k60_smmu_observe(&w->mmu,1) ||
+        !k60_context_swap(&w->mmu,&j->domain,boot) ||
+        !wr(&engine,GEN7_GMU_HOST2GMU_INTR_SET,1u<<31) || !gmu_quiet(&engine)) {
+        // No unpin, no second attempt after an ambiguous TTBR/doorbell.
+        stop(&engine,HW_FAULT);
+        return STATUS_DEVICE_HARDWARE_ERROR;
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS A730SubmitIB(struct a730_windows *w,const struct k60_ib *q,struct k60_pixels *out)
 {
     if (!w || !out || !validate_ib(q)) return STATUS_INVALID_PARAMETER;
@@ -185,22 +208,8 @@ NTSTATUS A730SubmitIB(struct a730_windows *w,const struct k60_ib *q,struct k60_p
     for (unsigned i=0;i<q->words;i++) cmd[i]=q->pm4[i];
     for (unsigned i=20;i<q->words;i+=16) cmd[i]=j->bo[IB_IMAGE].va;
     for (unsigned i=0;i<j->bo[IB_IMAGE].bytes/4;i++) j->bo[IB_IMAGE].cpu[i]=0x4bad0000u^i;
-    if (!k60_context_build(&w->mmu,&j->domain,(uint64_t *)j->bo[IB_ROOT].cpu,
-                           j->bo[IB_ROOT].pa,ranges,3)) {
-        release_job(w);
-        return STATUS_INVALID_ADDRESS;
-    }
-    const struct a730_io ops={w,read_word,write_word,time_us,delay_us,powered,attach,check,authenticate};
-    struct engine engine={&w->attempt,&w->mem,&ops,NULL};
-    struct k60_domain *boot=&w->mmu.dom[GPU_DOMAIN];
-    if (!ib_hold(&engine) || !k60_context_swap(&w->mmu,boot,&j->domain) ||
-        !ib_run(&engine,j,q->words) || !k60_smmu_observe(&w->mmu,1) ||
-        !k60_context_swap(&w->mmu,&j->domain,boot) ||
-        !wr(&engine,GEN7_GMU_HOST2GMU_INTR_SET,1u<<31) || !gmu_quiet(&engine)) {
-        // No unpin, no second attempt after an ambiguous TTBR/doorbell.
-        stop(&engine,HW_FAULT);
-        return STATUS_DEVICE_HARDWARE_ERROR;
-    }
+    NTSTATUS st=dispatch_job(w,ranges,3,q->words);
+    if (st!=STATUS_SUCCESS) return st;
     int valid=ib_read(j,q,out) && powered(w);
     if (valid) {
         out->width=q->width;

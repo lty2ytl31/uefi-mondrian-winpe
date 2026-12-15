@@ -202,6 +202,9 @@ static void release_nc(void *p, size_t n)
     }
 }
 #include "ib.inc"
+#ifdef A730_DISPLAY_QUEUE
+#include "post.inc"
+#endif
 NTSTATUS A730FirstRelease(struct a730_windows *w)
 {
     if (!w || !w->used || w->released) return STATUS_INVALID_DEVICE_STATE;

@@ -76,3 +76,8 @@ NTSTATUS A730ColdStart(struct a730_windows *, const struct a730_board *,
 // Trusted serialized PASSIVE_LEVEL worker, with locked kernel buffers.
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS A730SubmitIB(struct a730_windows *,const struct k60_ib *,struct k60_pixels *);
+
+// Serialized worker only. Upload is private nonpaged shadow storage.
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS A730QueuePresent(struct a730_windows *,A730_POST *,
+    const DXGKARG_PRESENT_DISPLAYONLY *,volatile UINT32 *,SIZE_T);

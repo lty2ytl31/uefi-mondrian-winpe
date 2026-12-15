@@ -237,7 +237,7 @@ int k60_context_build(struct k60_smmu *s,struct k60_domain *d,uint64_t *table,
                       uint64_t pa,const ArmSmmu4KRange *bo,unsigned n)
 {
     struct k60_domain *base=&s->dom[GPU_DOMAIN];
-    if (!s->active || s->job || !table || !n || n>3 || d==base ||
+    if (!s->active || s->job || !table || !n || n>4 || d==base ||
         !in_range(pa,K60_TABLE_PAGES*4096) || ((uintptr_t)table&4095)) return 0;
     d->table=table;
     d->bank=base->bank;
