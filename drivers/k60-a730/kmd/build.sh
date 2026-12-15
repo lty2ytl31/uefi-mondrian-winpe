@@ -34,7 +34,7 @@ elif [[ $# != 1 ]]; then
     echo "usage: bash kmd/build.sh WORK [--first]" >&2
     exit 2
 fi
-sources=(firmware.c transport.c gmu.c hfi.c "$power" handshake.c wddm.c binary.c "${sources[@]}")
+sources=(firmware.c transport.c gmu.c hfi.c "$power" handshake.c wddm.c desktop.c binary.c "${sources[@]}")
 objects=()
 for src in "${sources[@]}"; do
     f=$(basename "$src" .c)
