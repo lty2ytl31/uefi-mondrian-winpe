@@ -27,6 +27,10 @@ static EFI_STATUS model(K60_ACTION a,const MONDRIAN_GPU_LEASE *l,
   if(fault/10==(unsigned)a){
     switch(fault%10){
       case 1:return EFI_ACCESS_DENIED;
+      // A successful status alone conveys no lease or drain proof.
+      case 6:*r=(K60_RECEIPT){0};break;
+      case 7:r->Fence=~(UINT64)0;break;
+      case 8:r->Fence=0;break;
       case 2:r->Epoch--;break;
       case 3:r->Ticket++;break;
       case 4:r->Action--;break;
@@ -44,7 +48,11 @@ int test(unsigned mode){
   CHECK(CALL(GpuAcquire)&&!echo);
   Resident.Expected=lease;
   Resident.Epoch=17;
+  CHECK(CALL(GpuAcquire)&&!echo&&!Resident.Stage);
   Resident.Run=model;
+  Resident.Epoch=0;
+  CHECK(CALL(GpuAcquire)&&!echo&&!Resident.Stage);
+  Resident.Epoch=17;
   CHECK(CALL(GpuSeal)&&!echo);
   lease.Rights++;
   CHECK(CALL(GpuAcquire)&&!echo);
