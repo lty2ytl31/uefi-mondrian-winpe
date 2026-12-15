@@ -49,7 +49,7 @@ class Bus:
 
     def fn(self,u,pc,size,ctx):
         _,gen,op,k,v,out,res=[u.reg_read(X+i) for i in range(7)]
-        assert gen==SEQ
+        assert gen==(SEQ if pc==OP and op==1 else SEQ+17)
         if pc==SCM:
             self.calls.append(op)
             assert unpack('<3Q',u.mem_read(v,24))[0]==13
@@ -64,12 +64,18 @@ class Bus:
             u.reg_write(X,1)
             return
         ans=0
-        if op==1:assert (k,v)==(13,Z)
+        if op==1:
+            assert (k,v)==(13,Z)
+            ans=0 if self.fail=='zero' else SEQ if self.fail=='repeat' else SEQ+17
         elif op==2:
             assert k in (332,336,337) and k not in self.irqs
             assert v==k-260
             self.irqs.add(k)
-        elif op==3:assert k in self.irqs
+        elif op==3:
+            assert k in self.irqs
+            if self.fail=='irq-loss' and 6 in self.ops:
+                u.reg_write(X,1)
+                return
         elif op==6:ans=2 if self.fail=='cold' else 1
         elif op==7:
             ans=self.reg.get(k,0)
@@ -141,14 +147,14 @@ class Combined(Power):
         super().fn(u,pc,size,ctx)
 
 if __name__=='__main__':
-    for fault in [(2,332),(2,336),(2,337),3,1]:
+    for fault in ['zero','repeat',(2,332),(2,336),(2,337),3,1]:
         b=Bus(fault)
         assert not b.run('Claim',SEQ) and not b.irqs
     for fault in [5,'transport',0x42000201,0x42000202,0x42000205]:
         b=Bus(fault)
         assert not b.start() and b.secure(5,1)
         assert b.run('Recover') and b.run('Drop')
-    failures=[6,7,8,10,11,12,13,14,0x42000206,'old','ifpc','stale',('timeout',0x16),('timeout',0x3c45)]
+    failures=['irq-loss',6,7,8,10,11,12,13,14,0x42000206,'old','ifpc','stale',('timeout',0x16),('timeout',0x3c45)]
     for fault in failures:
         b=Bus(fault)
         assert b.start() and not b.run('Recover') and not b.run('Drop'),fault
@@ -160,7 +166,11 @@ if __name__=='__main__':
         assert [i for i in b.ops if i>=10]==[10,11,12,13,14,15,15,15,16]
         assert (0x43 in b.reg)==(mode is None)
         if mode=='cold':assert not b.reg
-    print('PASS 27 board scenarios including 14 quarantine paths')
+    for vector in (0,72):
+        b=Bus()
+        b.u.mem_write(P+108,pack('<I',vector))
+        assert not b.run('Claim',SEQ) and not b.ops
+    print('PASS 32 board scenarios including 15 quarantine paths')
     for fault in (None,'old',10,13):
         pair=Combined(fault)
         pair.verify()

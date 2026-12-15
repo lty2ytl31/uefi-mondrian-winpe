@@ -59,13 +59,18 @@ __declspec(noinline) int K60Drop(struct k60_cycle *c)
 }
 __declspec(noinline) int K60Claim(struct k60_cycle *c,uint32_t generation)
 {
-    if (!generation || c->epoch || c->closing || c->drained || !c->bus.scm) return 0;
+    if (!generation || c->failed || c->epoch || c->closing || c->drained || !c->bus.scm) return 0;
     for (unsigned i=0;i<3;i++) {
         if (!c->vectors[i]) return 0;
         for (unsigned j=0;j<i;j++) if (c->vectors[i]==c->vectors[j]) return 0;
     }
+    // The local PnP counter can repeat after re-enumeration. The parent
+    // must issue a nonzero token unique across leases, including restarts.
+    uint32_t token=0;
     c->epoch=generation;
-    if (!operation(c,CLAIM,13,BOARD_ZAP_PA,NULL)) { c->epoch=0; return 0; }
+    if (!operation(c,CLAIM,13,BOARD_ZAP_PA,&token)) { c->epoch=0; return 0; }
+    if (!token || token==generation) { c->closing=1; return 0; }
+    c->epoch=token;
     for (unsigned i=0;i<3;i++) {
         if (!operation(c,MASK_IRQ,lines[i],c->vectors[i],NULL)) break;
         c->held|=1u<<i;
@@ -174,7 +179,7 @@ __declspec(noinline) int K60Recover(struct k60_cycle *c)
         c->dirty=0;
     }
     v=0;
-    if (!operation(c,HARD_RESET,0,0,NULL) || !operation(c,DRAIN,0,0,&v) ||
+    if (!masked(c) || !operation(c,HARD_RESET,0,0,NULL) || !operation(c,DRAIN,0,0,&v) ||
         v!=c->epoch || !operation(c,REVOKE_ROUTES,0x3f,0,NULL) ||
         !operation(c,SYNC_TLB,3,0,NULL) || !masked(c) ||
         !operation(c,RESTORE_VOTES,0,0,NULL)) return 0;
