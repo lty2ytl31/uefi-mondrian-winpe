@@ -2,7 +2,7 @@
 
 本配置在八核 DDR16、WinPE USB、UEFI UFS、单卷 userdata、
 A730 资源和触摸配置基础上增加 `-D MONDRIAN_K9GP=1`。
-产物在 Build/mondrianK9gpPkg。旧配置保持独立。无需修改 PE。
+产物在 Build/mondrianOwnerPkg。旧配置保持独立。授权路径需要配套的 0.1.0.3 触摸驱动。
 
 ## 授权边界
 
@@ -25,7 +25,34 @@ drivers/k60-touch/power.c 第 24–35 行和 GPU kmd/first/rails.c
 第 8、95–121 行使用同一个 APSS DRV2 TCS3。所有者必须持续供电、
 保证两方访问互斥，并绑定 OEM8 的 ldoc2 电源地址。仅检查空闲位
 无法满足条件。TouchPolicy 的两位由所有者声明，UEFI 不提供仲裁器。
-现有两套驱动没有共用锁，不能自行置位。
+授权时，WinPeTouchLease.asl 通过同一 K9OK 选择器取消触摸的 DRV2 窗口。
+触摸 0.1.0.3 要求两个 GPIO 窗口与唯一 K9GP 同时出现。面板未供电时
+返回诊断状态，禁止尝试 TCS3。无授权时恢复旧的三个窗口和 OEM8 投票。
+旧触摸驱动在两窗口模式下会拒绝启动。该机制只约束这两个配套驱动，
+无法隔离其他特权软件。
+
+## 在线所有权检查
+
+HOB 之后还必须有唯一的 gMondrianGpuOwnerProtocolGuid 提供者。
+这是项目内部 ABI。当前没有找到 K60 原厂对应的可信实现，固件未安装
+模拟提供者。接口定义在 MondrianGpuLease.h。可信 DXE 及其下层须保证：
+
+- GpuAcquire 原子消费当次冷启动票据，取得 PAS13 及 SCM 排他权，
+  保证面板持续供电，冻结总线、保持复位、停止两个 TBU，并允许
+  非安全侧访问五个映射页。拒绝后不得使用其他所有者的资源。
+- GpuSeal 需要独立确认互连完成并返回驱动所需的冷状态。跨越
+  ExitBootServices 的保证由常驻层维持。UEFI 的协议函数只在 BDS 调用。
+- GpuQuarantine 只针对该请求。必须幂等，拒绝其他票据，遇到未完成
+  的 SMC 时不得发送新的 SCM 操作。失败时保持复位并禁止重用。
+  BDS 自身仅尝试一次，不承诺平台隔离一定成功。
+
+GpuOwner.h 只发送 INFO 查询和 PIL 支持查询，处理 x6 续调。参考
+[Linux qcom_scm_pas_supported](https://github.com/torvalds/linux/blob/v6.6/drivers/firmware/qcom_scm.c)
+和 install/native.h。支持查询不能取得独占。AdspBoot.c 第 162 行记录了
+另一外设支持查询返回零的情况。这里遇零仍拒绝，不推断 PAS13 状态。
+双 TBU 采样按照 arm-smmu-qcom.c 第 529–552、645–686 行，
+仅在已停止且受信任的窗口中采集。两个空位图本身不保证下游写入可见。
+唯一协议、票据回显及 ACPI 校验均无法抵御不可信固件。
 
 ## 交接和回退
 
@@ -52,4 +79,6 @@ python3 drivers/k60-a730/install/test_native.py "$NATIVE" "$CHECK/synthetic-k9gp
 及 UEFI 协议。ACPICA 求值两套资源。逐字段清零、无效票据、错档、
 错误触摸地址、单项触摸保证、短表、重复授权及两步安装失败均拒绝。
 签名 SYS 使用 BDS 输出的模拟表，在模拟硬件和监控器下运行首帧与隔离
-测试。此测试不证明实机安全调用、DRAM 事务完成或 GPU 实际显示。
+测试。还覆盖拒绝或重复的提供者、查询超时、复位丢失、陈旧快照、
+未清空的任一 TBU、交接后停止位未释放、GX 状态不符及 TCS3 再次忙碌。
+此测试不证明实机安全调用、DRAM 事务完成或 GPU 实际显示。
