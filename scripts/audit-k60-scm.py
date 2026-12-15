@@ -38,6 +38,10 @@ def audit(path, extractor):
     start = 4096
     length, = unpack_from("<Q", blob, start+32)
     require(blob[start+40:start+44] == b"_FVH" and 0 < length <= len(blob)-start, "FV")
+    header, = unpack_from("<H", blob, start+48)
+    require(56 <= header <= length and not header % 2 and
+            not sum(unpack_from(f"<{header//2}H", blob, start)) % 65536, "FV header checksum")
+    print("FV header checksum valid", start, length)
     with TemporaryDirectory() as tmp:
         fv = Path(tmp)/"stock.fv"
         fv.write_bytes(blob[start:start+length])
@@ -45,6 +49,25 @@ def audit(path, extractor):
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
         print(log.stdout.decode(errors="replace").strip())
         files = list(Path(tmp).rglob("body.bin"))
+        runtime = []
+        images = 0
+        for file in files:
+            d = file.read_bytes()
+            if d[:2] != b"MZ":
+                continue
+            off, = unpack_from("<I", d, 60)
+            if d[off:off+6] != b"PE"+bytes([0, 0, 100, 170]):
+                continue
+            images += 1
+            if unpack_from("<H", d, off+92)[0] == 12:
+                module = file.parent.parent.name.split(" ", 1)[-1]
+                runtime.append(module)
+                if module == "RscRtDxe":
+                    require(b"ReportStatusCodeRouterRuntimeDxe.c" in d, "unknown RSC")
+                if module == "SCHandlerRtDxe":
+                    require(b"StatusCodeHandlerRuntimeDxe.c" in d, "unknown handler")
+        require(images == 95 and len(runtime) == 10, "unexpected EFI extraction coverage")
+        print("ARM64 PE images", images, "runtime", len(runtime), sorted(runtime))
         for name in ("ScmDxeLA", "PILDxe", "PILProxyDxe", "uefipil.cfg"):
             candidates = [f.read_bytes() for f in files
                           if f.parent.parent.name.endswith(" "+name)]
