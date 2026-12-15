@@ -49,7 +49,7 @@ IssueLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power,
     return FALSE;
   }
   if (!GpuTransfer (Owner, GpuAcquire, Grant)) {
-    return FALSE;
+    goto Quarantine;
   }
   if (!GpuPasSupported () || !GpuTcsIdle () || !GpuFrozen () ||
       !GpuSnapshot (0x03DE9000) || !GpuFrozen () ||

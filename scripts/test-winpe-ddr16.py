@@ -180,13 +180,63 @@ def acpi(hob, gpu=None, case="valid", lease=None):
     # and checksums are produced by the actual code in BdsDxe.
     token = BUF+0x20000
     native = "gMondrianGpuLeaseHobGuid" in arm.addr
+    ops, probes, captures = [], [], []
     if native:
+        hooks.append(END+36)
         hooks.extend([arm.addr["GetNextGuidHob"], END+32])
         arm.ptr(acpi+8,END+32)
         if lease:
             grant, fail, result = lease
             guid = arm.read(arm.addr["gMondrianGpuLeaseHobGuid"],16)
             arm.write(token,struct.pack("<HHI",4,24+len(grant),0)+guid+grant)
+
+            owner = BUF+0x25000
+            arm.ptr(owner,1)
+            arm.ptr(owner+8,END+36)
+            tbus=(0x3de9000,0x3ded000)
+            def device():
+                for base in (*tbus,0x3d0f000,0x3d7e000,0x3d99000,0x17a20000,0x17a21000):
+                    arm.uc.mem_map(base,4096)
+                for a in (0x3d7e000,0x3d99058,0x3d99358,0x3d9958c):
+                    arm.write(a,struct.pack("<I",1))
+                arm.ptr(0x3d0f118,0 if fail=="gbif" else 2)
+                arm.ptr(0x17a20000,0x20700)
+                arm.write(0x17a2000c,struct.pack("<I",0x80008000))
+                arm.ptr(0x17a214f8,int(fail!="busy"))
+                for i,base in enumerate(tbus):
+                    arm.ptr(base,65536)
+                    arm.ptr(base+32,0 if fail=="halt" and i else 2)
+                    arm.ptr(base+0x138,int(fail==f"pending{i}"))
+                    arm.ptr(base+0x178,int(fail=="stale"))
+                def capture(mu,kind,addr,size,val,ctx):
+                    base=addr-0x130
+                    assert base in tbus and size==8 and val in (128,262144,0)
+                    if val==262144:
+                        captures.append(base)
+                    arm.ptr(base+0x178,int(val==262144 and fail!="timeout"))
+                    if fail=="lost" and val==0:
+                        arm.ptr(0x3d7e000,0)
+                arm.uc.hook_add(u.UC_HOOK_MEM_WRITE,capture,begin=tbus[0],end=tbus[1]+4095)
+
+            def monitor(mu,pc,size,ctx):
+                assert ops==[1]
+                fn,info,arg=map(arm.arg,range(3))
+                assert info==1
+                if fn==1:
+                    assert arm.arg(6)==12345 and arg==13
+                else:
+                    assert not arm.arg(6)
+                    probes.append((fn,arg))
+                    assert probes==expected[:len(probes)]
+                interrupted=fn==0x42000207 and fail in ("resume","stuck")
+                mu.reg_write(UC_ARM64_REG_X0,int(interrupted or fail=="stuck" and fn==1))
+                mu.reg_write(UC_ARM64_REG_X0+6,12345)
+                mu.reg_write(UC_ARM64_REG_X0+1,int(fail!="unsupported" or arg!=13))
+                mu.reg_write(UC_ARM64_REG_PC,pc+4)
+            expected=[(0x42000601,0x02000200+i) for i in (1,2,5,6,7)]+[(0x42000207,13)]
+            for ins in re.finditer(struct.pack("<I",0xd4000003),arm.read(BASE,BUF-BASE)):
+                pos=BASE+ins.start()
+                arm.uc.hook_add(u.UC_HOOK_CODE,monitor,begin=pos,end=pos)
 
     def fake(mu, pc, size, user):
         ret = 0
@@ -199,6 +249,16 @@ def acpi(hob, gpu=None, case="valid", lease=None):
         elif native and pc == arm.addr["GetNextGuidHob"]:
             assert lease and arm.arg(1)==token+24+len(grant)
             ret = token if fail=="duplicate" else 0
+        elif pc==END+36:
+            op=arm.arg(0)
+            assert arm.arg(1)==13 and arm.read(arm.arg(2),48)==grant
+            ops.append(op)
+            if op==2:
+                assert probes==expected and captures==list(tbus)
+            if (op==1 and fail=="denied") or (op==2 and fail=="seal"):
+                ret=(1<<63)|15
+            else:
+                arm.write(arm.arg(3),bytes(4) if fail=="echo" else grant[12:16])
         elif pc == END+32:
             assert arm.arg(1)==123 and result.pop()[:4]==b"K9GP"
         elif gpu and pc == arm.addr["GetHobList"]:
@@ -215,8 +275,17 @@ def acpi(hob, gpu=None, case="valid", lease=None):
             assert not any(arm.read(pool,0x20000))
         elif pc == END + 4:
             guid = arm.arg(0)
-            assert guid in [arm.addr[k] for k in ["gEfiAcpiTableProtocolGuid", "gEfiSmbiosProtocolGuid"]]
-            arm.ptr(arm.arg(2), acpi if guid == arm.addr["gEfiAcpiTableProtocolGuid"] else bios)
+            if native and guid==arm.addr["gMondrianGpuOwnerProtocolGuid"]:
+                assert lease
+                if fail=="absent":
+                    ret=(1<<63)|14
+                else:
+                    arm.ptr(arm.arg(2),owner)
+                    if fail not in ("denied","echo"):
+                        device()
+            else:
+                assert guid in [arm.addr[k] for k in ["gEfiAcpiTableProtocolGuid", "gEfiSmbiosProtocolGuid"]]
+                arm.ptr(arm.arg(2), acpi if guid == arm.addr["gEfiAcpiTableProtocolGuid"] else bios)
         elif pc == END + 8:
             body = arm.read(arm.arg(1), arm.arg(2))
             if lease and body[:4] in (b"K9GP",b"SSDT"):
@@ -248,6 +317,13 @@ def acpi(hob, gpu=None, case="valid", lease=None):
     ]:
         arm.uc.hook_add(u.UC_HOOK_CODE, fake, begin=p, end=p)
     arm.run(arm.addr["UpdateAcpiTables"])
+    if lease:
+        if result:
+            assert ops==[1,2] and probes==expected and captures==list(tbus)
+        elif ops:
+            assert ops in ([1,3],[1,2,3]),ops
+        if fail in ("absent","echo","denied"):
+            assert not probes and not captures
     assert not allocated
     if gpu and case == "valid" and hob[0] == 1 and source[40:42] == b'\4\0':
         rail = tables.pop()
@@ -286,7 +362,7 @@ def verify_footprint(v, image, gpu_work=None, userdata=False):
     print("Static fallback in the packed image:")
     fallback = v["memory_ranges"](fd, fv, 5)
     v["aml"](tables, bool(gpu_work))
-    if gpu_work and root.parent.name != "mondrianK9gpPkg":
+    if gpu_work and root.parent.name != "mondrianOwnerPkg":
         assert tables[b"SSDT"] == (gpu_work/"checks/acpi/GpuResources.aml").read_bytes()
     return tables, fallback
 
@@ -318,7 +394,7 @@ def run_tests():
         if args.touch_work:
             build = Path("Build/mondrianTouchPkg/DEBUG_CLANGPDB")
         if args.k9gp:
-            build = Path("Build/mondrianK9gpPkg/DEBUG_CLANGPDB")
+            build = Path("Build/mondrianOwnerPkg/DEBUG_CLANGPDB")
         aarch, sec, bds = (build / path.relative_to(root) for path in (aarch,sec,bds))
         root = build
     tables, fallback = verify_footprint(v, args.image, args.a730_work, args.ufs_flat)
@@ -394,9 +470,12 @@ def run_tests():
                     bad=words.copy()
                     bad[index]=value
                     assert not inject(bad)
-                for failure in ("short","duplicate",b"K9GP",b"SSDT"):
+                for failure in ("short","duplicate",b"K9GP",b"SSDT","absent","denied","echo",
+                                "busy","stale","gbif","halt","lost","unsupported","stuck",
+                                "pending0","pending1","timeout","seal"):
                     assert not inject(words,failure)
                 ticket, switch=inject(words)
+                assert inject(words,"resume")==[ticket,switch]
                 assert ticket[:4]==b"K9GP" and not sum(ticket)%256 and len(ticket)==64
                 assert ticket[36:]==struct.pack("<7I",*words[1:8])
                 assert switch[:4]==b"SSDT" and not sum(switch)%256

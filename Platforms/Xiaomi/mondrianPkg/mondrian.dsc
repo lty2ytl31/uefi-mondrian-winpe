@@ -100,7 +100,7 @@
   !error MONDRIAN_WINPE_USB requires the BYDJ PE profile (MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1)
 !endif
 !if $(MONDRIAN_K9GP) == 1
-  OUTPUT_DIRECTORY               = Build/mondrianK9gpPkg
+  OUTPUT_DIRECTORY               = Build/mondrianOwnerPkg
 !elseif $(MONDRIAN_TOUCH) == 1
   OUTPUT_DIRECTORY               = Build/mondrianTouchPkg
 !elseif $(MONDRIAN_UFS_FLAT) == 1
