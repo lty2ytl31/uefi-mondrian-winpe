@@ -230,7 +230,7 @@ __declspec(dllexport) NTSTATUS screen(struct fixture *f,UINT32 *pixels,
     if (pixels!=a.screen.pixels) return STATUS_DATA_ERROR;
     if (bad==3) display.generation++;
     if (bad==4) f->mode=2;
-    RECT rects[]={{1,0,5,33},{3,3199,8,3200}};
+    RECT rects[]={{0,0,1440,33},{3,3199,8,3200}};
     DXGKARG_PRESENT_DISPLAYONLY p={0};
     p.pSource=src;
     p.BytesPerPixel=4;
@@ -248,4 +248,34 @@ __declspec(dllexport) NTSTATUS screen(struct fixture *f,UINT32 *pixels,
 __declspec(dllexport) void near_end(struct fixture *f)
 {
     f->w.attempt.wptr=f->w.attempt.rptr=8183;
+}
+
+// Simulated Dxgkrnl only. Sentinels in unused slots are never called.
+static unsigned registered;
+NTSTATUS DxgkInitializeDisplayOnlyDriver(PDRIVER_OBJECT driver,PUNICODE_STRING path,
+                                         PKMDDOD_INITIALIZATION_DATA t)
+{
+    if (!driver || !path || t->DxgkDdiPresentDisplayOnly!=A730PresentDisplayOnly)
+        return STATUS_INVALID_PARAMETER;
+    registered++;
+    return registered==1?STATUS_UNSUCCESSFUL:STATUS_SUCCESS;
+}
+__declspec(dllexport) int registration(void)
+{
+    UNICODE_STRING path={0};
+    KMDDOD_INITIALIZATION_DATA t;
+    PDRIVER_OBJECT owner=(PDRIVER_OBJECT)&t;
+    RtlFillMemory(&t,sizeof(t),1);
+    t.Version=DXGKDDI_INTERFACE_VERSION;
+    t.DxgkDdiPresentDisplayOnly=NULL;
+    PDXGKDDI_COMMITVIDPN saved=t.DxgkDdiCommitVidPn;
+    t.DxgkDdiCommitVidPn=NULL;
+    if (A730RegisterDisplay(owner,&path,&t)!=STATUS_INVALID_PARAMETER || registered) return 1;
+    t.DxgkDdiCommitVidPn=saved;
+    if (A730RegisterDisplay(owner,&path,&t)!=STATUS_UNSUCCESSFUL ||
+        t.DxgkDdiPresentDisplayOnly || registered!=1) return 2;
+    if (A730RegisterDisplay(owner,&path,&t) || registered!=2 ||
+        t.DxgkDdiPresentDisplayOnly!=A730PresentDisplayOnly) return 3;
+    if (A730RegisterDisplay(owner,&path,&t)!=STATUS_INVALID_PARAMETER || registered!=2) return 4;
+    return 0;
 }

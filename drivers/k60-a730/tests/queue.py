@@ -51,6 +51,8 @@ class Queue(Model):
             dst=self.walk(d,'post')
             assert self.alloc[-3][0]<=src<=self.alloc[-3][0]+self.alloc[-3][1]-4*n
             assert FB<=dst<=FB+SIZE-4*n
+            assert self.walk(r+4*n-1,"upload")==src+4*n-1
+            assert self.walk(d+4*n-1,"post")==dst+4*n-1
             self.u.mem_write(dst,bytes(self.u.mem_read(src,4*n)))
         fence=self.walk(w[9],'fence')
         assert fence==self.alloc[-2][0]
@@ -59,6 +61,7 @@ class Queue(Model):
 
     def exercise(self,stale):
         self.stale=stale
+        assert self.call("registration")==0
         for addr in (FB,UP,SRC):self.u.mem_map(addr,SIZE)
         assert not self.call('start',STATE,0,base,CRS,ZAP,SEQ)
         self.ib=self
@@ -76,7 +79,7 @@ class Queue(Model):
         for bad in (1,2,3,4):
             assert draw(bad) and len(self.doorbells)==before and not self.pool
         for y in [*range(33),3199]:
-            self.u.mem_write(SRC+y*5760,bytes([y%255+1])*40)
+            self.u.mem_write(SRC+y*5760,bytes([y%255+1])*5760)
         status=draw(0)
         if stale:
             assert status and draw(0) and len(self.doorbells)==before+1 and self.pool
@@ -84,7 +87,7 @@ class Queue(Model):
             assert not status,(hex(status),self.report())
             assert self.wide(TTBR)==self.boot and not self.pool and len(self.doorbells)==before+3
             for y in [*range(33),3199]:
-                x,n=(3,5) if y==3199 else (1,4)
+                x,n=(3,5) if y==3199 else (0,1440)
                 expect=(bytes(4*x)+bytes([y%255+1])*(4*n)).ljust(5760,b'\0')
                 assert self.u.mem_read(FB+y*5760,5760)==expect
         self.active=False
