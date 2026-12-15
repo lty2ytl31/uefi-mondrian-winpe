@@ -222,3 +222,29 @@ K60Panel.sys 已修复构建与运行时边界问题：链接参数补齐 `/tsaw
   1. 需补充 WDDM 2.0 虚拟地址/页表回调（`DxgkDdiCreateProcess`/`GetRootPageTableSize`/`UpdatePageTable`）；
   2. 需提供用户态 ARM64 UMD（D3D11/D3D12，如 `K60UmdArm64.dll`）以配合桌面窗口管理器（DWM）渲染；
   3. 需对接实机 `K60A730` GPU 真机上电（解决 `start_cx()` `BUSY`）与硬件环形缓冲区/中断提交。
+
+### 第五阶段：WDDM 2.0 GpuVA / 页表框架与 ARM64 UMD 骨架
+
+在 `feat/k60-wddm-render` 分支进一步将 `K60Wddm.sys` 升级至 **WDDM 2.0**
+（`DXGKDDI_INTERFACE_VERSION_WDDM2_0` / `0x5023`，`wddm_va.inc`），并新增 ARM64
+用户态显示驱动（UMD）骨架（`umd/umd_arm64.c`、`umd/umd.sh`、`tests/umd_arm64.py`）：
+
+- **WDDM 2.0 GpuVA 与页表回调（`kmd/wddm_va.inc`）**：
+  - `QueryAdapterInfo` 补充 `DXGKQAITYPE_UMDRIVERPRIVATE`、`DXGKQAITYPE_GPUMMUCAPS`
+    （36 位 GpuVA、3 级 4 KB 页表、支持只读/不可执行属性）与 `DXGKQAITYPE_PAGETABLELEVEL_DESC`
+    （`6/9/9` 位三级索引）。
+  - 实现 `CreateProcess`/`DestroyProcess`、`GetRootPageTableSize`/`SetRootPageTable`、
+    `MapCpuHostAperture`/`UnmapCpuHostAperture`（批量预校验 + 失败原子回滚）以及
+    `BuildPagingBuffer` 的 `UPDATE_PAGE_TABLE`（PM4 `CP_MEM_WRITE` + `CP_WAIT_FOR_IDLE` 编码）
+    与 `FLUSH_TLB` 编码。
+- **ARM64 UMD 骨架（`umd/umd_arm64.c` -> `K60UmdArm64.dll`）**：
+  - 导出 `OpenAdapter10_2` 与 `OpenAdapter`，实现 `CalcPrivateDeviceSize`、
+    `CreateDevice`、`DestroyDevice`、`GetSupportedVersions`、`GetCaps` 与 `CheckFormatSupport`
+    适配器/设备生命周期骨架，编译零警告零错误（4,608 B，`TSAWARE=False`、校验和 `0x8acb` 有效）。
+- **电脑端离线验证**：
+  - `K60Wddm.sys`（31,232 B，`TSAWARE=False`、校验和 `0xa2bb` 有效、17/17 WinPE 28000
+    `ntoskrnl.exe` 导入零缺失）；
+  - `tests/wddm_full.py` **90/90 项检查全过**、原有 55 项回归（`legacy.log`）全过；
+  - `tests/umd_arm64.py` 覆盖 `OpenAdapter10_2` -> `CreateDevice` -> `DestroyDevice` ->
+    `CloseAdapter`、`GetCaps`、`CheckFormatSupport`、`OpenAdapter` 与 2x16 槽位，**0 泄漏全过**。
+
