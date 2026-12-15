@@ -52,3 +52,25 @@ require(all(read(0x1c1974b8 + n*8, "Q") == 0 for n in range(39)),
 print("PASS reviewed selector: remote state default, shutdown descriptor")
 print("PASS one PAS13 record in 19; 39 zero slots before runtime setup")
 print("PASS shutdown lock / body / unlock; no runtime grant inferred")
+
+# Check direct stores in the shared PIL code, not a live PAS13 trace.
+record = 0x1c179500 + ids.index(13)*0x498
+require(read(record+0x490, "Q") == 0, "initial state pair")
+for setter, store, state in [
+    (0x1c05e5e0, 0x1c05e5e4, 1),
+    (0x1c05e228, 0x1c05e230, 2),
+    (0x1c05e6d8, 0x1c05e6dc, 2),
+    (0x1c05e700, 0x1c05e708, 3),
+    (0x1c05e794, 0x1c05e798, 4),
+    (0x1c05e7a0, 0x1c05e7a8, 5),
+]:
+    ins = read(store)
+    require(ins & 0xfffffc00 == 0xb9000000 | (0x490//4 << 10),
+            "unexpected state store")
+    require(read(setter) == 0x52800000 | (state << 5) | (ins & 31),
+            "unexpected state immediate")
+require(call(0x1c05dfa4) == call(0x1c05e41c) == 0x1c03dccc,
+        "initial and final clear helper")
+require(call(0x1c05e3f0) == 0x1c05e994 and call(0x1c05ea0c) == 0x1c05fab8,
+        "conditional cleanup")
+print("PASS shared PIL stores 1..5, conditional cleanup, paired clear sites")
