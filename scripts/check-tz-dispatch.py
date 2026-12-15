@@ -74,3 +74,22 @@ require(call(0x1c05dfa4) == call(0x1c05e41c) == 0x1c03dccc,
 require(call(0x1c05e3f0) == 0x1c05e994 and call(0x1c05ea0c) == 0x1c05fab8,
         "conditional cleanup")
 print("PASS shared PIL stores 1..5, conditional cleanup, paired clear sites")
+
+# Separate the default callback pair, object state and range transfer.
+require(read(record+0x430, "Q") == read(record+0x438, "Q") == 0,
+        "overridden callbacks")
+require((read(record+0x424), read(record+0x428)) == (0, 2),
+        "unexpected callback selection")
+require(call(0x1c05effc) == call(0x1c05f4dc) == 0x1c038438,
+        "callback trampoline")
+require(call(0x1c05fa34) == 0x1c06a124 and
+        call(0x1c06a158) == call(0x1c06a394) == 0x1c06a1bc,
+        "shared callback helper")
+require(call(0x1c05f89c) == call(0x1c05fbe8) == 0x1c0f25c8,
+        "separate range callers")
+require(read(record+0x45c, "B") == 0, "changed transfer flag")
+branch = read(0x1c05fb18)
+require(branch & 0xff00001f == 0x34000009 and
+        0x1c05fb18 + ((branch >> 5) & 0x7ffff)*4 == 0x1c05fc14 and
+        read(0x1c05fc14) == 0x2a1f03f3, "zero flag success path")
+print("PASS default callback selection; state success need not transfer a range")
