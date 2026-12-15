@@ -216,7 +216,7 @@ NTSTATUS A730SubmitIB(struct a730_windows *w,const struct k60_ib *q,struct k60_p
         out->height=q->height;
         out->fence=j->serial;
         out->abi=K60_IB_ABI;
-    } else stop(&engine,BAD_RESULT);
+    } else if (w->attempt.fault==PASS) w->attempt.fault=BAD_RESULT;
     release_job(w);
     return valid?STATUS_SUCCESS:STATUS_DATA_ERROR;
 }

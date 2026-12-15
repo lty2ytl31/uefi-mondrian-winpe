@@ -137,7 +137,7 @@ NTSTATUS A730PostPresent(A730_POST *a,const DXGKARG_PRESENT_DISPLAYONLY *p,A730_
             words[n++]=0;
             words[n++]=(UINT32)c->dst+offset;
             words[n++]=0;
-            if (n==192) {
+            if (n==192 || y+1==r.bottom) {
                 st=c->submit(c->cookie,words,n);
                 if (st!=STATUS_SUCCESS) goto fault;
                 n=0;
