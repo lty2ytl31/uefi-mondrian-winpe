@@ -1,4 +1,4 @@
-# K60 ARM64 供电和时钟诊断 0.4.0.7
+# K60 ARM64 供电和时钟诊断 0.4.0.8
 
 用于 Redmi K60 mondrian 路线 A 的测试签名包。需要 OEM7 和完整 7 MMIO / 3 IRQ。
 不包含 PE 或固件。未验证实机安装，仅确认后安装，不自动重启。请勿混用旧版 SYS。
@@ -94,3 +94,43 @@ V7 照片记录了 0.4.0.6 的预检结果。W4 为 9，状态为零，sCR0 为
 v7-gfsr、v7-cb、v7-drift、v7-id 分别覆盖全局故障、上下文故障、
 控制状态变化和标识不匹配。ID1、ID2、外设响应及认证结果来自模型。
 GMU、HFI、栅栏和离屏像素均为模拟验证。尚无实机首帧或桌面加速证据。
+
+## 0.4.0.8 板级支持的边界
+
+仅限电脑端开发。包含 K60Board.sys 和 K60A730.sys，测试签名。
+现有 V7 固件、ACPI 和 PE 均未提供下述 K60_PLATFORM_V1 父栈服务。
+本包不会凭借 OEM7、设备 ID 或预检成功就获得 SCM 或 IRQ 权限。
+父栈返回 STATUS_NOT_SUPPORTED 时只开放原诊断路径，仍应看到 P3 E6。
+接口无效或独占失败时拒绝上电。本包不能直接启用实机加速。
+
+### 平台服务
+
+install/platform.h 定义内核专用接口。install/board_provider.c 在 Prepare
+查询下层驱动。接口须保持引用并保证回调有界。LIVE 查询不得阻塞。
+CLAIM 的入参是本次请求编号，返回值必须是平台签发的独立、非零、
+跨枚举不重复的授权编号。后续所有操作都绑定这个编号。提供方须真实
+控制 SCM 时钟、DDR、RSC、GCC、ZAP 专用区、上下文和流。MASK_IRQ
+需要按原始 GSI 和翻译向量独占、屏蔽并同步处理程序，直到反向释放。
+PERMIT_READ 和 PERMIT_WRITE 只检查窗口访问是否安全，实际访问由
+K60Board 执行。QUIESCE 负责阻止新事务并建立 RPMh 和 AHB 安全条件。
+WAIT_ACK 参数单位为微秒。每次 halt 最多等待 1000 次，每次 100 微秒。
+父栈必须执行硬复位保持、互连排空确认、撤销六条路由、两组上下文
+失效和同步、恢复平台投票。不得用固定成功值或回显输入替代硬件确认。
+
+PAS 回调仅允许子系统 13。发布 4 KiB 非缓存元数据、初始化、配置
+保留区、发布段和认证按顺序执行。SCM 适配必须处理 SMCCC64 调用、
+中断续调及有界重试。检查调用返回、传输状态和安全世界结果。涉及
+安全世界后，回收还要求 PAS shutdown 成功。未实现通用 SMC 入口。
+平台服务仍需针对目标固件实现和验证，不能直接套用其他 SoC 服务。
+
+### 依据和测试
+
+KGSL 9ae3998 adreno_gen7_gmu.c 第 743–757、1109–1190 行提供 GX、
+RPMh 状态和恢复顺序。PongAdrenoZap.c 第 58–70、108–136 行定义认证
+调用。UniXNU-pong 的迁移说明和 userland 无可复用的 Windows 父栈服务。
+微软接口文档见 https://learn.microsoft.com/windows-hardware/drivers/ddi/wdffdo/nf-wdffdo-wdffdoqueryforinterface 。
+
+用 python3 install/test_platform.py WORK 执行带签名板级 SYS 中的函数。
+32 个场景含 15 种回收失败。另有 4 个场景从主 SYS 转发授权、发布、
+认证和回收调用，验证首帧及失败时保留内存。模拟器提供父栈、寄存器、
+安全世界和 GPU 响应。未运行真实 WDF 父栈枚举、物理中断或手机固件。
