@@ -41,8 +41,17 @@ static int update(volatile ULONG *p,ULONG bits)
 __declspec(noinline) int K60Smc13(uint32_t fn,uint32_t info,const uint64_t *a,
                                  int32_t *transport,int64_t *result)
 {
-    if (!a || !transport || !result || a[0]!=13) return 1;
+    if (!a || !transport || !result) return 1;
+    int query=fn==0x42000601 || fn==0x42000207;
+    if (fn!=0x42000601 && a[0]!=13) return 1;
     switch (fn) {
+    case 0x42000601:
+        if (a[0]!=0x02000201 && a[0]!=0x02000202 && a[0]!=0x02000205 &&
+            a[0]!=0x02000206 && a[0]!=0x02000207) return 1;
+        // fall through
+    case 0x42000207:
+        if (info!=1 || a[1] || a[2]) return 1;
+        break;
     case 0x42000201:
         if (info!=130 || !a[1] || (a[1]&4095) || a[1]>=(1ULL<<36) || a[2]) return 1;
         break;
@@ -59,7 +68,7 @@ __declspec(noinline) int K60Smc13(uint32_t fn,uint32_t info,const uint64_t *a,
     unsigned busy=0;
     for (unsigned i=0;i<64;i++) {
         register uint64_t x0 __asm__("x0")=command,x1 __asm__("x1")=info;
-        register uint64_t x2 __asm__("x2")=13,x3 __asm__("x3")=a[1],x4 __asm__("x4")=a[2];
+        register uint64_t x2 __asm__("x2")=a[0],x3 __asm__("x3")=a[1],x4 __asm__("x4")=a[2];
         register uint64_t x5 __asm__("x5")=0,x6 __asm__("x6")=cookie,x7 __asm__("x7")=0;
         __asm__ volatile("dsb sy\n\tsmc #0\n\tisb"
             : "+r"(x0),"+r"(x1),"+r"(x2),"+r"(x3),"+r"(x4),"+r"(x5),"+r"(x6),"+r"(x7)
@@ -75,10 +84,25 @@ __declspec(noinline) int K60Smc13(uint32_t fn,uint32_t info,const uint64_t *a,
         // call. Never issue PAS shutdown over an unresolved continuation.
         if ((int64_t)x0>0) return 2;
         *transport=(int32_t)x0; *result=(int64_t)x1;
-        return x0!=0 || x1!=0;
+        return x0!=0 || x1!=(uint64_t)query;
     }
     return 2;
 }
+// Test the Windows execution context after EBS. Only a live K9GP
+// handoff permits probing. Availability grants no ownership by itself.
+static int windows_pas13(void)
+{
+    static const uint32_t ids[]={0x02000201,0x02000202,0x02000205,0x02000206,0x02000207,13};
+    if (KeGetCurrentIrql()!=PASSIVE_LEVEL) return 0;
+    for (unsigned i=0;i<6;i++) {
+        const uint64_t args[]={ids[i],0,0};
+        int32_t transport;
+        int64_t result;
+        if (K60Smc13(i==5?0x42000207:0x42000601,1,args,&transport,&result)) return 0;
+    }
+    return 1;
+}
+
 // Like KGSL, serialize the whole operation including SCM continuations.
 // No spinning across a sleeping SMC. Reject concurrent submissions.
 static volatile LONG pas_taken;
@@ -326,11 +350,12 @@ static int native_op(void *opaque,uint32_t gen,uint32_t op,uint64_t key,uint64_t
     struct k60_native *n=opaque;
     if (!out || !gen) return 1;
     if (op==CLAIM) {
-        if (key!=13 || value!=BOARD_ZAP_PA || n->epoch || n->stage || n->fault ||
+        if (pas_owner!=n || key!=13 || value!=BOARD_ZAP_PA || n->epoch || n->stage || n->fault ||
             n->online!=7 || !n->ticket || n->ticket==gen ||
             rr(GM(n,0x1f800))!=1 || rr(GM(n,0x1f8d0))==MAXULONG ||
             !(rr(GM(n,0x1f8d0))&1) || rr(n->core+0x3c45) ||
-            (rr(n->core+0x3c46)&3) || pas_owner!=n) return 1;
+            (rr(n->core+0x3c46)&3) || !windows_pas13() ||
+            n->online!=7 || n->fault) return 1;
         n->epoch=*out=n->ticket;
         n->stage=N_OWNED;
         return 0;

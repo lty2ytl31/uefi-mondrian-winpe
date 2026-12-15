@@ -57,7 +57,7 @@ static int locked_Drop(struct k60_cycle *c)
     c->epoch=0;
     return 1;
 }
-__declspec(noinline) int K60Claim(struct k60_cycle *c,uint32_t generation)
+static int locked_Claim(struct k60_cycle *c,uint32_t generation)
 {
     if (!generation || c->failed || c->epoch || c->closing || c->drained || !c->bus.scm) return 0;
     for (unsigned i=0;i<3;i++) {
@@ -236,4 +236,12 @@ __declspec(noinline) int K60Drop(struct k60_cycle *c)
     int rc0=locked_Drop(c);
     InterlockedExchange(&transaction,0);
     return rc0;
+}
+
+__declspec(noinline) int K60Claim(struct k60_cycle *c,uint32_t generation)
+{
+    if (InterlockedCompareExchange(&transaction,1,0)) return 0;
+    int ok=locked_Claim(c,generation);
+    InterlockedExchange(&transaction,0);
+    return ok;
 }

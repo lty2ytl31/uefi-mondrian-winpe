@@ -33,6 +33,7 @@ class Native(Bus):
         self.delays=0
         self.stalls=0
         self.smc=[]
+        self.queries=[]
         self.writes=[]
         self.syncs=[]
         self.valid=[]
@@ -128,6 +129,22 @@ class Native(Bus):
 
     def monitor(self,u,pc,sz,ctx):
         fn,info,pas,pa,length,x5,cookie,x7=[u.reg_read(X+i) for i in range(8)]
+        if fn in (0x42000601,0x42000207) or (fn==1 and len(self.queries)==6 and
+                not self.smc and self.fail=="query-resume"):
+            assert self.created_key and info==1 and not (pa or length or x5 or x7)
+            if fn==1:
+                assert cookie==77 and pas==13
+            else:
+                self.queries.append((fn,pas))
+                expected=[(0x42000601,0x02000200+i) for i in (1,2,5,6,7)]+[(0x42000207,13)]
+                assert self.queries==expected[:len(self.queries)] and not cookie
+            resume=fn==0x42000207 and self.fail=="query-resume"
+            u.reg_write(X,1 if resume else 2 if self.fail=="query-waitq" else 0)
+            u.reg_write(X+6,77)
+            u.reg_write(X+1,int(self.fail!=("query",len(self.queries))))
+            u.reg_write(PC,pc+4)
+            return
+        assert len(self.queries)==6
         assert pas==13 and not x5 and not x7
         assert fn in (1,0x42000201,0x42000202,0x42000205,0x42000206)
         assert self.created_key
@@ -349,6 +366,13 @@ def exercise():
         b.u.mem_write(TABLE+64,pack('<6I',1,0,3,2,0,3))
         assert b.call('K60LeaseTable',TABLE,TABLE+64,TABLE+96)==(i is None)
     assert b.word(TABLE+96)==SEQ
+    for fault in [("query",i) for i in range(1,7)]+["query-waitq"]:
+        b=Native(fault)
+        assert not b.run("Claim",SEQ) and not b.smc and not b.steps
+        assert len(b.queries)==(fault[1] if isinstance(fault,tuple) else 1)
+    b=Native("query-resume")
+    assert b.start() and b.run("Recover") and b.run("Drop")
+    print("PASS Windows PAS13 availability, interrupted probe and denials")
     for fault in ("key-denied","replay","close"):
         b=Plug("native")
         b.fail=fault
