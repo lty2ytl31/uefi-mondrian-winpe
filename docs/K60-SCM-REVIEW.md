@@ -63,3 +63,21 @@ AXI 各自超时、全一读数、重叠回执、复位阶段拒绝、仲裁丢�
 仍由电脑模型提供，不能把它们写入出厂镜像。下一项依赖是可审查的
 安全侧接口或平台文档，需明确票据生命周期、其他调用者隔离、互连
 写入完成语义和复位后的撤销条件。
+
+## 常驻层候选复查
+
+使用 python3 scripts/check-k60-pil.py ARCHIVE LINEAGE_DIR。
+第二个参数指向平铺的四份同版本内核源文件。脚本核对五个 SHA256，
+只检索连续可打印 ASCII 和对应双字节字符串。输出为空不能排除服务存在。
+
+- HYP 的 gpu_ucode_set_state、pil_set_state_to_tz 和 pil_unlock_to_tz
+  缺少公开的调用方隔离、所有权时限和撤销约定。TZ 的 GPUTBUInfo 和
+  GPUTCUInfo 也没有给出下游完成语义。不能据此填写 Resident.Run。
+- 上述 LineageOS 版本 drivers/firmware/qcom_scm.c 第 399–414 行
+  的 FLUSH_FLAG_MASK 属于 CPU 下电。695–713 行重试 shutdown，
+  不返回独占凭据。drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+  第 339–354 行在 SDM845 路径关闭 wait-for-safe，不能用来等待
+  SM8475 互连写入。drivers/gpu/msm/adreno.c 第 103–131 行的
+  zap_loaded 是设备本地加载状态。
+- 继续保持缺后端时拒绝发布。接入前需确认授权者身份、跨 EBS 排他、
+  复位代次、下游完成栅栏和故障隔离的真实接口及其调用权限。
