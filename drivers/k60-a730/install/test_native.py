@@ -78,6 +78,8 @@ class Native(Bus):
             bank=MMU+0x20000+4096*i
             self.set(bank,1)
             self.set(bank+36,(2-i)<<16)
+        if hasattr(self,"mode"):return
+        assert self.call("K60Reserve",N) and not self.call("K60Reserve",N+2048)
         for i in range(3):
             u.mem_write(N+256+16*i,pack('<QI',N,i))
             assert self.call('irq_enable',11+i,0)==0
@@ -348,8 +350,17 @@ def exercise():
         assert b.call('K60LeaseTable',TABLE,TABLE+64,TABLE+96)==(i is None)
     assert b.word(TABLE+96)==SEQ
     for fault in ("key-denied","replay","close"):
-        b=Native(fault)
-        assert not b.run("Claim",SEQ) and not b.smc and not b.writes
+        b=Plug("native")
+        b.fail=fault
+        assert b.call("BoardPrepare",123,2,1) and not b.created and not b.maps
+        assert not b.smc and not b.writes
+    b=Native()
+    assert b.run("Claim",SEQ)
+    b.set(symbols["transaction"],1)
+    assert b.publish(META,4096) and b.secure(1,130,META)
+    assert not b.run("Recover") and not b.run("Drop") and not b.smc
+    b.set(symbols["transaction"],0)
+    assert not b.publish(META,4096)
     for bad in (11,12,13):
         b=Native(('irq',bad))
         assert not b.run('Claim',SEQ) and not b.smc
@@ -392,7 +403,7 @@ def exercise():
         pair=Joined(pending)
         pair.verify()
         assert pair.board.smc==[0x42000201,0x42000202,0x42000205,0x42000206]
-        assert pair.board.valid==list(TBU)
+        assert pair.board.valid==list(TBU)*(1 if pending else 2)
         assert bool(pair.gpu.freed)==(not pending)
     print('PASS forwarded signed grant, PAS, first frame and drain vs retained DMA')
     print('PASS paired signed SYS callbacks. Simulated monitor, WDF, interconnect and GPU.')

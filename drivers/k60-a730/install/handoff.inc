@@ -63,6 +63,8 @@ static NTSTATUS PrepareLocal(K60_BOARD_CTX *b,WDFDEVICE dev,WDFCMRESLIST raw,WDF
         if (!ar[i] || !tr[i] || !n->vectors[i]) return STATUS_DEVICE_CONFIGURATION_ERROR;
         for (unsigned j=0;j<i;j++) if (n->vectors[i]==n->vectors[j]) return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
+    // Interrupt enable masks GMU sources before the main D0 claim.
+    if (!K60Reserve(n)) return STATUS_DEVICE_BUSY;
     for (unsigned i=0;i<3;i++) {
         WDF_INTERRUPT_CONFIG cfg;
         WDF_INTERRUPT_CONFIG_INIT(&cfg,native_isr,NULL);

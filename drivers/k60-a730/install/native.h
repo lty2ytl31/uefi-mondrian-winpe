@@ -85,7 +85,8 @@ static volatile LONG pas_taken;
 
 // This key can only deny a repeated native claim. It grants no permissions.
 // Deliberately leave it until the SYSTEM hive is unloaded, even on error.
-static int consume_boot_slot(void)
+static struct k60_native *pas_owner;
+__declspec(noinline) int K60Reserve(struct k60_native *n)
 {
     UNICODE_STRING key=RTL_CONSTANT_STRING(
         L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\K60Pas13Consumed");
@@ -97,14 +98,17 @@ static int consume_boot_slot(void)
         InterlockedCompareExchange(&pas_taken,1,0)!=0) return 0;
     NTSTATUS st=ZwCreateKey(&h,KEY_QUERY_VALUE,&attr,0,NULL,REG_OPTION_VOLATILE,&disposition);
     if (!NT_SUCCESS(st) || !h) return 0;
-    return ZwClose(h)==STATUS_SUCCESS && disposition==REG_CREATED_NEW_KEY;
+    if (ZwClose(h)!=STATUS_SUCCESS || disposition!=REG_CREATED_NEW_KEY) return 0;
+    pas_owner=n;
+    fence_io();
+    return 1;
 }
 
 static int native_scm(void *opaque,uint32_t token,uint32_t fn,uint32_t info,
                       const uint64_t *a,int32_t *rc,int64_t *result)
 {
     struct k60_native *n=opaque;
-    if (!token || token!=n->epoch || n->held!=7 || n->online!=7 || !a ||
+    if (n!=pas_owner || !token || token!=n->epoch || n->held!=7 || n->online!=7 || !a ||
         KeGetCurrentIrql()!=PASSIVE_LEVEL || InterlockedCompareExchange(&n->busy,1,0)) return 1;
     int shutdown=fn==0x42000206;
     int ok=shutdown ? (n->stage==N_STOP && n->pas && n->pas!=~0u) :
@@ -326,7 +330,7 @@ static int native_op(void *opaque,uint32_t gen,uint32_t op,uint64_t key,uint64_t
             n->online!=7 || !n->ticket || n->ticket==gen ||
             rr(GM(n,0x1f800))!=1 || rr(GM(n,0x1f8d0))==MAXULONG ||
             !(rr(GM(n,0x1f8d0))&1) || rr(n->core+0x3c45) ||
-            (rr(n->core+0x3c46)&3) || !consume_boot_slot()) return 1;
+            (rr(n->core+0x3c46)&3) || pas_owner!=n) return 1;
         n->epoch=*out=n->ticket;
         n->stage=N_OWNED;
         return 0;
