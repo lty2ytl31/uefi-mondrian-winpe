@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Full WDDM 1.2 render + video memory management + display miniport for K60 Adreno 730.
+// Full WDDM 2.0 render + video memory management + display miniport for K60 Adreno 730.
 #include "wddm_render.h"
 
 #define W 1440u
@@ -17,6 +17,10 @@ typedef struct {
     BOOLEAN started, visible, active, awake, child, inReset, vsyncEnabled;
     UINT target, width, height;
     UINT activeAllocations, activeResources, activeDevices, activeContexts;
+    K60_PROCESS *processes;
+    K60_CONTEXT *contexts;
+    UINT32 *host;
+    UINT hostCount;
     UINT resetCount;
     volatile LONG submittedFence[K60_WDDM_NODES];
     volatile LONG completedFence[K60_WDDM_NODES];
@@ -107,7 +111,7 @@ static NTSTATUS handoff(PVOID h, UINT target, DXGK_DISPLAY_INFORMATION *out)
     RUN(a);
     if (!out || (target != a->target && target != D3DDDI_ID_UNINITIALIZED))
         return leave(a, STATUS_INVALID_PARAMETER);
-    if (a->activeDevices || a->activeContexts || a->activeAllocations || a->activeResources)
+    if (a->processes || a->host || a->activeDevices || a->activeContexts || a->activeAllocations || a->activeResources)
         return leave(a, STATUS_DEVICE_BUSY);
     NTSTATUS st = A730PostRelease(&a->post, out);
     if (!st) {
@@ -227,6 +231,7 @@ static NTSTATUS queryInterface(IN_CONST_PVOID h, PQUERY_INTERFACE q)
 }
 
 #include "vidpn.inc"
+#include "wddm_va.inc"
 #include "wddm_mem.inc"
 #include "wddm_sched.inc"
 
@@ -234,7 +239,7 @@ DRIVER_INITIALIZE DriverEntry;
 NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
     DRIVER_INITIALIZATION_DATA t = {0};
-    t.Version = DXGKDDI_INTERFACE_VERSION_WIN8;
+    t.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_0;
     t.DxgkDdiAddDevice = add;
     t.DxgkDdiStartDevice = start;
     t.DxgkDdiStopDevice = stopDevice;
@@ -292,5 +297,11 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     t.DxgkDdiStopDeviceAndReleasePostDisplayOwnership = handoff;
     t.DxgkDdiSystemDisplayEnable = sysEnable;
     t.DxgkDdiSystemDisplayWrite = sysWrite;
+    t.DxgkDdiCreateProcess=createProcess;
+    t.DxgkDdiDestroyProcess=destroyProcess;
+    t.DxgkDdiSetRootPageTable=setRoot;
+    t.DxgkDdiGetRootPageTableSize=rootSize;
+    t.DxgkDdiMapCpuHostAperture=mapHost;
+    t.DxgkDdiUnmapCpuHostAperture=unmapHost;
     return DxgkInitialize(driver, path, &t);
 }

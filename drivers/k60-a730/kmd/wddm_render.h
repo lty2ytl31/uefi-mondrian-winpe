@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Full WDDM 1.2 render + display miniport internal structures (Adreno 730 / K60).
+// Full WDDM 2.0 render + display miniport internal structures (Adreno 730 / K60).
 #pragma once
 #include "wddm.h"
 
@@ -31,7 +31,7 @@ typedef struct {
 
 typedef struct {
     UINT32 magic;
-    UINT32 opcode;     /* 1=map, 2=unmap, 3=transfer, 4=fill, 5=render, 6=present */
+    UINT32 opcode;     /* 1=map, 2=unmap, 3=transfer, 4=fill, 5=render, 6=present, 7=PTE, 8=TLB */
     UINT32 arg0;
     UINT32 arg1;
     UINT64 addr0;
@@ -54,12 +54,21 @@ typedef struct {
 
 typedef struct {
     VOID *adapter;
+    struct K60_PROCESS *process;
     UINT32 contextCount;
     UINT32 openAllocCount;
     BOOLEAN systemDevice;
 } K60_DEVICE;
 
-typedef struct {
+typedef struct K60_PROCESS {
+    struct K60_PROCESS *next;
+    HANDLE runtime;
+    UINT64 root;
+    UINT devices;
+} K60_PROCESS;
+
+typedef struct K60_CONTEXT {
+    struct K60_CONTEXT *next;
     K60_DEVICE *device;
     UINT32 nodeOrdinal;
     UINT32 engineOrdinal;

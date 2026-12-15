@@ -6,8 +6,12 @@ static NTSTATUS APIENTRY wddmCreateDevice(HANDLE h, INOUT_PDXGKARG_CREATEDEVICE 
     WDDM_ADAPTER *a = h;
     if (!p) return STATUS_INVALID_PARAMETER;
     RUN(a);
+    K60_PROCESS *proc=processOf(a,p->hKmdProcess);
+    if (p->hKmdProcess && !proc) return leave(a,STATUS_INVALID_PARAMETER);
     K60_DEVICE *dev = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*dev), K60_WDDM_TAG);
     if (!dev) return leave(a, STATUS_INSUFFICIENT_RESOURCES);
+    dev->process=proc;
+    if (proc) proc->devices++;
     dev->adapter = a;
     dev->systemDevice = p->Flags.SystemDevice ? TRUE : FALSE;
     p->hDevice = dev;
@@ -22,6 +26,7 @@ static NTSTATUS APIENTRY wddmDestroyDevice(HANDLE h)
     WDDM_ADAPTER *a = dev->adapter;
     LOCK(a);
     if (dev->contextCount || dev->openAllocCount) return leave(a, STATUS_DEVICE_BUSY);
+    if (dev->process) dev->process->devices--;
     if (a->activeDevices) a->activeDevices--;
     ExFreePoolWithTag(dev, K60_WDDM_TAG);
     return leave(a, STATUS_SUCCESS);
@@ -39,6 +44,8 @@ static NTSTATUS APIENTRY wddmCreateContext(HANDLE h, INOUT_PDXGKARG_CREATECONTEX
     ctx->device = dev;
     ctx->nodeOrdinal = p->NodeOrdinal;
     ctx->engineOrdinal = 0;
+    ctx->next=a->contexts;
+    a->contexts=ctx;
     ctx->systemContext = p->Flags.SystemContext ? TRUE : FALSE;
     p->hContext = ctx;
     p->ContextInfo.DmaBufferSize = K60_DMA_BUF_SIZE;
@@ -58,6 +65,10 @@ static NTSTATUS APIENTRY wddmDestroyContext(HANDLE h)
     K60_DEVICE *dev = ctx->device;
     WDDM_ADAPTER *a = dev->adapter;
     LOCK(a);
+    K60_CONTEXT **link=&a->contexts;
+    while (*link && *link!=ctx) link=&(*link)->next;
+    if (!*link) return leave(a,STATUS_INVALID_PARAMETER);
+    *link=ctx->next;
     if (dev->contextCount) dev->contextCount--;
     if (a->activeContexts) a->activeContexts--;
     ExFreePoolWithTag(ctx, K60_WDDM_TAG);

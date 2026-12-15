@@ -48,7 +48,11 @@ static NTSTATUS APIENTRY wddmQueryAdapterInfo(HANDLE h, IN_CONST_PDXGKARG_QUERYA
     WDDM_ADAPTER *a = h;
     if (!a || !q || !q->pOutputData) return STATUS_INVALID_PARAMETER;
 
-    switch (q->Type) {
+    switch ((UINT)q->Type) {
+    case DXGKQAITYPE_UMDRIVERPRIVATE:
+    case DXGKQAITYPE_GPUMMUCAPS:
+    case DXGKQAITYPE_PAGETABLELEVELDESC:
+        return queryVa(q);
     case DXGKQAITYPE_DRIVERCAPS: {
         if (q->OutputDataSize < sizeof(DXGK_DRIVERCAPS)) return STATUS_BUFFER_TOO_SMALL;
         DXGK_DRIVERCAPS *caps = q->pOutputData;
@@ -65,16 +69,19 @@ static NTSTATUS APIENTRY wddmQueryAdapterInfo(HANDLE h, IN_CONST_PDXGKARG_QUERYA
         caps->PreemptionCaps.ComputePreemptionGranularity = D3DKMDT_COMPUTE_PREEMPTION_DMA_BUFFER_BOUNDARY;
         caps->SupportNonVGA = TRUE;
         caps->SupportSmoothRotation = TRUE;
-        caps->WDDMVersion = DXGKDDI_WDDMv1_2;
+        caps->MemoryManagementCaps.VirtualAddressingSupported=1;
+        caps->MemoryManagementCaps.GpuMmuSupported=1;
+        caps->WDDMVersion = DXGKDDI_WDDMv2;
         return STATUS_SUCCESS;
     }
     case DXGKQAITYPE_QUERYSEGMENT3: {
         if (q->OutputDataSize < sizeof(DXGK_QUERYSEGMENTOUT3)) return STATUS_BUFFER_TOO_SMALL;
         return fillSegments(a, (DXGK_QUERYSEGMENTOUT3 *)q->pOutputData);
     }
-    case DXGKQAITYPE_GPUVERSION: {
-        if (q->OutputDataSize < sizeof(DXGK_GPUVERSION)) return STATUS_BUFFER_TOO_SMALL;
-        DXGK_GPUVERSION *ver = q->pOutputData;
+    case 27: { // Later GPUVERSION wire format, absent in the 2.0 header.
+        typedef struct { WCHAR BiosVersion[32], GpuArchitecture[32]; } K60_VERSION;
+        if (q->OutputDataSize < sizeof(K60_VERSION)) return STATUS_BUFFER_TOO_SMALL;
+        K60_VERSION *ver = q->pOutputData;
         RtlZeroMemory(ver, sizeof(*ver));
         copyWide(ver->BiosVersion, RTL_NUMBER_OF(ver->BiosVersion), "SM8475 UEFI GOP");
         copyWide(ver->GpuArchitecture, RTL_NUMBER_OF(ver->GpuArchitecture), "Qualcomm Adreno 730");
@@ -325,6 +332,9 @@ static NTSTATUS APIENTRY wddmBuildPagingBuffer(HANDLE h, IN_PDXGKARG_BUILDPAGING
     WDDM_ADAPTER *a = h;
     if (!a || !p) return STATUS_INVALID_PARAMETER;
     if (p->DmaSize < sizeof(K60_CMD_HEADER)) return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
+    if (!p->pDmaBuffer) return STATUS_INVALID_PARAMETER;
+    if (p->Operation==DXGK_OPERATION_UPDATE_PAGE_TABLE || p->Operation==DXGK_OPERATION_FLUSH_TLB)
+        return encodeVa(a,p);
     K60_CMD_HEADER *cmd = p->pDmaBuffer;
     RtlZeroMemory(cmd, sizeof(*cmd));
     cmd->magic = K60_CMD_MAGIC;

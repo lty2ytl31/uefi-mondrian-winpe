@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""ARM64 Unicorn verification of full WDDM 1.2 render + memory + display miniport K60Wddm.sys."""
+"""ARM64 Unicorn verification of full WDDM 2.0 render + memory + display miniport K60Wddm.sys."""
 from arm64 import Arm64, base, X0
 from unicorn import UC_HOOK_CODE
 from pathlib import Path
@@ -19,6 +19,8 @@ K60_ALLOC_MAGIC = 0x4130364b
 K60_CMD_MAGIC = 0x4330364b
 
 SLOTS = {
+    'setRoot': 728, 'rootSize': 736, 'mapHost': 744, 'unmapHost': 752,
+    'createProcess': 768, 'destroyProcess': 776,
     'add': 8, 'start': 16, 'stop': 24, 'remove': 32, 'dpc': 56,
     'qai': 136, 'createDev': 144, 'createAlloc': 152, 'destroyAlloc': 160,
     'descAlloc': 168, 'stdAlloc': 176, 'patch': 200, 'submit': 208,
@@ -40,7 +42,7 @@ class WddmFull(Arm64):
         self.checksum = oh.CheckSum
         super().__init__(root / 'K60Wddm.sys')
         self.u.mem_map(FB, SIZE)
-        self.u.mem_map(0x40000000, 0x200000)  # simulated nonpaged pool
+        self.u.mem_map(0x40000000, 0x400000)  # simulated nonpaged pool
         self.pool_next = 0x40000000
         self.pool_live = {}
         self.fail = ''
@@ -93,8 +95,7 @@ class WddmFull(Arm64):
         if name == self.fail:
             ret = 0 if name == 'ExAllocatePool2' else ERR
         elif name == 'register':
-            assert self.read(c) == 0x300E
-  # DXGKDDI_INTERFACE_VERSION_WIN8
+            assert self.read(c) == 0x5023
             for k, off in SLOTS.items():
                 fn = self.read(c + off, 8)
                 assert fn, f'missing DDI slot {k}'
@@ -215,6 +216,49 @@ class WddmFull(Arm64):
         qai(16, BUF, 64)   # DXGKQAITYPE_DISPLAY_DRIVERCAPS_EXTENSION
         qai(999, BUF, 64, ok=False)
 
+        qai(0, BUF, 19, ok=False)
+        qai(0, BUF, 20)
+        assert unpack('<5I', self.u.mem_read(BUF,20)) == (0x5730364b,0x5023,36,4096,3)
+        def query(kind, value, length, ok=True):
+            self.put(R,'I',value)
+            self.put(A,'I4xQI4xQII',kind,R,4,BUF,length,0)
+            self.chk('qai',obj,A,ok=ok)
+        query(13,1,24,False)
+        query(13,0,23,False)
+        query(13,0,24)
+        assert unpack('<6I',self.u.mem_read(BUF,24))==(35,2,36,0,3,0)
+        for level,bits in enumerate([9,9,6]):
+            query(14,level,20)
+            assert unpack('<5I',self.u.mem_read(BUF,20))==(bits,0,0,4096,4096)
+        query(14,3,20,False)
+        query(14,65536,20,False)
+        self.put(A,'QQIIQ',123,0,0,0,0)
+        self.chk('createProcess',obj,A,fail='ExAllocatePool2',ok=False)
+        self.chk('createProcess',obj,A)
+        proc=self.read(A+8,8)
+        assert proc
+        self.chk('createProcess',obj,A,ok=False)
+        self.put(A,'QQIIQ',124,0,0,0,0)
+        self.chk('createProcess',obj,A)
+        other=self.read(A+8,8)
+        assert other and other!=proc
+        self.put(A,'II',65,0)
+        assert not self.call('rootSize',obj,A)
+        self.put(A,'II',1,0)
+        assert self.call('rootSize',obj,A)==4096 and self.read(A)==64
+        self.put(R,'IIQQ',2,2,33,45)
+        self.put(A,'QHH4xQQQ',0,1,0,2,R,R+8)
+        self.chk('mapHost',obj,A,ok=False)
+        self.put(R+4,'I',4)
+        self.chk('mapHost',obj,A)
+        self.chk('mapHost',obj,A,ok=False)
+        self.put(A,'QQHH',2,R,1,0)
+        self.put(R+4,'I',5)
+        self.chk('unmapHost',obj,A,ok=False)
+        self.put(R+4,'I',4)
+        self.chk('unmapHost',obj,A)
+        self.chk('unmapHost',obj,A,ok=False)
+
         # 3. GetStandardAllocationDriverData (SharedPrimary, Shadow, Staging, GDI)
         self.put(R, 'IIIIII', 1440, 3200, 21, 60, 1, 0)  # SHAREDPRIMARYSURFACEDATA
         self.put(A, 'I4xQQI4xQI', 1, R, BUF, 32, 0, 0)
@@ -255,7 +299,7 @@ class WddmFull(Arm64):
         assert norm_alloc and res_handle
 
         # 5. CreateDevice, OpenAllocation, CloseAllocation, CreateContext (Node 0 & 1, reject 2)
-        self.put(A, 'QI', 0, 0)
+        self.put(A, 'QIIQQ', 0, 0, 0, 0, proc)
         self.chk('createDev', obj, A)
         dev = self.read(A, 8)
         assert dev
@@ -281,6 +325,63 @@ class WddmFull(Arm64):
         self.chk('createCtx', dev, A)
         ctx1 = self.read(A, 8)
         assert ctx1
+
+        self.chk('destroyProcess',obj,proc,ok=False)
+        rootpa=0x123450000
+        self.put(A,'QIIQI',ctx0,0,0,rootpa,64)
+        self.call('setRoot',obj,A)
+        self.put(A+16,'Q',rootpa+1)
+        self.call('setRoot',obj,A)
+        def paging(op,size):
+            self.u.mem_write(A,bytes(192))
+            self.put(A,'QI',DMA,size)
+            self.put(A+28,'I',op)
+        paging(12,56)
+        self.put(A+40,'IIQQQQ',0,0,rootpa,proc,0,0xfffffffff)
+        self.chk('paging',obj,A)
+        assert self.read(DMA+4)==8 and self.read(DMA+16,8)==rootpa
+        assert unpack('<6I',self.u.mem_read(DMA+32,24))==(0x618,0,0x7f0,0xffffffff,0x7f4,1)
+        assert self.read(A,8)==DMA+56 and not self.read(A+8)
+        self.put(A,'QI',DMA,56)
+        self.put(A+56,'Q',other)
+        self.chk('paging',obj,A,ok=False)
+        self.chk('destroyProcess',obj,other)
+        self.put(A+56,'Q',proc)
+        self.put(A+48,'Q',rootpa+4096)
+        self.chk('paging',obj,A,ok=False)
+        paging(11,63)
+        self.put(A+56,'IIQQII',0,0,rootpa,R,510,2)
+        self.put(A+112,'QI',proc,2)
+        self.put(R,'4Q',25,0x12345,0,0)
+        before=bytes(self.u.mem_read(DMA,64))
+        self.chk('paging',obj,A,ok=False)
+        self.put(A+8,'I',64)
+        self.put(A+80,'I',511)
+        self.chk('paging',obj,A,ok=False)
+        self.put(A+80,'I',510)
+        self.put(R+16,'Q',1025)
+        self.chk('paging',obj,A,ok=False)
+        assert self.read(A,8)==DMA and self.u.mem_read(DMA,64)==before
+        self.put(R+16,'Q',0)
+        self.chk('paging',obj,A)
+        assert self.read(A,8)==DMA+64 and self.read(DMA+4)==7
+        assert unpack('<IIIQQI',self.u.mem_read(DMA+32,32))==(
+            0x703d8006,0x23450ff0,1,(3<<53)|0x12345fc3,0,0x70268000)
+        # A repeated non-leaf descriptor must fit in the 64-entry root.
+        self.put(A,'QI',DMA,64)
+        self.put(A+40,'I',2)
+        self.put(A+80,'II4xI',63,2,1)
+        self.put(R,'QQ',1,0x1234)
+        self.chk('paging',obj,A,ok=False)
+        self.put(A+80,'I',62)
+        self.chk('paging',obj,A)
+        assert unpack('<2Q',self.u.mem_read(DMA+44,16))==(0x1234003,)*2
+        self.put(A,'QIIQI',ctx0,0,0,0,0)
+        self.call('setRoot',obj,A)
+        paging(12,56)
+        self.put(A+40,'IIQQQQ',0,0,rootpa,proc,0,4095)
+        self.chk('paging',obj,A,ok=False)
+        print('PASS GpuVA 36-bit, 3 levels, process/root, host aperture rollback, PM4 PTE and TLB packets')
 
         # 6. BuildPagingBuffer (MAP, UNMAP, TRANSFER, FILL + insufficient buffer)
         for op in (0, 1, 2, 3):  # TRANSFER=0, FILL=1, DISCARD=2(notsup), ... check enum
@@ -370,10 +471,13 @@ class WddmFull(Arm64):
         self.put(R, 'QQ', primary_alloc, norm_alloc)
         self.put(A, 'I4xQQI', 2, R, res_handle, 1)
         self.chk('destroyAlloc', obj, A)
+        self.chk('stop',obj,ok=False)
+        self.chk('destroyProcess',obj,proc)
+        self.chk('destroyProcess',obj,proc,ok=False)
         self.chk('stop', obj)
         self.chk('remove', obj)
         assert not self.pool_live and not self.mapped
-        print(f'PASS {self.checks} full WDDM 1.2 ARM64 checks: 2 segments, 2 engines, alloc/paging/submit/preempt/TDR/flip, 0 leaks (checksum={self.checksum:#x})')
+        print(f'PASS {self.checks} full WDDM 2.0 ARM64 checks: 2 segments, 2 engines, alloc/paging/submit/preempt/TDR/flip, 0 leaks (checksum={self.checksum:#x})')
 
 if __name__ == '__main__':
     WddmFull().run()
