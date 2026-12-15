@@ -53,7 +53,7 @@ int wmain(void)
     if (!target) return 5;
     SetForegroundWindow(target);pump();
     if (panel_turn(1440,3200,0,9)!=2 || panel_turn(1440,3200,2,-1)!=0 ||
-        panel_turn(3200,1440,1,9)!=3 || panel_turn(3200,1440,3,9)!=1 ||
+        panel_turn(3200,1440,1,9)!=1 || panel_turn(3200,1440,3,9)!=3 ||
         panel_turn(1440,3200,0,1)!=1) return 6;
     struct gt_xy corner=gt_rotate((struct gt_xy){GT_X,GT_Y},panel_turn(1440,3200,0,9));
     if (corner.x || corner.y) return 7;

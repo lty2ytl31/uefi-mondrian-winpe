@@ -17,6 +17,12 @@ struct gt_frame {
 };
 _Static_assert(sizeof(struct gt_frame)==64,"touch protocol");
 
+static inline int panel_turn(int w,int h,unsigned orientation,int saved)
+{
+    if ((unsigned)saved<=3) return saved;
+    // Route A: the physical top left is GT_X,GT_Y in portrait.
+    return w>h ? (orientation==3 ? 3 : 1) : (orientation==2 ? 0 : 2);
+}
 static inline struct gt_xy gt_rotate(struct gt_xy pt,unsigned turn)
 {
     unsigned x=((uint32_t)pt.x*65535+GT_X/2)/GT_X;

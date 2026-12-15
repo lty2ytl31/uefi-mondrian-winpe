@@ -126,12 +126,6 @@ static void calibrate(void)
     cancel();cal=1;ignore=0;
     show(L"请点左侧绿点校准触屏",30000);
 }
-static int panel_turn(int w,int h,unsigned orientation,int saved)
-{
-    if ((unsigned)saved<=3) return saved;
-    // Route A: the physical top left is GT_X,GT_Y in portrait.
-    return w>h ? (orientation==3 ? 1 : 3) : (orientation==2 ? 0 : 2);
-}
 static void display(void)
 {
     DEVMODEW dm={0};
