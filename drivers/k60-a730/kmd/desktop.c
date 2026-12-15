@@ -41,9 +41,9 @@ NTSTATUS A730DesktopPresent(const A730_SCANOUT *s,
             for (LONG x=r.left; x<r.right; ++x) {
                 SIZE_T pos;
                 switch (rot) {
-                case D3DKMDT_VPPR_ROTATE90: pos = x*step + h-1-y; break;
+                case D3DKMDT_VPPR_ROTATE270: pos = x*step + h-1-y; break;
                 case D3DKMDT_VPPR_ROTATE180: pos = (h-1-y)*step + w-1-x; break;
-                case D3DKMDT_VPPR_ROTATE270: pos = (w-1-x)*step + y; break;
+                case D3DKMDT_VPPR_ROTATE90: pos = (w-1-x)*step + y; break;
                 default: pos = y*step + x;
                 }
                 s->pixels[pos] = row[x];
