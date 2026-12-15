@@ -56,7 +56,8 @@ NTSTATUS A730DesktopPresent(const A730_SCANOUT *s,
 
 // PASSIVE_LEVEL. Bind only after the platform has associated the POST
 // display with this adapter. Never derive the address from a PCD alone.
-NTSTATUS A730PostAcquire(A730_POST *a,const DXGKRNL_INTERFACE *dx)
+NTSTATUS A730PostAcquireChecked(A730_POST *a,const DXGKRNL_INTERFACE *dx,
+                                 const CM_PARTIAL_RESOURCE_LIST *list)
 {
     if (!a || a->quarantined || a->screen.pixels || !dx || !dx->DxgkCbAcquirePostDisplayOwnership ||
         !dx->DxgkCbMapMemory || !dx->DxgkCbUnmapMemory)
@@ -70,6 +71,17 @@ NTSTATUS A730PostAcquire(A730_POST *a,const DXGKRNL_INTERFACE *dx)
         (v.ColorFormat!=D3DDDIFMT_A8R8G8B8 && v.ColorFormat!=D3DDDIFMT_X8R8G8B8) ||
         (pa&4095) || pa<0xb8000000ULL || pa>=0xbab00000ULL || size>0xbab00000ULL-pa)
         return STATUS_NOT_SUPPORTED;
+    if (list) {
+        ULONG matches=0;
+        for (ULONG i=0;i<list->Count;i++) {
+            const CM_PARTIAL_RESOURCE_DESCRIPTOR *r=&list->PartialDescriptors[i];
+            if (r->Type!=CmResourceTypeMemory || (r->Flags & CM_RESOURCE_MEMORY_READ_ONLY))
+                continue;
+            UINT64 start=r->u.Memory.Start.QuadPart,len=r->u.Memory.Length;
+            if (pa>=start && size<=len && pa-start<=len-size) ++matches;
+        }
+        if (matches!=1) return STATUS_CONFLICTING_ADDRESSES;
+    }
     PVOID map = NULL;
     st = dx->DxgkCbMapMemory(dx->DeviceHandle,v.PhysicAddress,(ULONG)size,
                              FALSE,FALSE,MmWriteCombined,&map);
@@ -80,6 +92,12 @@ NTSTATUS A730PostAcquire(A730_POST *a,const DXGKRNL_INTERFACE *dx)
     a->unmap=dx->DxgkCbUnmapMemory;
     a->screen=(A730_SCANOUT){map,size,v.Width,v.Height,v.Pitch,D3DKMDT_VPPR_IDENTITY};
     return STATUS_SUCCESS;
+}
+
+// Legacy queue callers verify translated resources in the adapter owner.
+NTSTATUS A730PostAcquire(A730_POST *a,const DXGKRNL_INTERFACE *dx)
+{
+    return A730PostAcquireChecked(a,dx,NULL);
 }
 
 // Quiesce present and detach all GPU mappings before release.

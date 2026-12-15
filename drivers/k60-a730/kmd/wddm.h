@@ -50,6 +50,8 @@ typedef struct {
     BOOLEAN poisoned;
 } A730_COPY;
 
+NTSTATUS A730PostAcquireChecked(A730_POST *,const DXGKRNL_INTERFACE *,
+                                 const CM_PARTIAL_RESOURCE_LIST *);
 NTSTATUS A730PostAcquire(A730_POST *,const DXGKRNL_INTERFACE *);
 NTSTATUS A730PostRelease(A730_POST *,DXGK_DISPLAY_INFORMATION *);
 NTSTATUS A730PostPresent(A730_POST *,const DXGKARG_PRESENT_DISPLAYONLY *,A730_COPY *);

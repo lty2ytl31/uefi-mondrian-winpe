@@ -41,7 +41,14 @@ static NTSTATUS start(IN_CONST_PVOID h, IN_PDXGK_START_INFO info,
     *sources=*children=0;
     LOCK(a);
     if (a->started) return leave(a,STATUS_INVALID_DEVICE_STATE);
-    NTSTATUS st=A730PostAcquire(&a->post,dx);
+    if (!dx->DxgkCbGetDeviceInformation) return leave(a,STATUS_INVALID_PARAMETER);
+    DXGK_DEVICE_INFO dev={0};
+    NTSTATUS st=dx->DxgkCbGetDeviceInformation(dx->DeviceHandle,&dev);
+    if (st) return leave(a,st);
+    const CM_RESOURCE_LIST *list=dev.TranslatedResourceList;
+    if (!list || list->Count!=1 || !list->List[0].PartialResourceList.Count)
+        return leave(a,STATUS_DEVICE_CONFIGURATION_ERROR);
+    st=A730PostAcquireChecked(&a->post,dx,&list->List[0].PartialResourceList);
     if (st) return leave(a,st);
     a->query=dx->DxgkCbQueryVidPnInterface;
     a->target=a->post.info.TargetId;

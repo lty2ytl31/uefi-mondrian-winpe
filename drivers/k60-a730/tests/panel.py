@@ -26,6 +26,7 @@ class Panel(Arm64):
         self.modes={}
         self.events=0
         self.pa=FB
+        self.length=SIZE
         self.pitch=5760
         self.format=21
         for line in (root/'obj/dod.map').read_text().splitlines():
@@ -43,7 +44,7 @@ class Panel(Arm64):
                 self.put(pc,'I',0xd65f03c0)
                 self.put(where+8*index,'Q',pc)
         self.put(DX+8,'Q',123)
-        slots(DX,{5:'map',10:'unmap',18:'query',27:'post'})
+        slots(DX,{3:'info',5:'map',10:'unmap',18:'query',27:'post'})
         slots(V,{1:'topo',2:'sget',3:'srelease',4:'snew',5:'sassign',
                  7:'tget',8:'trelease',9:'tnew',10:'tassign'})
         slots(T,{0:'count',5:'path',7:'support',8:'release',9:'new',10:'add',11:'remove'})
@@ -71,6 +72,10 @@ class Panel(Arm64):
         elif name=='ExFreePoolWithTag':
             assert self.allocated and not self.mapped and a==OBJ
             self.allocated=False
+        elif name=='info':
+            assert a==123
+            self.put(b+32,'Q',base+0xe000)
+            self.put(base+0xe000,'IIIHHIBBHQI',1,0,0,1,1,1,3,1,0,FB,self.length)
         elif name=='post':self.put(b,'IIIIQII',1440,3200,self.pitch,self.format,self.pa,7,19)
         elif name=='map':
             assert not self.mapped and b==FB and c==SIZE and not d and not e
@@ -146,7 +151,11 @@ class Panel(Arm64):
         chk(1,1,A)
         assert self.read(A,8)==OBJ
         args=(OBJ,R,DX,A,A+4)
-        for fault in ('post','map'):
+        self.length=SIZE-1
+        chk(2,*args,ok=False)
+        assert 'map' not in self.trace
+        self.length=SIZE
+        for fault in ('info','post','map'):
             chk(2,*args,ok=False,fail=fault)
             assert not self.mapped and not self.read(A,8)
         self.pa=FB+4096*10000
