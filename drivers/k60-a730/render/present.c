@@ -81,6 +81,9 @@ static int query(void)
         reason=diag.window!=4 ? L"时钟检查通过，DMA 未接通" :
             diag.reg==9 && !diag.observed ? L"SMMU 预检通过，DMA 保持关闭" :
             L"SMMU 预检未通过，DMA 保持关闭";
+    if (status.state==K60_FAILED && have_diag && diag.window==4 &&
+        (diag.reg&0xf0000000u)==0x10000000u)
+        reason=L"SMMU 故障，已停止提交";
     return status.state==K60_INITIALIZED && status.passed_fence==1 && status.accepted==5 &&
         !status.start_status && !status.missing && !status.fault && !status.rail_fault &&
         status.memory_count==7 && status.irq_count==3 && status.prepared==1;

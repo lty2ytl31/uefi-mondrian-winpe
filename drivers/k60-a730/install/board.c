@@ -197,7 +197,8 @@ NTSTATUS K60StartBoard(WDFDEVICE dev,struct k60_session **slot,struct k60_status
             if (diag->window==4 && w->mmu.stage>=3) {
                 diag->scr0=w->mmu.stream.scr0;
                 diag->id0=w->mmu.stream.id0;
-                diag->global_fault=w->mmu.stream.global_fault;
+                diag->global_fault=w->mmu.poisoned && w->mmu.fault_reg==0x48 ?
+                    w->mmu.fault_value : w->mmu.stream.global_fault;
                 diag->verified=w->mmu.stream.streams_verified;
             }
         }
