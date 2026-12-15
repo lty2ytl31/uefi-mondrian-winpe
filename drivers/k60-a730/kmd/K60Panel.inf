@@ -1,0 +1,46 @@
+; SPDX-License-Identifier: GPL-2.0-only
+[Version]
+Signature="$WINDOWS NT$"
+Class=Display
+ClassGuid={4d36e968-e325-11ce-bfc1-08002be10318}
+Provider=%Vendor%
+CatalogFile=K60Panel.cat
+DriverVer=12/15/2026,0.1.0.0
+PnpLockdown=1
+
+[Manufacturer]
+%Vendor%=K60,NTarm64.10.0...22000
+
+[K60.NTarm64.10.0...22000]
+%Device%=Install,ACPI\K60P1440
+
+[SourceDisksNames]
+1=%Media%,,,
+
+[SourceDisksFiles]
+K60Panel.sys=1
+
+[DestinationDirs]
+DriverCopy=13
+
+[DriverCopy]
+K60Panel.sys
+
+[Install.NT]
+FeatureScore=F9
+CopyFiles=DriverCopy
+
+[Install.NT.Services]
+AddService=K60Panel,0x00000002,DriverService
+
+[DriverService]
+DisplayName=%Device%
+ServiceType=1
+StartType=3
+ErrorControl=0
+ServiceBinary=%13%\K60Panel.sys
+
+[Strings]
+Vendor="K60 Project"
+Media="K60 ARM64 display kit"
+Device="K60 Adreno 730 Display-Only Panel Miniport (Development)"
