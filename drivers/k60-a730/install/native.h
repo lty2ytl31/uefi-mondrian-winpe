@@ -79,6 +79,27 @@ __declspec(noinline) int K60Smc13(uint32_t fn,uint32_t info,const uint64_t *a,
     }
     return 2;
 }
+// Like KGSL, serialize the whole operation including SCM continuations.
+// No spinning across a sleeping SMC. Reject concurrent submissions.
+static volatile LONG pas_taken;
+
+// This key can only deny a repeated native claim. It grants no permissions.
+// Deliberately leave it until the SYSTEM hive is unloaded, even on error.
+static int consume_boot_slot(void)
+{
+    UNICODE_STRING key=RTL_CONSTANT_STRING(
+        L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\K60Pas13Consumed");
+    OBJECT_ATTRIBUTES attr;
+    ULONG disposition=0;
+    HANDLE h=NULL;
+    InitializeObjectAttributes(&attr,&key,OBJ_CASE_INSENSITIVE|OBJ_KERNEL_HANDLE,NULL,NULL);
+    if (KeGetCurrentIrql()!=PASSIVE_LEVEL ||
+        InterlockedCompareExchange(&pas_taken,1,0)!=0) return 0;
+    NTSTATUS st=ZwCreateKey(&h,KEY_QUERY_VALUE,&attr,0,NULL,REG_OPTION_VOLATILE,&disposition);
+    if (!NT_SUCCESS(st) || !h) return 0;
+    return ZwClose(h)==STATUS_SUCCESS && disposition==REG_CREATED_NEW_KEY;
+}
+
 static int native_scm(void *opaque,uint32_t token,uint32_t fn,uint32_t info,
                       const uint64_t *a,int32_t *rc,int64_t *result)
 {
@@ -152,8 +173,30 @@ static int empty_snapshot(volatile ULONG *t)
     }
     WRITE_REGISTER_ULONG64(ctrl,orig);
     fence_io();
-    return empty && READ_REGISTER_ULONG64(ctrl)==orig;
+    return empty && READ_REGISTER_ULONG64(ctrl)==orig &&
+        !(READ_REGISTER_ULONG64(stat)&1);
 }
+// Both TBU halt controls and both ACKs must stay asserted through
+// stream revocation, bank invalidation and the final fresh captures.
+static int isolated(struct k60_native *n)
+{
+    if (!held_reset(n) || rr(n->core+0x3c45)!=2 ||
+        (rr(n->core+0x3c46)&3)!=2) return 0;
+    for (unsigned i=0;i<2;i++) {
+        ULONG req=rr(n->tbu[i]),ack=rr(n->tbu[i]+8);
+        if (req==MAXULONG || !(req&(1u<<16)) || ack==MAXULONG || !(ack&2)) return 0;
+    }
+    return 1;
+}
+
+static int confirm_empty(struct k60_native *n)
+{
+    for (unsigned i=0;i<2;i++)
+        if (!isolated(n) || !empty_snapshot(n->tbu[i])) return 0;
+    fence_io();
+    return isolated(n);
+}
+
 __declspec(noinline) int K60DrainGpu(struct k60_native *n)
 {
     if (!held_reset(n) || !wait_bit(n->core+0x3c46,2,2)) return 0;
@@ -161,10 +204,7 @@ __declspec(noinline) int K60DrainGpu(struct k60_native *n)
         volatile ULONG *t=n->tbu[i];
         if (!t || (rr(t+8)&2) || !update(t,1u<<16) || !wait_bit(t+8,2,2)) return 0;
     }
-    for (unsigned i=0;i<2;i++) if (!empty_snapshot(n->tbu[i])) return 0;
-    fence_io();
-    return held_reset(n) && wait_bit(n->core+0x3c46,2,2) &&
-        wait_bit(n->tbu[0]+8,2,2) && wait_bit(n->tbu[1]+8,2,2);
+    return confirm_empty(n);
 }
 // Refuse foreign streams, bypass routes and unexpected global modes.
 __declspec(noinline) int K60Revoke(struct k60_native *n)
@@ -202,7 +242,12 @@ __declspec(noinline) int K60SyncBanks(struct k60_native *n)
         if (!wait_bit(cb+0x7f4/4,1,0)) return 0;
     }
     fence_io();
-    return held_reset(n);
+    for (unsigned i=0;i<6;i++) if (rr(m+0x300+i)!=0x20000) return 0;
+    for (unsigned i=0;i<2;i++) {
+        volatile ULONG *cb=m+(pages+i)*1024;
+        if (rr(cb) || (rr(cb+0x7f4/4)&1)) return 0;
+    }
+    return confirm_empty(n);
 }
 
 // Only on firmware which maintains CX access and exclusive GPU ownership
@@ -280,7 +325,8 @@ static int native_op(void *opaque,uint32_t gen,uint32_t op,uint64_t key,uint64_t
         if (key!=13 || value!=BOARD_ZAP_PA || n->epoch || n->stage || n->fault ||
             n->online!=7 || !n->ticket || n->ticket==gen ||
             rr(GM(n,0x1f800))!=1 || rr(GM(n,0x1f8d0))==MAXULONG ||
-            !(rr(GM(n,0x1f8d0))&1)) return 1;
+            !(rr(GM(n,0x1f8d0))&1) || rr(n->core+0x3c45) ||
+            (rr(n->core+0x3c46)&3) || !consume_boot_slot()) return 1;
         n->epoch=*out=n->ticket;
         n->stage=N_OWNED;
         return 0;
@@ -332,7 +378,7 @@ static int native_op(void *opaque,uint32_t gen,uint32_t op,uint64_t key,uint64_t
     case RESTORE_VOTES:
         // A dedicated, pinned floor == ceiling is mandatory. No lowering
         // a rail which may still serve another SoC client. One cold run only.
-        if (n->stage!=N_SYNC || !held_reset(n)) return 1;
+        if (n->stage!=N_SYNC || !isolated(n)) return 1;
         n->stage=N_PARK; return 0;
     default:return 1;
     }

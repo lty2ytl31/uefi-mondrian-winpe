@@ -36,6 +36,8 @@ class Native(Bus):
         self.writes=[]
         self.syncs=[]
         self.valid=[]
+        self.steps=[]
+        self.created_key=False
         u.mem_map(MMU,0x60000)
         u.mem_write(P+8,pack('<Q',N))
         u.mem_write(P+32,pack('<2Q',symbols['native_op'],symbols['native_scm']))
@@ -99,6 +101,21 @@ class Native(Bus):
                 u.reg_write(X+1,d)
                 u.reg_write(PC,c)
                 return
+        elif what=='ZwCreateKey':
+            assert b==1 and d==0 and u.reg_read(X+5)==1
+            name=unpack('<Q',u.mem_read(c+16,8))[0]
+            assert self.word(c+24)&0x200
+            size=unpack('<H',u.mem_read(name,2))[0]
+            ptr=unpack('<Q',u.mem_read(name+8,8))[0]
+            assert bytes(u.mem_read(ptr,size)).decode('utf-16le')==r'\Registry\Machine\SYSTEM\CurrentControlSet\Control\K60Pas13Consumed'
+            if self.fail=='key-denied':ret=0xc0000022
+            else:
+                u.mem_write(a,pack('<Q',54321))
+                self.set(u.reg_read(X+6),2 if self.fail=='replay' or self.created_key else 1)
+                self.created_key=True
+        elif what=='ZwClose':
+            assert a==54321
+            if self.fail=='close':ret=0xc0000001
         elif what=='KeStallExecutionProcessor':
             self.stalls+=1
         elif what=='KeDelayExecutionThread':
@@ -111,6 +128,7 @@ class Native(Bus):
         fn,info,pas,pa,length,x5,cookie,x7=[u.reg_read(X+i) for i in range(8)]
         assert pas==13 and not x5 and not x7
         assert fn in (1,0x42000201,0x42000202,0x42000205,0x42000206)
+        assert self.created_key
         self.smc.append(fn)
         if fn==1:assert cookie==0xabcdef
         else:assert not cookie
@@ -127,10 +145,22 @@ class Native(Bus):
     def write(self,u,access,at,size,v,ctx):
         self.writes.append(at)
         if at==CORE+0x38:assert not any(self.word(addr)&1 for addr in RESET)
-        if at in (CORE+4*0x16,CORE+4*0x3c45):self.set(at+4,v)
+        if at==CORE+4*0x16:self.set(at+4,v)
+        if at==CORE+4*0x3c45:
+            self.steps.append(v)
+            assert self.steps==[1,2][:len(self.steps)]
+            self.set(at+4,3 if self.fail==("gbif",v) else v)
+        if at in RESET:assert self.steps==[1,2]
         for t in TBU:
             if at==t and self.fail!=('halt',t):self.set(t+0x20,2)
+            if at==t+0x130 and v==0 and self.fail!="latched":self.set(t+0x178,0)
             if at==t+0x130 and v&0x40000:
+                assert self.steps==[1,2]
+                if len(self.valid)>=2:
+                    assert all(not self.word(MMU+0x20000+4096*i) for i in range(2))
+                    if self.fail==("late",t):self.set(t+0x138,1)
+                    if self.fail=="dropped":self.set(TBU[0]+32,0)
+                    if self.fail=="lost-arb":self.set(CORE+4*0x3c46,0)
                 self.valid.append(t)
                 if self.fail!=('capture',t):self.set(t+0x178,1)
                 if self.fail==('pending',t):self.set(t+0x138,4)
@@ -317,6 +347,9 @@ def exercise():
         b.u.mem_write(TABLE+64,pack('<6I',1,0,3,2,0,3))
         assert b.call('K60LeaseTable',TABLE,TABLE+64,TABLE+96)==(i is None)
     assert b.word(TABLE+96)==SEQ
+    for fault in ("key-denied","replay","close"):
+        b=Native(fault)
+        assert not b.run("Claim",SEQ) and not b.smc and not b.writes
     for bad in (11,12,13):
         b=Native(('irq',bad))
         assert not b.run('Claim',SEQ) and not b.smc
@@ -332,8 +365,8 @@ def exercise():
     assert b.run('Claim',SEQ)
     assert b.call('native_isr',11,0) and b.word(N+60)
     assert b.publish(META,4096) and not b.smc
-    for fail in ['foreign','asid','tlb','rpmh','stale',0x42000206]+[
-            (key,t) for t in TBU for key in ('pending','halt','capture')]:
+    for fail in ['latched','dropped','lost-arb',('gbif',1),('gbif',2),'foreign','asid','tlb','rpmh','stale',0x42000206]+[
+            (key,t) for t in TBU for key in ('pending','halt','capture','late')]:
         b=Native(fail)
         assert b.start()
         if fail=='foreign':b.set(MMU+0x800,0x80000007)
@@ -345,11 +378,12 @@ def exercise():
     b=Native('resume')
     assert b.start() and b.run('Recover') and b.run('Drop')
     assert b.smc==[0x42000201,0x42000201,1,0x42000202,0x42000205,0x42000206]
-    assert b.valid==list(TBU) and all(b.word(a)&1 for a in RESET)
+    assert b.valid==list(TBU)*2 and all(b.word(a)&1 for a in RESET)
     assert all(b.word(MMU+0xc00+4*i)==0x20000 for i in range(6))
     assert all(not b.word(MMU+0x20000+4096*i) for i in range(2))
+    print('PASS boot replay guard, GBIF client/AXI, second snapshot and late faults')
     print('PASS firmware, KMDF, interrupted SMC, reset, dual TBU, SMMU and quarantine checks')
-    for failure in [None,('pending',TBU[1])]:
+    for failure in [None,('pending',TBU[1]),('late',TBU[0]),'lost-arb']:
         pair=Combined(failure)
         pair.bus=Native(failure)
         pair.verify()

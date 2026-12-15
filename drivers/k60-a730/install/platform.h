@@ -46,7 +46,7 @@ static int masked(struct k60_cycle *c)
         if (!operation(c,CHECK_IRQ,lines[i],c->vectors[i],NULL)) return 0;
     return 1;
 }
-__declspec(noinline) int K60Drop(struct k60_cycle *c)
+static int locked_Drop(struct k60_cycle *c)
 {
     if (!c->epoch || !c->drained) return 0;
     for (unsigned i=3;i--;) if (c->held&(1u<<i)) {
@@ -77,7 +77,7 @@ __declspec(noinline) int K60Claim(struct k60_cycle *c,uint32_t generation)
     }
     if (masked(c)) return 1;
     c->drained=1; // no grant issued and no client MMIO
-    K60Drop(c);
+    locked_Drop(c);
     return 0;
 }
 static int valid_cycle(struct k60_cycle *c)
@@ -85,7 +85,7 @@ static int valid_cycle(struct k60_cycle *c)
     return !c->closing && !c->failed && !c->drained && c->held==7 &&
            operation(c,LIVE,0,0,NULL);
 }
-__declspec(noinline) int K60Publish(struct k60_cycle *c,const PongZapMemory *m,size_t n)
+static int locked_Publish(struct k60_cycle *c,const PongZapMemory *m,size_t n)
 {
     if (!valid_cycle(c) || !m || !m->cpu || !m->physical || (m->physical&4095) ||
         !n || n>m->bytes || !masked(c)) return 1;
@@ -100,7 +100,7 @@ __declspec(noinline) int K60Publish(struct k60_cycle *c,const PongZapMemory *m,s
     c->phase++;
     return 0;
 }
-__declspec(noinline) int K60Secure(struct k60_cycle *c,uint32_t fn,uint32_t info,
+static int locked_Secure(struct k60_cycle *c,uint32_t fn,uint32_t info,
                                   const uint64_t *a,int32_t *rc,int64_t *result)
 {
     if (!a || !rc || !result || !valid_cycle(c) || !masked(c) || a[0]!=13) return 1;
@@ -120,7 +120,7 @@ static int read_reg(struct k60_cycle *c,unsigned reg,uint32_t *v)
 {
     if (!operation(c,PERMIT_READ,reg,0,NULL)) return 0;
     switch (reg) {
-    case 0x17: case 0x3c46:
+    case 0x17: case 0x3c45: case 0x3c46:
         *v=READ_REGISTER_ULONG(c->core+reg); break;
     case 0x1f800: case 0x1f8d0: case 0x1f8ec:
         *v=READ_REGISTER_ULONG(c->gmu+(reg-0x68000/4)); break;
@@ -152,9 +152,28 @@ static int halt_bus(struct k60_cycle *c,unsigned reg,unsigned mask)
     }
     return 0;
 }
+// LineageOS sm8450 490755f gen7_halt_gbif. Require both transitions,
+// keep the arbiter halted across reset and never accept a stale ACK.
+static int halt_cx(struct k60_cycle *c)
+{
+    uint32_t req,ack;
+    if (!read_reg(c,0x3c45,&req) || req || !read_reg(c,0x3c46,&ack) || (ack&3)) return 0;
+    for (uint32_t mask=1;mask<=2;mask++) {
+        if (!write_reg(c,0x3c45,mask)) return 0;
+        unsigned i;
+        for (i=0;i<1000;i++) {
+            if (!read_reg(c,0x3c45,&req) || req!=mask ||
+                !read_reg(c,0x3c46,&ack) || (ack&3)==3) return 0;
+            if ((ack&3)==mask) break;
+            if (!operation(c,WAIT_ACK,100,0,NULL)) return 0;
+        }
+        if (i==1000) return 0;
+    }
+    return 1;
+}
 // KGSL adreno_gen7_gmu.c:1109-1190. Word offsets. Never assume a HALT
 // ACK proves completion of prior transactions or makes page reuse safe.
-__declspec(noinline) int K60Recover(struct k60_cycle *c)
+static int locked_Recover(struct k60_cycle *c)
 {
     uint32_t mode=0,gx,v=0;
     if (c->closing || c->drained || !c->epoch) return 0;
@@ -164,7 +183,7 @@ __declspec(noinline) int K60Recover(struct k60_cycle *c)
         if (!c->core || !c->gmu || !write_reg(c,0x1f800,1) || !read_reg(c,0x1f800,&v) || v!=1 ||
             !read_reg(c,0x1f8d0,&gx)) return 0;
         if (!(gx&3) && !halt_bus(c,0x16,1)) return 0;
-        if (!halt_bus(c,0x3c45,2)) return 0;
+        if (!halt_cx(c)) return 0;
         if (!(gx&3)) {
             if (!read_reg(c,0x1f8d0,&gx) || (gx&3) ||
                 !read_reg(c,0x1f8ec,&v) || v || !write_reg(c,0x43,1)) return 0;
@@ -185,4 +204,36 @@ __declspec(noinline) int K60Recover(struct k60_cycle *c)
         !operation(c,RESTORE_VOTES,0,0,NULL)) return 0;
     c->drained=1;
     return 1;
+}
+
+// Common to the native and lower-stack transports. Serialize metadata,
+// PAS calls, shutdown and release. A colliding recovery cannot free DMA.
+static volatile LONG transaction;
+__declspec(noinline) int K60Publish(struct k60_cycle *c,const PongZapMemory *m,size_t n)
+{
+    if (InterlockedCompareExchange(&transaction,1,0)) return 1;
+    int rc0=locked_Publish(c,m,n);
+    InterlockedExchange(&transaction,0);
+    return rc0;
+}
+__declspec(noinline) int K60Secure(struct k60_cycle *c,uint32_t fn,uint32_t info,const uint64_t *a,int32_t *rc,int64_t *result)
+{
+    if (InterlockedCompareExchange(&transaction,1,0)) return 1;
+    int rc0=locked_Secure(c,fn,info,a,rc,result);
+    InterlockedExchange(&transaction,0);
+    return rc0;
+}
+__declspec(noinline) int K60Recover(struct k60_cycle *c)
+{
+    if (InterlockedCompareExchange(&transaction,1,0)) return 0;
+    int rc0=locked_Recover(c);
+    InterlockedExchange(&transaction,0);
+    return rc0;
+}
+__declspec(noinline) int K60Drop(struct k60_cycle *c)
+{
+    if (InterlockedCompareExchange(&transaction,1,0)) return 0;
+    int rc0=locked_Drop(c);
+    InterlockedExchange(&transaction,0);
+    return rc0;
 }
