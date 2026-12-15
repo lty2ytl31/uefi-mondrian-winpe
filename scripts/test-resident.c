@@ -23,7 +23,13 @@ static EFI_STATUS model(K60_ACTION a,const MONDRIAN_GPU_LEASE *l,
   if(!ResidentTransition(GpuAcquire,13,l,&echo)||echo)nested++;
   if(a==Isolate)isolated++;
   if(a==CommitCold)commit++;
-  *r=(K60_RECEIPT){epoch,l->Ticket,a,a==HoldReset?77:fence};
+  *r=(K60_RECEIPT){epoch,l->Ticket,a,a==HoldReset?77:fence,123,
+                   (a==DrainFabric || a==CommitCold)?fence:0};
+  if(fault==100+(unsigned)a)r->Reservation=0;
+  if(fault==110+(unsigned)a)r->Reservation=~(UINT64)0;
+  if(fault==120+(unsigned)a)r->Reservation++;
+  if(fault==130+(unsigned)a)r->CompletedFence=76;
+  if(fault==140+(unsigned)a)r->CompletedFence=0;
   if(fault/10==(unsigned)a){
     switch(fault%10){
       case 1:return EFI_ACCESS_DENIED;
@@ -63,7 +69,7 @@ int test(unsigned mode){
   CHECK(!nested);
   if(mode){
     CHECK(s&&!echo&&isolated==1&&Resident.Stage==GpuQuarantine);
-    CHECK(commit==(mode/10==4));
+    CHECK(commit==((mode>=100?mode%10:mode/10)==4));
   }else{
     CHECK(!s&&echo==91&&commit==1&&!isolated);
     CHECK(!CALL(GpuQuarantine)&&isolated==1);

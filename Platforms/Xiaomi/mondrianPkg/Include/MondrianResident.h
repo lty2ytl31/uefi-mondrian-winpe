@@ -11,6 +11,10 @@ typedef struct {
   UINT32 Ticket;
   UINT32 Action;
   UINT64 Fence;
+  // Private secure reservation identity, never a PAS state or lock bit.
+  UINT64 Reservation;
+  // Zero until the backend independently confirms downstream completion.
+  UINT64 CompletedFence;
 } K60_RECEIPT;
 
 // Pin consumes the secure ticket and excludes competing PAS13 and TCS3
@@ -26,6 +30,7 @@ STATIC struct {
   UINT32 Stage;
   UINT64 Epoch;
   UINT64 Fence;
+  UINT64 Reservation;
   MONDRIAN_GPU_LEASE Expected;
   K60_BACKEND Run;
 } Resident;
@@ -41,6 +46,26 @@ ResidentStep (K60_ACTION Action)
       Reply.Epoch != Resident.Epoch || Reply.Ticket != Local.Ticket ||
       Reply.Action != (UINT32)Action) {
     return FALSE;
+  }
+  // Isolate must be possible after a lost Pin reply. The backend
+  // identifies the transaction by epoch and ticket even in that case.
+  if (Action == Isolate) {
+    return Reply.Fence == Resident.Fence &&
+           (!Resident.Reservation || Reply.Reservation == Resident.Reservation);
+  }
+  if (!Reply.Reservation || Reply.Reservation == ~(UINT64)0 ||
+      (Action != PinProducers && Reply.Reservation != Resident.Reservation)) {
+    return FALSE;
+  }
+  if (Action == DrainFabric || Action == CommitCold) {
+    if (!Resident.Fence || Reply.CompletedFence != Resident.Fence) {
+      return FALSE;
+    }
+  } else if (Reply.CompletedFence) {
+    return FALSE;
+  }
+  if (Action == PinProducers && !Reply.Fence) {
+    Resident.Reservation = Reply.Reservation;
   }
   if (Action == HoldReset) {
     if (!Reply.Fence || Reply.Fence == ~(UINT64)0) {

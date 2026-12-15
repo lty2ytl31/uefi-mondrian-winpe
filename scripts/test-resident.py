@@ -7,6 +7,8 @@ from unicorn.arm64_const import UC_ARM64_REG_LR, UC_ARM64_REG_SP, UC_ARM64_REG_X
 code = Path(sys.argv[1]).read_bytes()
 # Pin has no fence yet. All subsequent phases require a nonzero fence.
 faults = [10*a+f for a in range(1,5) for f in range(1,8)] + [38, 48]
+faults += [base+a for base in (100,110,130) for a in range(1,5)]
+faults += [122,123,124,143,144]
 for mode in [0] + faults:
     cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     cpu.mem_map(0x10000, 0x40000)
