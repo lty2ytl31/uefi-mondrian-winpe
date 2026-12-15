@@ -50,3 +50,26 @@ aarch64-w64-mingw32-clang -std=c11 -O2 -Wall -Wextra -Werror -municode -mwindows
 上电测试为安装器生成首帧样本。本轮分别通过 14 个设备、74 个上电与故障场景、
 30 个安装器场景，以及 5 次有效提交、17 个非法流和额外回读故障。外设响应均由模型给出。
 公开仓库只放源码和文档。微码、Windows 文件、签名密钥及本地镜像均不在仓库内。
+
+## 优先处理桌面显示
+
+kmd/desktop.c 的 A730DesktopPresent 是同步 CPU 参考实现，编入普通
+k60-a730.lib。只处理单源、独立且稳定的已映射 BGRA 缓冲区。调用方
+负责源缓冲区长度、页面驻留、模式切换互斥及显示所有权。移动区域取自
+当前完整源图。按 [VidPN 角度](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmdt/ne-d3dkmdt-_d3dkmdt_vidpn_present_path_rotation)
+逆时针旋转。没有注册显示设备，不能覆盖原有显示驱动。
+
+在已有 WDK 开发环境中，out 指向含 tools 的独立输出目录。
+从 drivers/k60-a730 执行以下命令。
+
+```sh
+bash kmd/build.sh "$out"
+lld-link /dll /noentry /nodefaultlib /machine:arm64 /export:A730DesktopPresent /out:"$out/test.dll" "$out/build/kmd/desktop.obj"
+python3 tests/desktop.py "$out/test.dll"
+```
+
+下阶段须核对固件显示交接和 VidPN，另行验证 GPU 对整帧或脏区
+复制的栅栏与像素结果。仅有显示输出、CPU 拷贝或显示专用驱动
+不能证明 DWM 硬件合成。仍需可用的 GPU 授权、WDDM 渲染与用户态
+驱动，实机需确认桌面合成提交确实由 Adreno 完成。通用游戏和
+应用的 3D 兼容工作留到 Windows 11 安装后。
