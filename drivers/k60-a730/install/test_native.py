@@ -91,7 +91,7 @@ class Native(Bus):
             assert 11<=b<=13
             ret=N+256+16*(b-11)
         elif what==143:
-            assert c==symbols['sync_irq'] and d==N
+            assert c==symbols['sync_irq'] and d==unpack('<Q',u.mem_read(N+256+16*(b-11),8))[0]
             self.syncs.append(b)
             if self.fail!=('irq',b):
                 u.reg_write(X,b)
