@@ -190,3 +190,35 @@ K60Panel.sys 已修复构建与运行时边界问题：链接参数补齐 `/tsaw
 与 `K60Test.cer`，并在电脑端自动校验 PE 头（`TSAWARE=False`、校验和与签名目录）、
 23/23 WinPE 28000 内核导入、`osslsigncode` 验签、CTL 成员哈希以及全仓库 INF
 服务名/设备 ID 零冲突。所有验证均在电脑端离线完成，未刷机、未修改原版 PE 和 UEFI。
+
+### 第四阶段：完整 WDDM 1.2 渲染与显存管理框架（K60Wddm.sys）
+
+在 `feat/k60-wddm-render` 分支新增完整 WDDM 1.2 内核渲染与显存管理微型端口原型
+（`kmd/wddm_render.h`、`kmd/wddm_mem.inc`、`kmd/wddm_sched.inc`、`kmd/wddm_full.c`、
+`kmd/wddm_full.sh` 与 `tests/wddm_full.py`），通过 `DxgkInitialize` 注册
+`DRIVER_INITIALIZATION_DATA`（`Version = DXGKDDI_INTERFACE_VERSION_WIN8` / `0x300E`），
+在复用 `vidpn.inc` 与 `FAST_MUTEX`+`KEVENT` 串行化框架的同时补齐以下完整 WDDM 回调：
+
+- **显存段与能力上报（`wddm_mem.inc`）**：`DxgkDdiQueryAdapterInfo` 支持
+  `DRIVERCAPS`（36 位寻址、2 个 GPU 引擎节点、Paging/Preemption 能力）、
+  `QUERYSEGMENT3` 两阶段查询（段 1 为 1 GB CPU 可见缓存一致共享系统内存孔径段，
+  段 2 为 40 MB GOP 线性帧缓冲段）、`GPUVERSION`（`Qualcomm Adreno 730`）与
+  `DISPLAY_DRIVERCAPS_EXTENSION`；实现 `GetStandardAllocationDriverData`
+  （SharedPrimary/Shadow/Staging/GDI）、`CreateAllocation`（含多分配资源与 OOM 回滚）、
+  `DestroyAllocation`、`DescribeAllocation`、`OpenAllocation`/`CloseAllocation` 以及
+  `BuildPagingBuffer`（`TRANSFER`/`FILL`/`MAP_APERTURE_SEGMENT`/`UNMAP_APERTURE_SEGMENT`）。
+- **设备/上下文调度、TDR 与正式翻转（`wddm_sched.inc`）**：实现 `CreateDevice`/`DestroyDevice`、
+  `CreateContext`/`DestroyContext`（Node 0 = 3D 渲染节点、Node 1 = Copy 引擎节点）、
+  `Render`/`Present`/`Patch`、DIRQL 安全无锁 `SubmitCommand`/`PreemptCommand`/`QueryCurrentFence`
+  （通过 `DxgkCbNotifyInterrupt` 与 `DxgkCbQueueDpc` 上报完成/抢占栅栏）、
+  `ResetFromTimeout`/`RestartFromTimeout`/`CollectDbgInfo`（TDR 隔离与恢复）、
+  正式 `DxgkDdiSetVidPnSourceAddress`（支持 Primary Allocation 翻转与 GOP 兜底校验），
+  以及 `ControlInterrupt`/`GetScanLine`/`InterruptRoutine`/`DpcRoutine`。
+- **电脑端离线验证结果**：`clang -Wall -Wextra -Werror` 零警告零错误编译生成
+  `K60Wddm.sys`（28 KB，`Machine=0xaa64`、`Sub=1.10.0`、`TSAWARE=False`、校验和 `0xbcbd` 有效、
+  17/17 WinPE 28000 `ntoskrnl.exe` 导入零缺失）；`python3 tests/wddm_full.py` 在 Unicorn ARM64
+  下 **55/55 项检查全过、0 池内存泄漏、0 映射泄漏**。
+- **距离实机 DWM 硬件合成与任务管理器 GPU 页的剩余缺口**：
+  1. 需补充 WDDM 2.0 虚拟地址/页表回调（`DxgkDdiCreateProcess`/`GetRootPageTableSize`/`UpdatePageTable`）；
+  2. 需提供用户态 ARM64 UMD（D3D11/D3D12，如 `K60UmdArm64.dll`）以配合桌面窗口管理器（DWM）渲染；
+  3. 需对接实机 `K60A730` GPU 真机上电（解决 `start_cx()` `BUSY`）与硬件环形缓冲区/中断提交。
