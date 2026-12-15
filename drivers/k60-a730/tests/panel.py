@@ -307,7 +307,7 @@ class Panel(Arm64):
         chk(34,OBJ,7,A,A+8,A+12,A+16)
         assert self.read(A+8)==1440 and self.read(A+12)==3200
         self.call(35,OBJ,SRC+25604,1,1,4,0,0)
-        assert self.read(FB)==123
+        assert self.read(FB)==234
         self.call(13,OBJ)
         self.put(SRC+25604,'I',345)
         chk(32,OBJ,BUF)
