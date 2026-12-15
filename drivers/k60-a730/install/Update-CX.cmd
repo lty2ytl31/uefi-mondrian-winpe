@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title K60 ARM64 - CX and SMMU diagnostics 0.4.0.7
+title K60 ARM64 - CX and SMMU diagnostics 0.4.0.8
 if /i not "%PROCESSOR_ARCHITECTURE%"=="ARM64" goto unsupported
 if not exist "%SystemDrive%\K60Persist\flat-only.tag" goto unsupported
 reg query HKLM\SYSTEM\CurrentControlSet\Control\MiniNT >nul 2>&1 || goto unsupported
@@ -16,7 +16,7 @@ set "rc=%errorlevel%"
 echo PnPUtil result %rc%
 if not "%rc%"=="0" goto end
 pnputil.exe /enum-devices /deviceid "ACPI\K60G0730" /drivers
-echo Check that the active version is 0.4.0.7. Staging alone does not prove activation.
+echo Check that the active version is 0.4.0.8. Staging alone does not prove activation.
 start "" "%~dp0K60-Screen-ARM64.exe"
 goto end
 :unsupported

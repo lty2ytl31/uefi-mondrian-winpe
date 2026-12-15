@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// SM8475 (Redmi K60 mondrian) KMDF LowerFilter board service provider for K60_CX_PROBE.
+// SM8475 (Redmi K60 mondrian) KMDF LowerFilter board service provider for diagnostics or a trusted platform.
 // Gates all MMIO mappings and leases on a valid ACPI OEM7 handoff from UEFI.
 #include "owner.h"
 #include "../kmd/first/power_table.h"
@@ -15,7 +15,11 @@
 #define BOARD_CDB_PA  0x80860000ULL
 #define BOARD_CDB_LEN 0x20000u
 
+#include "platform.h"
+
 typedef struct {
+    struct k60_cycle cycle;
+    BOOLEAN trusted,full;
     volatile ULONG *rsc;
     volatile ULONG *gcc;
     volatile ULONG *zap;
@@ -110,7 +114,7 @@ static int BoardLive(PVOID ctx)
     K60_BOARD_CTX *b = ctx;
     return b && InterlockedCompareExchange(&b->ready, 1, 1) == 1 &&
            InterlockedCompareExchange(&b->acquired, 1, 1) == 1 &&
-           b->rsc && b->gcc && b->zap;
+           b->rsc && b->gcc && b->zap && (!b->full || valid_cycle(&b->cycle));
 }
 
 static int pas_ready(void *cookie)
@@ -120,19 +124,22 @@ static int pas_ready(void *cookie)
 
 static int pas_publish(void *cookie, const PongZapMemory *mem, size_t len)
 {
-    (void)cookie; (void)mem; (void)len;
-    return 1;
+    K60_BOARD_CTX *b=cookie;
+    if (!BoardLive(b) || !b->full || !mem || !mem->cpu ||
+        (b->cycle.phase==3 && mem->cpu!=(volatile uint8_t *)b->zap) ||
+        (uint64_t)MmGetPhysicalAddress((PVOID)mem->cpu).QuadPart!=mem->physical) return 1;
+    return K60Publish(&b->cycle,mem,len);
 }
 
 static int pas_scm(void *cookie, uint32_t fn, uint32_t arginfo, const uint64_t args[3],
                    int32_t *transport, int64_t *secure_result)
 {
-    (void)cookie; (void)fn; (void)arginfo; (void)args;
-    (void)transport; (void)secure_result;
-    return 1;
+    K60_BOARD_CTX *b=cookie;
+    if (!BoardLive(b) || !b->full) return 1;
+    return K60Secure(&b->cycle,fn,arginfo,args,transport,secure_result);
 }
 
-static NTSTATUS BoardAcquire(PVOID ctx, struct k60_grant *g, ULONG len)
+static NTSTATUS acquire(PVOID ctx, struct k60_grant *g, ULONG len, BOOLEAN full)
 {
     K60_BOARD_CTX *b = ctx;
     if (!b || !g || len != sizeof(*g)) return STATUS_INVALID_PARAMETER;
@@ -145,6 +152,12 @@ static NTSTATUS BoardAcquire(PVOID ctx, struct k60_grant *g, ULONG len)
     g->model = K60_MODEL;
     g->sequence = (uint32_t)InterlockedIncrement(&b->seq);
     if (!g->sequence) g->sequence = (uint32_t)InterlockedIncrement(&b->seq);
+    if (full && (!b->trusted || !K60Claim(&b->cycle,g->sequence))) {
+        InterlockedExchange(&b->ready,0);
+        InterlockedExchange(&b->acquired,0);
+        return STATUS_DEVICE_HARDWARE_ERROR;
+    }
+    b->full=full;
     for (uint32_t i = 0; i < 6; i++) g->slots[i] = i;
     g->gmu_bank = 1;
     RtlCopyMemory(g->limits, b->limits, sizeof(g->limits));
@@ -156,13 +169,18 @@ static NTSTATUS BoardAcquire(PVOID ctx, struct k60_grant *g, ULONG len)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS BoardAcquire(PVOID ctx,struct k60_grant *g,ULONG len)
+{ return acquire(ctx,g,len,FALSE); }
+static NTSTATUS BoardAcquireFull(PVOID ctx,struct k60_grant *g,ULONG len)
+{ return acquire(ctx,g,len,TRUE); }
+
 static NTSTATUS BoardRecover(PVOID ctx)
 {
     K60_BOARD_CTX *b = ctx;
     if (!b) return STATUS_INVALID_PARAMETER;
-    // Only the probe interface can acquire this lease. Its bind callback
-    // always refuses DMA. Close the clock access lease, never claim PAS reset.
-    if (!BoardLive(b)) return STATUS_DEVICE_NOT_READY;
+    if (b->full) {
+        if (!b->acquired || !K60Recover(&b->cycle)) return STATUS_DEVICE_HARDWARE_ERROR;
+    } else if (!BoardLive(b)) return STATUS_DEVICE_NOT_READY;
     InterlockedExchange(&b->ready, 0);
     InterlockedExchange(&b->stopped, 1);
     return STATUS_SUCCESS;
@@ -177,7 +195,13 @@ static int BoardStopped(PVOID ctx)
 static void BoardReleaseLease(PVOID ctx)
 {
     K60_BOARD_CTX *b = ctx;
-    if (b) InterlockedExchange(&b->acquired, 0);
+    if (!b) return;
+    if (b->full) {
+        InterlockedExchange(&b->ready,0);
+        if (!b->cycle.closing && !K60Recover(&b->cycle)) return;
+        if (!K60Drop(&b->cycle)) return;
+    }
+    InterlockedExchange(&b->acquired, 0);
 }
 
 static void UnmapAll(K60_BOARD_CTX *b)
@@ -205,6 +229,22 @@ NTSTATUS BoardPrepare(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST translated)
         UnmapAll(b);
         return STATUS_SUCCESS;
     }
+    struct k60_platform *bus=&b->cycle.bus;
+    NTSTATUS query=WdfFdoQueryForInterface(dev,&K60_PLATFORM_V1,&bus->header,sizeof(*bus),1,NULL);
+    if (query==STATUS_SUCCESS) {
+        if (bus->header.Version!=1 || bus->header.Size!=sizeof(*bus) ||
+            !bus->header.InterfaceReference || !bus->header.InterfaceDereference ||
+            !bus->header.Context || !bus->op || !bus->scm) {
+            if (bus->header.InterfaceDereference)
+                bus->header.InterfaceDereference(bus->header.Context);
+            UnmapAll(b);
+            return STATUS_REVISION_MISMATCH;
+        }
+        b->trusted=TRUE;
+    } else if (query!=STATUS_NOT_SUPPORTED) {
+        UnmapAll(b);
+        return NT_SUCCESS(query)?STATUS_UNSUCCESSFUL:query;
+    }
     InterlockedExchange(&b->ready, 1);
     return STATUS_SUCCESS;
 }
@@ -214,7 +254,12 @@ NTSTATUS BoardRelease(WDFDEVICE dev, WDFCMRESLIST list)
     UNREFERENCED_PARAMETER(list);
     K60_BOARD_CTX *b = BoardCtx(dev);
     InterlockedExchange(&b->ready, 0);
-    InterlockedExchange(&b->acquired, 0);
+    if (b->cycle.epoch || b->acquired || b->refs) return STATUS_DEVICE_BUSY;
+    if (b->trusted) {
+        INTERFACE *h=&b->cycle.bus.header;
+        h->InterfaceDereference(h->Context);
+        b->trusted=FALSE;
+    }
     UnmapAll(b);
     return STATUS_SUCCESS;
 }
@@ -251,7 +296,11 @@ NTSTATUS BoardAdd(WDFDRIVER drv, PWDFDEVICE_INIT init)
 
     WDF_QUERY_INTERFACE_CONFIG cfg;
     WDF_QUERY_INTERFACE_CONFIG_INIT(&cfg, &iface.header, &K60_CX_PROBE, NULL);
-    return WdfDeviceAddQueryInterface(dev, &cfg);
+    st=WdfDeviceAddQueryInterface(dev,&cfg);
+    if (!NT_SUCCESS(st)) return st;
+    iface.acquire=BoardAcquireFull;
+    WDF_QUERY_INTERFACE_CONFIG_INIT(&cfg,&iface.header,&K60_BOARD_V2,FullQuery);
+    return WdfDeviceAddQueryInterface(dev,&cfg);
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
