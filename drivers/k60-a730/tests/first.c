@@ -193,18 +193,43 @@ __declspec(dllexport) void report(const struct fixture *f, unsigned *dst)
     RtlCopyMemory(dst,values,sizeof(values));
 }
 
-// Private test fixture, not a display device or an IOCTL.
+static NTSTATUS APIENTRY post_info(HANDLE h,PDXGK_DISPLAY_INFORMATION v)
+{
+    struct fixture *f=h;
+    *v=(DXGK_DISPLAY_INFORMATION){1440,3200,5760,D3DDDIFMT_A8R8G8B8};
+    v->PhysicAddress.QuadPart=f->mode==42?0xbab00000:0xb8000000;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY post_map(HANDLE h,PHYSICAL_ADDRESS pa,ULONG bytes,
+    BOOLEAN io,BOOLEAN user,MEMORY_CACHING_TYPE cache,PVOID *out)
+{
+    if (!h || io || user || cache!=MmWriteCombined || bytes!=18432000 ||
+        pa.QuadPart!=0xb8000000) return STATUS_INVALID_PARAMETER;
+    *out=(PVOID)(uintptr_t)pa.QuadPart;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY post_unmap(HANDLE h,PVOID p)
+{
+    return h && (uintptr_t)p==0xb8000000?STATUS_SUCCESS:STATUS_INVALID_PARAMETER;
+}
 __declspec(dllexport) NTSTATUS screen(struct fixture *f,UINT32 *pixels,
     UINT32 *upload,UINT32 *src,UINT32 bad)
 {
     A730_POST a={0};
-    a.info.Width=1440;
-    a.info.Height=3200;
-    a.info.Pitch=5760;
-    a.info.PhysicAddress.QuadPart=bad?0xbab00000:0xb8000000;
-    a.info.ColorFormat=D3DDDIFMT_A8R8G8B8;
-    a.unmap=unmap;
-    a.screen=(A730_SCANOUT){pixels,18432000,1440,3200,5760,D3DKMDT_VPPR_IDENTITY};
+    A730_DISPLAY display={&f->w,&a,upload,18432000,0,0};
+    DXGKRNL_INTERFACE dx={0};
+    dx.DeviceHandle=f;
+    dx.DxgkCbAcquirePostDisplayOwnership=post_info;
+    dx.DxgkCbMapMemory=post_map;
+    dx.DxgkCbUnmapMemory=post_unmap;
+    if (bad==1) f->mode=42;
+    if (bad==2) f->mode=2;
+    NTSTATUS st=A730DisplayStart(&display,&dx);
+    f->mode=0;
+    if (st) return st;
+    if (pixels!=a.screen.pixels) return STATUS_DATA_ERROR;
+    if (bad==3) display.generation++;
+    if (bad==4) f->mode=2;
     RECT rects[]={{1,0,5,33},{3,3199,8,3200}};
     DXGKARG_PRESENT_DISPLAYONLY p={0};
     p.pSource=src;
@@ -212,8 +237,12 @@ __declspec(dllexport) NTSTATUS screen(struct fixture *f,UINT32 *pixels,
     p.Pitch=5760;
     p.NumDirtyRects=2;
     p.pDirtyRect=rects;
-    A730_DISPLAY display={&f->w,&a,upload,18432000,0};
-    return A730PresentDisplayOnly(&display,&p);
+    st=A730PresentDisplayOnly(&display,&p);
+    f->mode=0;
+    DXGK_DISPLAY_INFORMATION old;
+    NTSTATUS end=A730DisplayStop(&display,&old);
+    if (a.quarantined && !end) return STATUS_SUCCESS;
+    return st?st:end;
 }
 
 __declspec(dllexport) void near_end(struct fixture *f)

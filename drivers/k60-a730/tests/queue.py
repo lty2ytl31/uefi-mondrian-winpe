@@ -73,7 +73,8 @@ class Queue(Model):
             self.active=True
         before=len(self.doorbells)
         def draw(bad):return self.call('screen',STATE,FB,UP,SRC,bad)&0xffffffff
-        assert draw(1) and len(self.doorbells)==before
+        for bad in (1,2,3,4):
+            assert draw(bad) and len(self.doorbells)==before and not self.pool
         for y in [*range(33),3199]:
             self.u.mem_write(SRC+y*5760,bytes([y%255+1])*40)
         status=draw(0)
