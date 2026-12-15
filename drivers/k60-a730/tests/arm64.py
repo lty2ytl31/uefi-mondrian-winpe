@@ -19,7 +19,7 @@ class Arm64:
         image.parse_data_directories(directories=[0, 1])
         assert image.FILE_HEADER.Machine == 0xaa64
         self.exports = {i.name.decode(): image.OPTIONAL_HEADER.ImageBase + i.address
-                        for i in image.DIRECTORY_ENTRY_EXPORT.symbols}
+                        for i in image.DIRECTORY_ENTRY_EXPORT.symbols} if hasattr(image,"DIRECTORY_ENTRY_EXPORT") else {}
         u = self.u = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
         u.mem_map(image.OPTIONAL_HEADER.ImageBase, image.OPTIONAL_HEADER.SizeOfImage)
         u.mem_write(image.OPTIONAL_HEADER.ImageBase, bytes(image.get_memory_mapped_image()))
