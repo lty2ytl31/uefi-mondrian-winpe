@@ -81,3 +81,16 @@ NTSTATUS A730SubmitIB(struct a730_windows *,const struct k60_ib *,struct k60_pix
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS A730QueuePresent(struct a730_windows *,A730_POST *,
     const DXGKARG_PRESENT_DISPLAYONLY *,volatile UINT32 *,SIZE_T);
+
+// The owning miniport serializes this adapter's PnP and queue operations.
+// Do not share the GPU with the separate KMDF diagnostics installation.
+typedef struct {
+    struct a730_windows *gpu;
+    A730_POST *post;
+    volatile UINT32 *upload;
+    SIZE_T bytes;
+    volatile LONG busy;
+} A730_DISPLAY;
+
+DXGKDDI_PRESENTDISPLAYONLY A730PresentDisplayOnly;
+NTSTATUS A730RegisterDisplay(PDRIVER_OBJECT,PUNICODE_STRING,PKMDDOD_INITIALIZATION_DATA);

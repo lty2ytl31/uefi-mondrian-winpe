@@ -212,7 +212,8 @@ __declspec(dllexport) NTSTATUS screen(struct fixture *f,UINT32 *pixels,
     p.Pitch=5760;
     p.NumDirtyRects=2;
     p.pDirtyRect=rects;
-    return A730QueuePresent(&f->w,&a,&p,upload,18432000);
+    A730_DISPLAY display={&f->w,&a,upload,18432000,0};
+    return A730PresentDisplayOnly(&display,&p);
 }
 
 __declspec(dllexport) void near_end(struct fixture *f)
