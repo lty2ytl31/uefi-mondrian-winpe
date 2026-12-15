@@ -1,4 +1,4 @@
-# K60 ARM64 供电和时钟诊断 0.4.0.8
+# K60 ARM64 供电和时钟诊断 0.4.0.9
 
 用于 Redmi K60 mondrian 路线 A 的测试签名包。需要 OEM7 和完整 7 MMIO / 3 IRQ。
 不包含 PE 或固件。未验证实机安装，仅确认后安装，不自动重启。请勿混用旧版 SYS。
@@ -134,3 +134,69 @@ RPMh 状态和恢复顺序。PongAdrenoZap.c 第 58–70、108–136 行定义�
 32 个场景含 15 种回收失败。另有 4 个场景从主 SYS 转发授权、发布、
 认证和回收调用，验证首帧及失败时保留内存。模拟器提供父栈、寄存器、
 安全世界和 GPU 响应。未运行真实 WDF 父栈枚举、物理中断或手机固件。
+
+## 0.4.0.9 原生平台实验版
+
+**电脑端开发包，当前 V7 仍只支持诊断。** 旧版主驱动与板级接口的说明
+保留作历史参考。新代码位于 install/native.h、handoff.inc 和
+board_provider.c。只有存在完整资源和可信交接时才使用内置服务。
+V7 配套 boot_b 的 SHA-256 为
+b17647767cb7e2b2556502785385c28ef231fbe5a0cca7ac7a86b76433368fd3。
+它提供 7 个窗口、3 个中断和 OEM7。当前交付没有修改固件或 PE。
+
+### 进入条件
+
+acpi/GpuNative.asl 是独立的开发模板。它在原资源之外声明两个
+QSMMUv500 TBU 窗口，起点为 0x03de9000、0x03ded000，长度各 4 KiB。
+不得与原 GPU SSDT 并装。这些窗口的所有权和供电必须由固件保证。
+V7 的资源布局继续使用原路径。新增 9 个窗口布局若缺少交接则停止。
+
+K9GP 是本项目新定义的固件交接协议，原厂没有这张表。本版本实现了
+消费端，未提供可发放真实授权的固件生产端。没有在镜像里放入测试表。
+64 字节表由标准 ACPI 头和 7 个小端 u32 组成。版本 1，校验和为零，
+要求系统仅有一份。偏移 36 为芯片 0x07030002，40 为所有权标志，
+44 为平台非零且不可重用的代次，48 和 52 为 ZAP 区物理起点及长度，
+56、60 为受平台固定的 MX、CX 票值索引。代次还用于首帧栅栏。
+表校验和只检查传输完整性，不能证明所有权或安全调用权限。
+
+仅在可信固件实际建立并维持下列九项条件后，才可声明相应标志。
+禁止用静态常量填表来触发硬件操作。
+
+| 位 | 固件须保证的条件 |
+|---|---|
+| 0 | 独占 GPU 和 GMU，冷复位，CX、AO、GPUCC 可访问 |
+| 1 | PAS13、保留内存及 SCM 时钟专用，允许 EL1 原生 SMC64，调用与其他 SCM 使用方互斥 |
+| 2 | 三路电平中断初始静默且独占，SMMU 全局中断由固件管理 |
+| 3 | 两个 SMMU 上下文、ASID 1/2、六个流槽和相关页表完全专用 |
+| 4 | GCC、RSC、TCS 和固定 MX/CX 聚合票值的独占或平台保留 |
+| 5 | 互连带宽和 DDR 持续有效，允许停机时保持 CX 和复位 |
+| 6 | 两个 TBU 已唤醒，可独占读写调试及事务捕获寄存器 |
+| 7 | 平台已验证 GBIF 停止、双 TBU 停止及空快照足以证明该平台的 DMA 完成 |
+| 8 | 交接仅限本次冷启动，撤销路由和复位后由平台负责下一次冷启动 |
+
+未确认第 7 项之前，不能把 TBU 空位图视为 DDR 端写事务完成证明。
+当前持有复位并保持固定票值，不支持降频、动态释放共享供电或热重启 GPU。
+
+### 实现与验证
+
+- 只允许 PAS13 初始化、内存配置、认证复位和关闭。编译进 ARM64 SMC
+  指令。续调携带 x6，忙返回最多重试 20 次，最多执行 64 次调用。
+  未完成的 WAITQ、未知正返回或续调耗尽均隔离，禁止并发关闭。
+  循环上限不能阻止安全监控器本身不返回或不支持 SMC 时的处理器异常。
+- 通过 KMDF 创建独占中断对象，逐一同步并屏蔽源。意外中断锁定错误。
+  检查 10 个 RSCC 投票状态、AHB、CM3、GX 和 CX halt，读回 3 个
+  GPUCC 复位控制位。两个 TBU 均须取得新的停止和捕获结果。任一位图
+  非零则隔离。正常回收还要求撤销流、禁用上下文和完成 TLB 同步。
+- 使用 install/test_native.py 执行签名 SYS。模拟 WDF、固件表、中断、
+  互连、GPU 和安全监控器。在 ARM64 SMC 指令处拦截，未调用手机。
+  Joined 将实际授权、认证结果与页表从一个模拟器转交给另一个模拟器。
+  成功分支验证离屏回读，事务未完成分支验证不释放 DMA。模拟结果
+  不证明 Windows 实际中断连接、固件认证成功、物理总线排空或显示输出。
+
+依据包括本地原厂 DTS 的 GPU、GMU、GFX TBU 与 GX GDSC 节点，
+KGSL adreno_gen7_gmu.c 第 714–758、1109–1190 行，和以下参考实现。
+
+- [SMC 调用与续调](https://github.com/LineageOS/android_kernel_qcom_sm8450/blob/lineage-20/drivers/firmware/qcom_scm-smc.c)
+- [V500 TBU 停止和快照](https://github.com/LineageOS/android_kernel_qcom_sm8450/blob/lineage-20/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c#L529-L695)
+- [GX 复位](https://github.com/LineageOS/android_kernel_qcom_sm8450/blob/lineage-20/drivers/clk/qcom/gdsc-regulator.c#L264-L282)
+- [WDF 中断启停](https://learn.microsoft.com/windows-hardware/drivers/wdf/enabling-and-disabling-interrupts)
