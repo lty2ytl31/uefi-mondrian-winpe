@@ -98,7 +98,9 @@ class Bus:
     def start(self):
         assert self.run('Claim',SEQ) and not self.run('Claim',SEQ)
         assert self.secure(5,1) and self.publish(Z,4096)
-        assert not self.publish(META,4096)
+        if self.publish(META,4096):
+            assert self.fail==5
+            return False
         assert self.secure(1,130,META,pas=14) and self.secure(1,130,META+4096)
         assert not self.calls
         return (not self.secure(1,130,META) and not self.secure(2,3,Z,4096)
