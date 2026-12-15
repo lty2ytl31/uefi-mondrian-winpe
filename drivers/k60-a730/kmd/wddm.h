@@ -30,3 +30,25 @@ typedef struct {
 
 NTSTATUS A730DesktopPresent(const A730_SCANOUT *screen,
                             const DXGKARG_PRESENT_DISPLAYONLY *present);
+
+typedef struct {
+    A730_SCANOUT screen;
+    DXGK_DISPLAY_INFORMATION info;
+    HANDLE handle;
+    DXGKCB_UNMAP_MEMORY unmap;
+} A730_POST;
+
+// Private resident BO mappings. Submit must enforce the domain, wait for
+// write completion and quarantine both mappings on ambiguous failure.
+typedef struct {
+    volatile UINT32 *upload;
+    SIZE_T bytes;
+    UINT64 src, dst;
+    void *cookie;
+    NTSTATUS (*submit)(void *,const UINT32 *,UINT32);
+    BOOLEAN poisoned;
+} A730_COPY;
+
+NTSTATUS A730PostAcquire(A730_POST *,const DXGKRNL_INTERFACE *);
+NTSTATUS A730PostRelease(A730_POST *,DXGK_DISPLAY_INFORMATION *);
+NTSTATUS A730PostPresent(A730_POST *,const DXGKARG_PRESENT_DISPLAYONLY *,A730_COPY *);
