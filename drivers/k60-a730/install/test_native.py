@@ -7,6 +7,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn.arm64_const import UC_ARM64_REG_PC as PC
 from test_platform import Bus,Combined,P,M,A,X,SEQ,j,img,code,STOP,SP,LR,Z,META
 from test_driver import TABLE as OEM7
+from test_power import Power,STATE,RSC,GCC,ZAP,TOKEN
 
 N=P+0x3000
 F=P+0x5000
@@ -231,6 +232,70 @@ class Plug(Native):
             self.call('BoardReleaseLease',B)
         assert not self.call('BoardRelease',123,1) and not self.maps
 
+class Joined(Power):
+    """Pass the real lower grant and results across two isolated ARM64 VMs."""
+    def __init__(self,pending):
+        super().__init__('reset' if pending else 'v7')
+        self.gpu.set(MMU,0x002b0406)
+        self.gpu.set(MMU+32,0x4c017e18)
+        b=self.board=Plug('native')
+        b.fail=('pending',TBU[1]) if pending else None
+        assert not b.call('BoardPrepare',123,2,1)
+        for i in range(3):assert not b.call('irq_enable',11+i,123)
+        assert not b.call('FullQuery',123,0,G,0)
+        b.call('BoardRef',B)
+
+    def grant(self,p):
+        b=self.board
+        assert not b.call('BoardAcquireFull',B,G,192)
+        grant=bytes(b.u.mem_read(G,192))
+        assert unpack('<I',grant[4:8])[0]==SEQ
+        self.u.mem_write(p,grant)
+        # Relocate only VM-local virtual addresses and callback pointers.
+        for off,addr in [(64,RSC),(88,GCC),(112,TOKEN),(152,ZAP)]:
+            self.u.mem_write(p+off,pack('<Q',addr))
+        for i,key in enumerate(('pas-ready','publish','scm')):self.hook(p+128+8*i,key)
+
+    def fn(self,u,pc,size,ctx):
+        b=self.board
+        name=self.calls[pc]
+        _,a,n,addr,rc,res=[u.reg_read(X+i) for i in range(6)]
+        if name=='publish':
+            cpu,phys,length=unpack('<3Q',u.mem_read(a,24))
+            assert self.gpu.doorbells==[10]
+            b.u.mem_write(M,pack('<3Q',phys,phys,length))
+            ret=b.call('pas_publish',B,M,n)
+            self.published+=1
+        elif name=='scm':
+            b.u.mem_write(A,bytes(u.mem_read(addr,24)))
+            ret=b.call('pas_scm',B,a,n,A,A+32,A+40)
+            u.mem_write(rc,bytes(b.u.mem_read(A+32,4)))
+            u.mem_write(res,bytes(b.u.mem_read(A+40,8)))
+            self.scm+=1
+            self.gpu.set(STATE+20,self.scm)
+        elif name=='recover':
+            assert not self.gpu.freed
+            self.events.append(name)
+            b.u.mem_write(MMU,bytes(u.mem_read(MMU,0x40000)))
+            b.set(GX,self.gpu.word(GX))
+            b.set(BOOT,self.gpu.word(BOOT))
+            ret=b.call('BoardRecover',B)
+            self.drained=bool(b.call('BoardStopped',B))
+            assert self.drained==(not b.fail)
+        elif name=='stopped':ret=b.call('BoardStopped',B)
+        elif name=='release':
+            assert self.drained
+            b.call('BoardReleaseLease',B)
+            return super().fn(u,pc,size,ctx)
+        elif name=='deref':
+            b.call('BoardDeref',B)
+            assert not b.call('BoardRelease',123,1) and not b.maps
+            return super().fn(u,pc,size,ctx)
+        elif name=='pas-ready':ret=b.call('pas_ready',B)
+        elif name=='live':ret=b.call('BoardLive',B)
+        else:return super().fn(u,pc,size,ctx)
+        u.reg_write(X,ret)
+
 def exercise():
     for mode in ('old','missing','overlap','dup','native'):Plug(mode).check()
     print('PASS signed lower filter PnP, legacy fallback, native lease, PAS and release')
@@ -283,6 +348,13 @@ def exercise():
         pair.bus=Native(failure)
         pair.verify()
         assert bool(pair.gpu.freed)==(not failure)
+    for pending in (False,True):
+        pair=Joined(pending)
+        pair.verify()
+        assert pair.board.smc==[0x42000201,0x42000202,0x42000205,0x42000206]
+        assert pair.board.valid==list(TBU)
+        assert bool(pair.gpu.freed)==(not pending)
+    print('PASS forwarded signed grant, PAS, first frame and drain vs retained DMA')
     print('PASS paired signed SYS callbacks. Simulated monitor, WDF, interconnect and GPU.')
 
 if __name__=='__main__':exercise()

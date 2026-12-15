@@ -160,6 +160,7 @@ static NTSTATUS acquire(PVOID ctx, struct k60_grant *g, ULONG len, BOOLEAN full)
         return STATUS_DEVICE_HARDWARE_ERROR;
     }
     b->full=full;
+    if (full && b->native.ticket) g->sequence=b->native.epoch;
     for (uint32_t i = 0; i < 6; i++) g->slots[i] = i;
     g->gmu_bank = 1;
     RtlCopyMemory(g->limits, b->limits, sizeof(g->limits));
