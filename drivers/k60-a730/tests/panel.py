@@ -26,6 +26,8 @@ class Panel(Arm64):
         self.modes={}
         self.events=0
         self.pa=FB
+        self.pitch=5760
+        self.format=21
         for line in (root/'obj/dod.map').read_text().splitlines():
             cols=line.split()
             if len(cols)>2 and cols[1] in ('DriverEntry','DxgkInitializeDisplayOnlyDriver','A730SetVidPnSourceAddress'):
@@ -69,7 +71,7 @@ class Panel(Arm64):
         elif name=='ExFreePoolWithTag':
             assert self.allocated and not self.mapped and a==OBJ
             self.allocated=False
-        elif name=='post':self.put(b,'IIIIQII',1440,3200,5760,21,self.pa,7,19)
+        elif name=='post':self.put(b,'IIIIQII',1440,3200,self.pitch,self.format,self.pa,7,19)
         elif name=='map':
             assert not self.mapped and b==FB and c==SIZE and not d and not e
             self.mapped=True
@@ -150,6 +152,12 @@ class Panel(Arm64):
         self.pa=FB+4096*10000
         chk(2,*args,ok=False)
         self.pa=FB
+        self.pitch=5756
+        chk(2,*args,ok=False)
+        self.pitch=5760
+        self.format=23
+        chk(2,*args,ok=False)
+        self.format=22
         chk(2,*args)
         assert self.read(A,8)==0x100000001
         chk(2,*args,ok=False)
@@ -160,12 +168,30 @@ class Panel(Arm64):
         self.put(A,'II',1,7)
         chk(9,OBJ,A,0)
         assert self.read(A+8,1)==1
+        self.put(A,'II',1,8)
+        chk(9,OBJ,A,0,ok=False)
         chk(10,OBJ,7,R,ok=False)
+        chk(10,OBJ,8,R,ok=False)
+        chk(5,OBJ,0,A,ok=False)
+        chk(15,OBJ,A,ok=False)
+        chk(11,OBJ,8,1,0,ok=False)
+        chk(11,OBJ,7,0,0,ok=False)
+        self.put(A,'QIII',V,0,7,0)
+        chk(31,OBJ,A)
+        assert self.read(A+16)==1
+        self.put(A+12,'I',8)
+        chk(31,OBJ,A,ok=False)
         self.put(A,'I20xQI',1,BUF,4)
         chk(17,OBJ,A,ok=False)
         self.put(A+32,'I',4096)
         chk(17,OBJ,A)
+        self.put(A,'I',16)
+        chk(17,OBJ,A)
+        assert self.read(BUF)==0
+        self.put(A,'I',0xffff)
+        chk(17,OBJ,A,ok=False)
         self.put(A,'I4xQQ',7,M,M)
+        chk(29,OBJ,A,ok=False,fail='mcreate')
         chk(29,OBJ,A,ok=False,fail='madd')
         chk(29,OBJ,A)
         self.put(A,'I4xQQII',0,0,V,0,0)
@@ -174,6 +200,7 @@ class Panel(Arm64):
             chk(24,OBJ,A,fail=err,ok=False)
             assert self.count==0
         chk(24,OBJ,A)
+        chk(24,OBJ,A,ok=False)
         assert self.pins=={'s':SM,'t':TM}
         self.put(A,'QIIQII',V,0,0,0,0,0)
         chk(27,OBJ,A)
@@ -185,9 +212,27 @@ class Panel(Arm64):
         self.count=1
         chk(23,OBJ,A)
         assert self.read(A+8,1)
+        self.put(PATH+4,'I',8)
+        chk(27,OBJ,A,ok=False)
+        self.put(PATH+4,'I',7)
+        self.put(SM+24,'I',8)
+        chk(27,OBJ,A,ok=False)
+        self.put(SM+24,'I',5760)
+        self.put(TM+20,'I',1920)
+        chk(27,OBJ,A,ok=False)
+        self.put(TM+20,'I',1440)
         self.pins.clear()
+        chk(27,OBJ,A,ok=False)
         self.put(PATH+12,'I4xI',254,254)
         self.put(A,'QIII',V,5,0,7)
+        for fault in ('snew','screate','sadd','sassign','tnew','tcreate','tadd','tassign','support'):
+            chk(25,OBJ,A,ok=False,fail=fault)
+        self.put(A+8,'III',4,0,8)
+        chk(25,OBJ,A,ok=False)
+        self.put(A+8,'III',4,0,7)
+        chk(25,OBJ,A)
+        assert self.support==15+16
+        self.put(A+8,'I',5)
         chk(25,OBJ,A)
         assert self.support&15==15 and len(self.modes['s'])==2
         assert [(self.read(i+8),self.read(i+12)) for i in self.modes['s']]==[(1440,3200),(3200,1440)]
@@ -195,6 +240,19 @@ class Panel(Arm64):
             self.put(A+8,'I',pivot)
             chk(25,OBJ,A)
             assert absent not in self.trace
+        for rot in (1,2,3,4):
+            self.put(PATH+20,'I',rot)
+            self.put(A+8,'I',5)
+            chk(25,OBJ,A)
+            assert len(self.modes['s'])==1
+            assert self.read(SM+8)==(3200 if rot%2==0 else 1440)
+        self.put(PATH+20,'I',254)
+        chk(25,OBJ,A)
+        self.pins={'s':SM+512}
+        chk(25,OBJ,A)
+        assert self.support&15==10 and 'snew' not in self.trace
+        self.put(A,'II',1,1)
+        chk(26,OBJ,A,ok=False)
         self.put(A,'II',0,1)
         chk(26,OBJ,A)
         self.put(R,'4i',1,2,2,3)
@@ -225,10 +283,36 @@ class Panel(Arm64):
         chk(11,OBJ,7,1,0)
         chk(32,OBJ,BUF)
         assert self.read(FB+5760+4*1437)==123
+        self.put(A,'QIIQII',V,0xfffffffd,0,0,0,0)
+        self.put(PATH+20,'I',4)
+        chk(27,OBJ,A)
+        self.put(A+24,'I',3)
+        chk(27,OBJ,A)
+        self.put(SRC+25604,'I',234)
+        chk(32,OBJ,BUF)
+        assert self.read(FB+5760+4*1437)==123
+        self.put(A+24,'I',0)
+        self.count=0
+        chk(27,OBJ,A)
+        chk(28,OBJ,PATH,ok=False)
+        self.count=1
+        chk(27,OBJ,A)
+        chk(11,OBJ,0xffffffff,4,0)
+        chk(32,OBJ,BUF)
+        assert self.read(FB+5760+4*1437)==123
+        chk(11,OBJ,0xffffffff,1,0)
+        chk(32,OBJ,BUF)
+        assert self.read(FB+5760+4*1437)==234
+        chk(34,OBJ,8,A,A+8,A+12,A+16,ok=False)
         chk(34,OBJ,7,A,A+8,A+12,A+16)
         assert self.read(A+8)==1440 and self.read(A+12)==3200
         self.call(35,OBJ,SRC+25604,1,1,4,0,0)
         assert self.read(FB)==123
+        self.call(13,OBJ)
+        self.put(SRC+25604,'I',345)
+        chk(32,OBJ,BUF)
+        assert self.read(FB+5760+4*1437)==234
+        chk(33,OBJ,8,A,ok=False)
         chk(33,OBJ,7,A,ok=False,fail='unmap')
         assert self.mapped
         chk(33,OBJ,7,A)
