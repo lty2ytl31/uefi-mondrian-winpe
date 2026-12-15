@@ -99,6 +99,28 @@ GpuTcsIdle (VOID)
   return !R[0] && !(R[1] & ~BIT16) && R[2] == 1 && !R[3];
 }
 
+// Windows requires CM3 reset and GX off. Leaving a debug halt set
+// would wedge the first packet even after a successful empty capture.
+STATIC BOOLEAN
+GpuCold (VOID)
+{
+  CONST UINTN Tbu[] = { 0x03DE9000, 0x03DED000 };
+  MemoryFence ();
+  for (UINTN I = 0; I < 2; ++I) {
+    if ((*(volatile UINT32 *)Tbu[I] & BIT16) ||
+        (*(volatile UINT32 *)(Tbu[I]+0x20) & 2) ||
+        (*(volatile UINT64 *)(Tbu[I]+0x178) & 1)) {
+      return FALSE;
+    }
+  }
+  return *(volatile UINT32 *)(UINTN)0x03D7E000 == 1 &&
+         GpuBits (0x03D7E340, 1) &&
+         !(*(volatile UINT32 *)(UINTN)0x03D99058 & 1) &&
+         !(*(volatile UINT32 *)(UINTN)0x03D99358 & 1) &&
+         !(*(volatile UINT32 *)(UINTN)0x03D9958C & 1) &&
+         !(*(volatile UINT32 *)(UINTN)0x03D0F118 & 2);
+}
+
 STATIC BOOLEAN
 GpuTransfer (MONDRIAN_GPU_OWNER *Owner, MONDRIAN_GPU_OPERATION Op,
              CONST MONDRIAN_GPU_LEASE *Grant)

@@ -182,7 +182,9 @@ def acpi(hob, gpu=None, case="valid", lease=None):
     native = "gMondrianGpuLeaseHobGuid" in arm.addr
     ops, probes, captures = [], [], []
     if native:
-        hooks.append(END+36)
+        hooks.extend([END+36,END+40,END+44])
+        arm.ptr(bs+0xa8,END+40)
+        arm.ptr(bs+0x98,END+44)
         hooks.extend([arm.addr["GetNextGuidHob"], END+32])
         arm.ptr(acpi+8,END+32)
         if lease:
@@ -255,6 +257,13 @@ def acpi(hob, gpu=None, case="valid", lease=None):
             ops.append(op)
             if op==2:
                 assert probes==expected and captures==list(tbus)
+                for addr in (0x3d99058,0x3d99358,0x3d9958c,0x3d0f118,*tbus):
+                    arm.write(addr,bytes(4))
+                arm.ptr(tbus[0]+32,0)
+                arm.ptr(tbus[1]+32,2 if fail=="wedged" else 0)
+                arm.ptr(0x3d7e340,int(fail!="gx"))
+                if fail=="late-busy":
+                    arm.ptr(0x17a214f8,0)
             if (op==1 and fail=="denied") or (op==2 and fail=="seal"):
                 ret=(1<<63)|15
             else:
@@ -273,19 +282,22 @@ def acpi(hob, gpu=None, case="valid", lease=None):
         elif pc == END + 28:
             assert allocated.pop() == arm.arg(0)
             assert not any(arm.read(pool,0x20000))
+        elif pc==END+40:
+            assert lease and arm.arg(0)==2 and arm.arg(1)==arm.addr["gMondrianGpuOwnerProtocolGuid"]
+            assert arm.read(arm.arg(3),8)==struct.pack("<Q",8)
+            if fail in ("absent","multiple"):
+                ret=(1<<63)|(14 if fail=="absent" else 5)
+            else:
+                arm.ptr(arm.arg(4),1234)
+        elif pc==END+44:
+            assert arm.arg(0)==1234 and arm.arg(1)==arm.addr["gMondrianGpuOwnerProtocolGuid"]
+            arm.ptr(arm.arg(2),owner)
+            if fail not in ("denied","echo"):
+                device()
         elif pc == END + 4:
             guid = arm.arg(0)
-            if native and guid==arm.addr["gMondrianGpuOwnerProtocolGuid"]:
-                assert lease
-                if fail=="absent":
-                    ret=(1<<63)|14
-                else:
-                    arm.ptr(arm.arg(2),owner)
-                    if fail not in ("denied","echo"):
-                        device()
-            else:
-                assert guid in [arm.addr[k] for k in ["gEfiAcpiTableProtocolGuid", "gEfiSmbiosProtocolGuid"]]
-                arm.ptr(arm.arg(2), acpi if guid == arm.addr["gEfiAcpiTableProtocolGuid"] else bios)
+            assert guid in [arm.addr[k] for k in ["gEfiAcpiTableProtocolGuid", "gEfiSmbiosProtocolGuid"]]
+            arm.ptr(arm.arg(2), acpi if guid == arm.addr["gEfiAcpiTableProtocolGuid"] else bios)
         elif pc == END + 8:
             body = arm.read(arm.arg(1), arm.arg(2))
             if lease and body[:4] in (b"K9GP",b"SSDT"):
@@ -322,6 +334,10 @@ def acpi(hob, gpu=None, case="valid", lease=None):
             assert ops==[1,2] and probes==expected and captures==list(tbus)
         elif ops:
             assert ops in ([1,3],[1,2,3]),ops
+        if fail in ("absent","multiple"):
+            assert not ops
+        if fail in ("wedged","gx","late-busy","seal",b"K9GP",b"SSDT"):
+            assert ops==[1,2,3]
         if fail in ("absent","echo","denied"):
             assert not probes and not captures
     assert not allocated
@@ -437,6 +453,9 @@ def run_tests():
             assert end <= 0xA7000000 or start >= 0xA7400000
             assert end <= 0xE0B00000 or start >= 0xE55F3000
         assert len(rows) < 128
+        if args.k9gp:
+            for base in (0x3d0f000,0x3d7e000,0x3d99000,0x3de9000,0x3ded000):
+                assert [row[2] for row in rows if row[1]==base]==[4096]
         eligible = []
         for label, a, sz, hob, res, caps, kind, attr in rows:
             if hob == 1 and res == 0 and kind in (4, 7):
@@ -472,7 +491,7 @@ def run_tests():
                     assert not inject(bad)
                 for failure in ("short","duplicate",b"K9GP",b"SSDT","absent","denied","echo",
                                 "busy","stale","gbif","halt","lost","unsupported","stuck",
-                                "pending0","pending1","timeout","seal"):
+                                "pending0","pending1","timeout","seal","multiple","gx","late-busy","wedged"):
                     assert not inject(words,failure)
                 ticket, switch=inject(words)
                 assert inject(words,"resume")==[ticket,switch]

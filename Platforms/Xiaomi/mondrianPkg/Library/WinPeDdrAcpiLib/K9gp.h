@@ -22,6 +22,8 @@ IssueLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power,
   CONST CHAR8 Names[2][8] = {"mx.lvl","cx.lvl"};
   UINTN Key, Second;
   MONDRIAN_GPU_OWNER *Owner = NULL;
+  EFI_HANDLE Handle = NULL;
+  UINTN Size = sizeof (Handle);
   if (Grant->Version != 1 || Grant->Chip != 0x07030002 ||
       Grant->Rights != 511 || !Grant->Ticket || Grant->Ticket == 0xffffffff ||
       Grant->Zap != 0x8b91a000 || Grant->Bytes != 8192 ||
@@ -43,7 +45,10 @@ IssueLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power,
   }
   // A private HOB alone cannot authorize any SMC or MMIO. This
   // protocol is part of the trusted DXE base, never supplied by the OS.
-  if (gBS->LocateProtocol (&gMondrianGpuOwnerProtocolGuid, NULL,
+  if (gBS->LocateHandle (ByProtocol, &gMondrianGpuOwnerProtocolGuid, NULL,
+                         &Size, &Handle) != EFI_SUCCESS ||
+      Size != sizeof (Handle) || !Handle ||
+      gBS->HandleProtocol (Handle, &gMondrianGpuOwnerProtocolGuid,
                            (VOID **)&Owner) != EFI_SUCCESS ||
       !Owner || Owner->Revision != 1 || !Owner->Transition) {
     return FALSE;
@@ -54,7 +59,7 @@ IssueLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power,
   if (!GpuPasSupported () || !GpuTcsIdle () || !GpuFrozen () ||
       !GpuSnapshot (0x03DE9000) || !GpuFrozen () ||
       !GpuSnapshot (0x03DED000) || !GpuFrozen () ||
-      !GpuTransfer (Owner, GpuSeal, Grant) || !GpuTcsIdle ()) {
+      !GpuTransfer (Owner, GpuSeal, Grant) || !GpuCold () || !GpuTcsIdle ()) {
     goto Quarantine;
   }
   CopyMem (Table+36, &Grant->Chip, 28);
