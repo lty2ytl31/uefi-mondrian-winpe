@@ -378,17 +378,21 @@ def run_tests():
             if args.k9gp:
                 assert args.save
                 args.save.mkdir(parents=True,exist_ok=True)
-                words = [1,0x07030002,511,0x1a2b3c4d,0x8b91a000,8192,2,2,0x30004,0x30008]
+                words = [1,0x07030002,511,0x1a2b3c4d,0x8b91a000,8192,2,2,0x30004,0x30008,0x40120,3]
                 def inject(w,fail=None):
                     out=[]
-                    grant=struct.pack("<10I",*w)
+                    grant=struct.pack("<12I",*w)
                     if fail=="short":
                         grant=grant[:-8]
                     assert acpi(h,gpu,lease=(grant,fail,out))==t
                     return out
-                for i in range(10):
+                for i in range(len(words)):
                     bad=words.copy()
                     bad[i]=0
+                    assert not inject(bad)
+                for index,value in [(11,1),(11,2),(10,0x40130),(3,0xffffffff),(6,16),(7,3)]:
+                    bad=words.copy()
+                    bad[index]=value
                     assert not inject(bad)
                 for failure in ("short","duplicate",b"K9GP",b"SSDT"):
                     assert not inject(words,failure)

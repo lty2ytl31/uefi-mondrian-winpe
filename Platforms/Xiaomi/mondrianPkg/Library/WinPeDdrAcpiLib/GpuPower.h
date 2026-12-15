@@ -13,7 +13,7 @@
 // Mondrian DT 3e34760:5671-5686,11994-12037. Only pass the VRM address
 // of the board's 1.8 V LDO. Never expose the physical command DB.
 STATIC
-VOID
+UINT32
 PublishTouchRail (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Db)
 {
   UINT8 Table[48] = {
@@ -26,7 +26,7 @@ PublishTouchRail (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Db)
   UINTN  Key;
 
   if (!u32 (Db) || u32 (Db+4) != 0x0c0330db) {
-    return;
+    return 0;
   }
   for (UINTN I = 0; I < 8; I++) {
     CONST UINT8 *H = Db+8+16*I;
@@ -36,21 +36,21 @@ PublishTouchRail (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Db)
     Start[I] = 144 + u16 (H+2);
     End[I] = Start[I] + 24*u16 (H+6);
     if (End[I] > A730_DB_BYTES) {
-      return;
+      return 0;
     }
     for (UINTN J = 0; J < I; J++) {
       if (Start[I] < End[J] && Start[J] < End[I]) {
-        return;
+        return 0;
       }
     }
     for (UINT32 P = Start[I]; P < End[I]; P += 24) {
       if (CompareMem (Db+P, Table+40, 8) == 0) {
         if (Address || u16 (H) != 4) {
-          return;
+          return 0;
         }
         Address = u32 (Db+P+16);
         if ((Address & 0xF000F) != 0x40000) {
-          return;
+          return 0;
         }
       }
     }
@@ -58,8 +58,11 @@ PublishTouchRail (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Db)
   if (Address != 0) {
     CopyMem (Table+36, &Address, 4);
     Table[9] = CalculateCheckSum8 (Table, sizeof (Table));
-    Acpi->InstallAcpiTable (Acpi, Table, sizeof (Table), &Key);
+    if (Acpi->InstallAcpiTable (Acpi, Table, sizeof (Table), &Key) == EFI_SUCCESS) {
+      return Address;
+    }
   }
+  return 0;
 }
 #endif
 
@@ -113,11 +116,13 @@ PublishGpuPower (VOID)
       Status = Acpi->InstallAcpiTable (Acpi, Table, sizeof (Table), &Key);
     }
 #if MONDRIAN_TOUCH
-    PublishTouchRail (Acpi, Copy);
 #if MONDRIAN_K9GP
-    if (Status == EFI_SUCCESS) {
-      PublishLease (Acpi, Table);
+    UINT32 TouchRail = PublishTouchRail (Acpi, Copy);
+    if (Status == EFI_SUCCESS && TouchRail) {
+      PublishLease (Acpi, Table, TouchRail);
     }
+#else
+    PublishTouchRail (Acpi, Copy);
 #endif
 #endif
   }

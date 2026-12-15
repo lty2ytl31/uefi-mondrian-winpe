@@ -53,7 +53,7 @@ IssueLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power,
 }
 
 STATIC VOID
-PublishLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power)
+PublishLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power, UINT32 TouchRail)
 {
   STATIC BOOLEAN Attempted;
   EFI_HOB_GUID_TYPE *Hob;
@@ -68,7 +68,8 @@ PublishLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power)
     return;
   }
   CopyMem (&Grant, GET_GUID_HOB_DATA (Hob), sizeof (Grant));
-  if (!IssueLease (Acpi, Power, &Grant)) {
+  if (Grant.TouchPolicy != 3 || Grant.TouchRail != TouchRail ||
+      !IssueLease (Acpi, Power, &Grant)) {
     DEBUG ((DEBUG_ERROR, "K60 GPU: lease rejected\n"));
   }
 }
