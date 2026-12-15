@@ -42,7 +42,7 @@ int wmain(void)
     if (GetFileAttributesW(drive)==INVALID_FILE_ATTRIBUTES) return 2;
     HINSTANCE app=GetModuleHandleW(NULL);
     if (!setup(app)) return 3;
-    display(0);
+    display();
     printf("PE display %d x %d\n",width,height);
     WNDCLASSW c={0};
     c.lpfnWndProc=sink;c.hInstance=app;c.lpszClassName=L"HostOnlyGestures";
@@ -52,13 +52,26 @@ int wmain(void)
                 0,0,width,height,NULL,NULL,app,NULL);
     if (!target) return 5;
     SetForegroundWindow(target);pump();
+    if (panel_turn(1440,3200,0,9)!=2 || panel_turn(1440,3200,2,-1)!=0 ||
+        panel_turn(3200,1440,1,9)!=3 || panel_turn(3200,1440,3,9)!=1 ||
+        panel_turn(1440,3200,0,1)!=1) return 6;
+    struct gt_xy corner=gt_rotate((struct gt_xy){GT_X,GT_Y},panel_turn(1440,3200,0,9));
+    if (corner.x || corner.y) return 7;
+    if (cal || ignore || IsWindowVisible(toast)) return 8;
+    send_frame(1,7200,16000,1);send_frame(0,0,0,2);
+    if (down!=1 || up!=1 || pressed) return 9;
+    down=up=0;
+    width=0;display();
+    if (cal || ignore) return 20;
+    puts("PASS first tap without calibration, rotation defaults and reconnect");
     const unsigned xy[4][2]={{0,0},{0,GT_Y},{GT_X,GT_Y},{GT_X,0}};
     for (unsigned k=0;k<4;k++) {
-        calibrate();pump();
+        send_frame(4,4000,13000,3);send_frame(0,0,0,4);
+        if (!cal) return 18;
         send_frame(1,xy[k][0],xy[k][1],10);
         send_frame(0,0,0,20);
         if (turn!=(int)k || cal || ignore) return 10+k;
-        width=0;display(1);
+        width=0;display();
         if (turn!=(int)k || cal) return 19;
     }
     puts("PASS calibration, four rotations, saved orientation");

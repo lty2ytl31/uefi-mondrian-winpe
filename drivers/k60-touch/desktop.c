@@ -14,7 +14,7 @@ static const GUID id=GT_GUID;
 static WCHAR ini[MAX_PATH],logpath[MAX_PATH];
 static HWND toast;
 static HFONT face;
-static int width,height,turn,cal,ignore,mode,init_touch,unsaved;
+static int width,height,turn,cal,ignore,mode,init_touch;
 static unsigned rotation;
 static ULONGLONG hide_at,started;
 static int last_id=-1,pressed,phase,scroll;
@@ -126,7 +126,13 @@ static void calibrate(void)
     cancel();cal=1;ignore=0;
     show(L"请点左侧绿点校准触屏",30000);
 }
-static void display(int allow)
+static int panel_turn(int w,int h,unsigned orientation,int saved)
+{
+    if ((unsigned)saved<=3) return saved;
+    // Route A: the physical top left is GT_X,GT_Y in portrait.
+    return w>h ? (orientation==3 ? 1 : 3) : (orientation==2 ? 0 : 2);
+}
+static void display(void)
 {
     DEVMODEW dm={0};
     dm.dmSize=sizeof(dm);
@@ -137,19 +143,15 @@ static void display(int allow)
     cancel();width=w;height=h;rotation=dm.dmDisplayOrientation;
     WCHAR key[48];
     swprintf(key,48,L"%dx%d-%u",w,h,rotation);
-    turn=GetPrivateProfileIntW(L"Rotation",key,9,ini);
-    unsaved=(unsigned)turn>3;
-    if (unsaved) {
-        turn=w>h?((rotation==3)?1:3):((rotation==2)?0:2);
-        if (allow) calibrate();
-    } else {cal=0;ShowWindow(toast,SW_HIDE);}
+    turn=panel_turn(w,h,rotation,GetPrivateProfileIntW(L"Rotation",key,9,ini));
+    cal=0;ignore=0;hide_at=0;ShowWindow(toast,SW_HIDE);
 }
 static void save(int value)
 {
     WCHAR key[48],s[4];
     swprintf(key,48,L"%dx%d-%u",width,height,rotation);
     swprintf(s,4,L"%d",value);
-    unsaved=!WritePrivateProfileStringW(L"Rotation",key,s,ini);
+    int unsaved=!WritePrivateProfileStringW(L"Rotation",key,s,ini);
     turn=value;cal=0;ignore=1;
     note("rotation",turn,rotation);
     show(unsaved?L"本次已校准 · 未能保存":L"已校准 · 三指打开键盘",2300);
@@ -300,11 +302,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prev,PWSTR cmd,int sw)
         }
         ULONGLONG now=GetTickCount64();
         if (now>=next) {
-            display(ready);next=now+750;
-            // Explorer may take longer than the first calibration timeout.
+            display();next=now+750;
             if (!shell && FindWindowW(L"Shell_TrayWnd",NULL)) {
                 shell=1;
-                if (ready && unsaved && !active && !pressed && !phase) calibrate();
                 if (!ready) retry=0;
             }
         }
@@ -339,7 +339,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prev,PWSTR cmd,int sw)
         }
         if (!ready) {
             note("ready",f.state,f.supply);
-            width=0;display(1);ready=1;retry=0;seq=f.seq;
+            width=0;display();ready=1;retry=0;
+            // Deliver an already active first contact in native mode too.
+            seq=f.mask ? f.seq-1u : f.seq;
         }
         if (seq!=f.seq || (!mode && f.mask) || ignore) { frame(&f,now);seq=f.seq; }
         Sleep(8);
