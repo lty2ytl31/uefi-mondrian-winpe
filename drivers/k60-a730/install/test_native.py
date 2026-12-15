@@ -158,7 +158,7 @@ def exercise():
         data=t.copy()
         if i is not None:data[i:i+4]=bytes(4)
         data[9]=(-sum(data))&255
-        b.u.mem_write(TABLE,data)
+        b.u.mem_write(TABLE,bytes(data))
         b.u.mem_write(TABLE+64,pack('<6I',1,0,3,2,0,3))
         assert b.call('K60LeaseTable',TABLE,TABLE+64,TABLE+96)==(i is None)
     assert b.word(TABLE+96)==SEQ
