@@ -15,3 +15,23 @@ typedef struct {
   UINT32 TouchRail;
   UINT32 TouchPolicy; // bit 0 sustained supply, bit 1 TCS3 serialized
 } MONDRIAN_GPU_LEASE;
+
+// Implemented only by trusted resident firmware. Acquire must atomically
+// consume the cold ticket, hold PAS 13, inhibit new bus masters, pre-halt
+// both TBUs, hold the panel supply and grant nonsecure register access.
+// Seal attests fabric completion, releases debug halts, returns the GPU
+// to the cold driver entry state and pins the reservation across EBS.
+// Quarantine retains reset and all outstanding reservations until cold boot.
+typedef enum {
+  GpuAcquire = 1,
+  GpuSeal,
+  GpuQuarantine
+} MONDRIAN_GPU_OPERATION;
+
+typedef struct {
+  UINT64 Revision;
+  EFI_STATUS (EFIAPI *Transition)(
+    MONDRIAN_GPU_OPERATION Operation, UINT32 Peripheral,
+    CONST MONDRIAN_GPU_LEASE *Request, UINT32 *EchoTicket
+    );
+} MONDRIAN_GPU_OWNER;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <MondrianGpuLease.h>
+#include "GpuOwner.h"
 
 // The HOB list is inside the firmware trust boundary. This routine
 // validates the grant's shape and binding, not the owner's hardware claims.
@@ -20,6 +21,7 @@ IssueLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power,
   };
   CONST CHAR8 Names[2][8] = {"mx.lvl","cx.lvl"};
   UINTN Key, Second;
+  MONDRIAN_GPU_OWNER *Owner = NULL;
   if (Grant->Version != 1 || Grant->Chip != 0x07030002 ||
       Grant->Rights != 511 || !Grant->Ticket || Grant->Ticket == 0xffffffff ||
       Grant->Zap != 0x8b91a000 || Grant->Bytes != 8192 ||
@@ -39,17 +41,37 @@ IssueLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power,
       return FALSE;
     }
   }
+  // A private HOB alone cannot authorize any SMC or MMIO. This
+  // protocol is part of the trusted DXE base, never supplied by the OS.
+  if (gBS->LocateProtocol (&gMondrianGpuOwnerProtocolGuid, NULL,
+                           (VOID **)&Owner) != EFI_SUCCESS ||
+      !Owner || Owner->Revision != 1 || !Owner->Transition) {
+    return FALSE;
+  }
+  if (!GpuTransfer (Owner, GpuAcquire, Grant)) {
+    return FALSE;
+  }
+  if (!GpuPasSupported () || !GpuTcsIdle () || !GpuFrozen () ||
+      !GpuSnapshot (0x03DE9000) || !GpuFrozen () ||
+      !GpuSnapshot (0x03DED000) || !GpuFrozen () ||
+      !GpuTransfer (Owner, GpuSeal, Grant) || !GpuTcsIdle ()) {
+    goto Quarantine;
+  }
   CopyMem (Table+36, &Grant->Chip, 28);
   Table[9] = CalculateCheckSum8 (Table, sizeof (Table));
   Switch[9] = CalculateCheckSum8 (Switch, sizeof (Switch));
   if (Acpi->InstallAcpiTable (Acpi, Table, sizeof (Table), &Key) != EFI_SUCCESS) {
-    return FALSE;
+    goto Quarantine;
   }
   if (Acpi->InstallAcpiTable (Acpi, Switch, sizeof (Switch), &Second) != EFI_SUCCESS) {
     Acpi->UninstallAcpiTable (Acpi, Key);
-    return FALSE;
+    goto Quarantine;
   }
   return TRUE;
+
+Quarantine:
+  GpuTransfer (Owner, GpuQuarantine, Grant);
+  return FALSE;
 }
 
 STATIC VOID

@@ -28,6 +28,7 @@
   gMondrianDdrMapHobGuid
 
 [Protocols]
+  gMondrianGpuOwnerProtocolGuid
   gEfiAcpiTableProtocolGuid
   gEfiSmbiosProtocolGuid
 

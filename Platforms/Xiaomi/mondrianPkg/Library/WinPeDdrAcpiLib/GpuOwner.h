@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Read-only Qualcomm PIL capability probes, never INIT/AUTH/SHUTDOWN.
+// Match the Windows SCM64 convention, including x6 on continuation.
+STATIC BOOLEAN
+GpuQuery (UINT64 Function, UINT64 Argument)
+{
+  UINT64 Cookie = 0;
+  for (UINTN I = 0; I < 64; ++I) {
+    register UINT64 A0 __asm__("x0") = Function;
+    register UINT64 A1 __asm__("x1") = 1;
+    register UINT64 A2 __asm__("x2") = Argument;
+    register UINT64 A6 __asm__("x6") = Cookie;
+    __asm__ volatile (
+      "mov x3,xzr\nmov x4,xzr\nmov x5,xzr\nmov x7,xzr\ndsb sy\nsmc #0\nisb"
+      : "+r"(A0), "+r"(A1), "+r"(A2), "+r"(A6)
+      : : "x3","x4","x5","x7","x8","x9","x10","x11","x12","x13",
+          "x14","x15","x16","x17","cc","memory");
+    if (A0 != 1) {
+      return A0 == 0 && A1 == 1;
+    }
+    Function = 1;
+    Cookie = A6;
+  }
+  return FALSE;
+}
+
+STATIC BOOLEAN
+GpuPasSupported (VOID)
+{
+  CONST UINT8 Cmd[] = { 1, 2, 5, 6, 7 };
+  for (UINTN I = 0; I < sizeof (Cmd); ++I) {
+    if (!GpuQuery (0x42000601, 0x02000200 | Cmd[I])) {
+      return FALSE;
+    }
+  }
+  return GpuQuery (0x42000207, 13);
+}
+
+STATIC BOOLEAN
+GpuBits (UINTN Address, UINT32 Bits)
+{
+  UINT32 V = *(volatile UINT32 *)Address;
+  return V != MAX_UINT32 && (V & Bits) == Bits;
+}
+
+STATIC BOOLEAN
+GpuFrozen (VOID)
+{
+  MemoryFence ();
+  return *(volatile UINT32 *)(UINTN)0x03D7E000 == 1 &&
+         GpuBits (0x03D99058, 1) && GpuBits (0x03D99358, 1) &&
+         GpuBits (0x03D9958C, 1) && GpuBits (0x03D0F118, 2) &&
+         GpuBits (0x03DE9000, BIT16) && GpuBits (0x03DE9020, 2) &&
+         GpuBits (0x03DED000, BIT16) && GpuBits (0x03DED020, 2);
+}
+
+// V500 outstanding bitmap. Only touch an idle, already halted TBU.
+// Require a fresh valid edge, restore the tracer and confirm rearm.
+STATIC BOOLEAN
+GpuSnapshot (UINTN Base)
+{
+  volatile UINT64 *Ctrl = (volatile UINT64 *)(Base+0x130);
+  volatile UINT64 *Valid = (volatile UINT64 *)(Base+0x178);
+  volatile UINT64 *Bits = (volatile UINT64 *)(Base+0x138);
+  UINT64 Initial = *Ctrl;
+  BOOLEAN Empty = FALSE;
+  if ((Initial & 0x480C0) || (*Valid & 1)) {
+    return FALSE;
+  }
+  *Ctrl = Initial | BIT7;
+  MemoryFence ();
+  *Ctrl = Initial | BIT18;
+  MemoryFence ();
+  for (UINTN I = 0; I < 10000; ++I) {
+    UINT64 S = *Valid;
+    if (S & 1) {
+      MemoryFence ();
+      Empty = S != MAX_UINT64 && *Bits == 0 && *Valid == S;
+      break;
+    }
+  }
+  *Ctrl = Initial;
+  MemoryFence ();
+  return Empty && *Ctrl == Initial && !(*Valid & 1);
+}
+
+STATIC BOOLEAN
+GpuTcsIdle (VOID)
+{
+  volatile UINT32 *R = (volatile UINT32 *)(UINTN)0x17A20000;
+  UINT32 Rev = (R[0] >> 8) & 65535;
+  UINT32 Cap = R[3];
+  if ((Rev != 0x207 && (Rev >> 8) != 3) || ((Cap >> 12) & 63) < 8 ||
+      (Cap >> 27) < 3 || (Cap >> 27) > 16 ||
+      ((R[0xD00/4] | R[0xD04/4]) & BIT3)) {
+    return FALSE;
+  }
+  R += (0x14E0 + (Rev == 0x207 ? 16 : 32))/4;
+  return !R[0] && !(R[1] & ~BIT16) && R[2] == 1 && !R[3];
+}
+
+STATIC BOOLEAN
+GpuTransfer (MONDRIAN_GPU_OWNER *Owner, MONDRIAN_GPU_OPERATION Op,
+             CONST MONDRIAN_GPU_LEASE *Grant)
+{
+  MONDRIAN_GPU_LEASE Copy = *Grant;
+  UINT32 Echo = 0;
+  return Owner->Transition (Op, 13, &Copy, &Echo) == EFI_SUCCESS &&
+         Echo == Grant->Ticket && !CompareMem (&Copy, Grant, sizeof (Copy));
+}
