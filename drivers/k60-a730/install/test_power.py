@@ -33,8 +33,10 @@ BUSY_REG = {
     'running': (0,0x1f800,0), 'hfi-live': (0,0x1f980,1),
     'gx-running': (0,0x1f8d0,0), 'rscc-live': (1,0x101,1),
 }
-PROBES={'probe':9,'probe-id':1,'probe-bank':2,'probe-gmu':3,'probe-route':6,'probe-fault':7}
-CORE_FAIL = {**dict.fromkeys(PROBES,6),**dict.fromkeys(BUSY_REG,5),'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
+CONTROL={'probe-irq':0x002f0406,'probe-off':0x403,'probe-bypass':0x2,
+         'probe-noreport':0x404,'probe-exid':0x40a,'probe-global':0x406}
+PROBES={**dict.fromkeys(CONTROL,3),'probe-irq':9,'probe':9,'probe-id':1,'probe-bank':2,'probe-gmu':3,'probe-route':6,'probe-fault':7}
+CORE_FAIL = {'real-irq':6,**dict.fromkeys(PROBES,6),**dict.fromkeys(BUSY_REG,5),'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
              'smmu-fault':8,'no-fence':10,'no-write':15,'bad-ack':12,'foreign':6,
              'prior-wdog':8,'cm3-irq':8,'ahb-irq':8,'gx-drop':8,'link-drop':8,
              'fence-irq':8,'late-wdog':8,'pll-drop':8,'ahb-drop':8,
@@ -56,6 +58,9 @@ class Power(Device):
         m = self.gpu = Model.__new__(Model)
         m.u, m.calls = self.u, self.calls
         m.peripherals(case.removeprefix('probe-') if case!='probe-route' else 'foreign')
+        if case in CONTROL: m.set(MMU,CONTROL[case])
+        if case=='real-irq': m.set(MMU,0x002f0406)
+        if case=='probe-global': m.set(MMU+0x48,1)
         if case=='probe-id': m.set(MMU+0x24,0xffffffff)
         if case=='probe-gmu': m.set(MMU+0x820,0x80000405)
         if case.startswith('ao-') or case.startswith('probe'):
@@ -304,7 +309,15 @@ class Power(Device):
             diag=unpack('<8I',self.u.mem_read(OUTPUT,32))
             assert diag[0]==status[0] and diag[6:]==(11,0),diag
             if mode in PROBES:
-                assert diag[2:4]==(4,PROBES[mode]) and (diag[4]==0)==(mode=='probe'),diag
+                assert diag[2:4]==(4,PROBES[mode]) and (diag[4]==0)==(PROBES[mode]==9),diag
+                self.call('K60Request',10,11,48,0,IOCTL+16)
+                assert self.reply==(0,48)
+                ext=unpack('<12I',self.u.mem_read(OUTPUT,48))
+                assert ext[:8]==diag
+                if mode in CONTROL:
+                    assert ext[8]==CONTROL[mode] and ext[9]==m.word(MMU+0x20)
+                    assert ext[10]==int(mode=='probe-global')
+                    assert diag[4]==(0 if mode=='probe-irq' else 11 if mode=='probe-global' else 7),ext
             if mode in BUSY_REG:
                 assert phase==2 and fault==5 and diag[2:5]==BUSY_REG[mode],(mode,phase,fault,diag)
                 assert not m.smmu and not self.scm and not m.doorbells
@@ -332,7 +345,7 @@ class Power(Device):
         else:
             assert state==5 and step==11 and writes and fault==CORE_FAIL[mode]
             assert rail==(3 if mode in ('pll-drop','ahb-drop') else 0)
-            if mode in PROBES:
+            if mode in PROBES or mode=="real-irq":
                 assert phase==3 and not m.smmu and not self.scm and not m.doorbells
             if mode=='prior-wdog':
                 assert not m.smmu

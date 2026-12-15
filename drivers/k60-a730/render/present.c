@@ -41,11 +41,17 @@ static int query(void)
     }
     struct k60_diag diag={0};
     DWORD dn=0;
-    if (DeviceIoControl(dev,K60_DIAG_IOCTL,NULL,0,&diag,sizeof(diag),&dn,NULL) &&
-        dn==sizeof(diag) && diag.abi==K60_ABI) {
+    BOOL extended=DeviceIoControl(dev,K60_DIAG_IOCTL,NULL,0,&diag,sizeof(diag),&dn,NULL)
+                  && dn==sizeof(diag);
+    if ((extended || (DeviceIoControl(dev,K60_DIAG_IOCTL,NULL,0,&diag,K60_DIAG_V1_BYTES,&dn,NULL)
+        && dn==K60_DIAG_V1_BYTES)) && diag.abi==K60_ABI) {
         swprintf(detail,120,L"M%u/I%u P%u E%u 0x%08X | R%u/%u CP%u W%u:0x%X=0x%08X",
             status.memory_count,status.irq_count,status.phase,status.fault,status.start_status,
             diag.rail_step,diag.rail_fault,diag.clock_phase,diag.window,diag.reg,diag.observed);
+        if (extended && diag.window==4)
+            swprintf(detail,120,L"P%u E%u W4:%X=%X  CR0=%08X ID0=%08X F=%X V=%u",
+                status.phase,status.fault,diag.reg,diag.observed,diag.scr0,diag.id0,
+                diag.global_fault,diag.verified);
     } else {
         swprintf(detail,120,L"MMIO %u  /  IRQ %u      阶段 %u      错误 %u      0x%08X",
             status.memory_count,status.irq_count,status.phase,status.fault,status.start_status);

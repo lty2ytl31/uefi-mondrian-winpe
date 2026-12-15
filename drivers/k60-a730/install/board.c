@@ -189,6 +189,12 @@ NTSTATUS K60StartBoard(WDFDEVICE dev,struct k60_session **slot,struct k60_status
             diag->retain=w->attempt.retain;
             diag->rail_step=w->power.step;
             diag->rail_fault=w->power.fault;
+            if (diag->window==4 && w->mmu.stage>=3) {
+                diag->scr0=w->mmu.stream.scr0;
+                diag->id0=w->mmu.stream.id0;
+                diag->global_fault=w->mmu.stream.global_fault;
+                diag->verified=w->mmu.stream.streams_verified;
+            }
         }
         if (st==STATUS_SUCCESS && w->power.step==RAIL_READY &&
             w->attempt.phase==COMPLETE && w->attempt.accepted==5 &&

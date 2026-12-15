@@ -93,7 +93,7 @@ static int tables(struct k60_smmu *s, struct k60_domain *d, const struct a730_le
     return s->last == ArmSmmu4KSuccess;
 }
 
-int k60_smmu_preflight(struct k60_smmu *s, const struct a730_lease *l)
+static int preflight(struct k60_smmu *s, const struct a730_lease *l, int diagnostic)
 {
     if (!s || s->attempted || !k60_validate_lease(l)) return 0;
     s->attempted = 1;
@@ -118,6 +118,15 @@ int k60_smmu_preflight(struct k60_smmu *s, const struct a730_lease *l)
         if (io->read64(c,off+0x20,&lo) || io->read64(c,off+0x28,&hi)) return 0;
         if ((lo>>48)==1 || (lo>>48)==2 || (hi>>48)==1 || (hi>>48)==2) return 0;
     }
+    // ArmSmmu4KStreams.c:13-25. For observation only, match the
+    // firmware GFIE setting. The library rechecks it for each domain.
+    // Keep the actual attach path strictly polled and never change sCR0.
+    ArmSmmu4KIo scan=*io;
+    if (diagnostic) {
+        s->stage=3;
+        if (io->read32(c,0,&v)) { s->last=ArmSmmu4KIoError; return 0; }
+        scan.polled_faults=(v&4u)==0;
+    }
     // Check both banks, all six SIDs, and both sets of tables before any I/O write.
     static const uint16_t sid[] = {5,0x405,0,0x400,1,0x401};
     for (unsigned i = 0; i < 2; i++) {
@@ -130,7 +139,7 @@ int k60_smmu_preflight(struct k60_smmu *s, const struct a730_lease *l)
             d->ids[j] = (ArmSmmu4KStream){l->slots[index],sid[index]};
         }
         s->stage = 3+3*i;
-        s->last = ArmSmmu4KCheckFaultedStreams(io,d->ids,d->count,d->bank,&s->stream);
+        s->last = ArmSmmu4KCheckFaultedStreams(&scan,d->ids,d->count,d->bank,&s->stream);
         if (s->last) return 0;
         s->stage++;
         if (io->read32(c,d->at+0x58,&v) || (v&0xc00001fe)) return 0;
@@ -141,9 +150,14 @@ int k60_smmu_preflight(struct k60_smmu *s, const struct a730_lease *l)
     return 1;
 }
 
+int k60_smmu_preflight(struct k60_smmu *s, const struct a730_lease *l)
+{
+    return preflight(s,l,1);
+}
+
 int k60_smmu_begin(struct k60_smmu *s, const struct a730_lease *l)
 {
-    if (!k60_smmu_preflight(s,l)) return 0;
+    if (!preflight(s,l,0)) return 0;
     ArmSmmu4KIo *io = &s->io;
     void *c = io->cookie;
     uint32_t v;

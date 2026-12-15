@@ -132,7 +132,7 @@ class Device:
         elif name == 265:
             self.reply = (c & 0xffffffff,d)
         elif name == 270:
-            assert c in (32,80,2336)
+            assert c in (32,48,80,2336)
             u.mem_write(d,pack('<Q',OUTPUT))
         elif name == 304:
             ret = self.count

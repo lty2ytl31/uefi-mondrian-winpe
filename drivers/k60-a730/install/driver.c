@@ -228,14 +228,14 @@ VOID K60Request(WDFQUEUE queue, WDFREQUEST request, size_t out, size_t in, ULONG
             if (NT_SUCCESS(st)) written = sizeof(struct k60_frame);
         }
     }
-    if (code == K60_DIAG_IOCTL && !in && out == sizeof(struct k60_diag)) {
+    if (code == K60_DIAG_IOCTL && !in && (out==K60_DIAG_V1_BYTES || out==sizeof(struct k60_diag))) {
         K60_CONTEXT *c = ContextFor(WdfIoQueueGetDevice(queue));
         PVOID buffer;
         st = c->ram && c->entered ?
              WdfRequestRetrieveOutputBuffer(request,out,&buffer,NULL) : STATUS_DEVICE_NOT_READY;
         if (NT_SUCCESS(st)) {
-            RtlCopyMemory(buffer,&c->diag,sizeof(c->diag));
-            written = sizeof(c->diag);
+            RtlCopyMemory(buffer,&c->diag,out);
+            written = out;
         }
     }
     if (code == K60_STATUS_IOCTL && !in && out == sizeof(struct k60_status)) {
