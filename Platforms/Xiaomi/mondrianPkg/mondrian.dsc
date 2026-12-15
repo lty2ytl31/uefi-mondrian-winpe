@@ -30,6 +30,14 @@
   DEFINE MONDRIAN_A730_PROBE     = 0
   DEFINE MONDRIAN_A730_RESOURCES = 0
   DEFINE MONDRIAN_TOUCH         = 0
+  DEFINE MONDRIAN_K9GP          = 0
+!if $(MONDRIAN_K9GP) == 1
+!if $(MONDRIAN_TOUCH) != 1 || $(MONDRIAN_WINPE_USB) != 1
+  !error K9GP requires the touch and userdata profile with USB
+!endif
+!elseif $(MONDRIAN_K9GP) != 0
+  !error Invalid MONDRIAN_K9GP
+!endif
 !if $(MONDRIAN_TOUCH) == 1
 !if $(MONDRIAN_UFS_FLAT) != 1 || $(MONDRIAN_A730_RESOURCES) != 1 || $(MONDRIAN_WINPE_CPUS) != 8
   !error MONDRIAN_TOUCH requires the dedicated eight-core userdata and GPU resource profile
@@ -91,7 +99,9 @@
 !if $(MONDRIAN_WINPE) != 1 || $(MONDRIAN_UEFI_UFS) != 1
   !error MONDRIAN_WINPE_USB requires the BYDJ PE profile (MONDRIAN_WINPE=1 MONDRIAN_UEFI_UFS=1)
 !endif
-!if $(MONDRIAN_TOUCH) == 1
+!if $(MONDRIAN_K9GP) == 1
+  OUTPUT_DIRECTORY               = Build/mondrianK9gpPkg
+!elseif $(MONDRIAN_TOUCH) == 1
   OUTPUT_DIRECTORY               = Build/mondrianTouchPkg
 !elseif $(MONDRIAN_UFS_FLAT) == 1
   OUTPUT_DIRECTORY               = Build/mondrianUserdataPkg
@@ -139,7 +149,7 @@
   *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_PROBE=1
 !elseif $(MONDRIAN_A730_RESOURCES) == 1
 [BuildOptions]
-  *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_RESOURCES=1 -DMONDRIAN_TOUCH=$(MONDRIAN_TOUCH)
+  *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_RESOURCES=1 -DMONDRIAN_TOUCH=$(MONDRIAN_TOUCH) -DMONDRIAN_K9GP=$(MONDRIAN_K9GP)
 !endif
 
 [PcdsFixedAtBuild]
@@ -319,7 +329,11 @@
 !if $(MONDRIAN_WINPE_HW) == 1
   gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi|TRUE
 !if $(MONDRIAN_A730_RESOURCES) == 1
+!if $(MONDRIAN_K9GP) == 1
+  gMondrianPkgTokenSpaceGuid.PcdGpuLease|TRUE
+!else
   gMondrianPkgTokenSpaceGuid.PcdA730Resources|TRUE
+!endif
 !if $(MONDRIAN_TOUCH) == 1
   gMondrianPkgTokenSpaceGuid.PcdMondrianTouch|TRUE
 !endif

@@ -5,6 +5,10 @@
 #include <Library/BaseMemoryLib.h>
 #include "../../../../../drivers/k60-a730/kmd/first/power_table.c"
 
+#if MONDRIAN_K9GP
+#include "K9gp.h"
+#endif
+
 #if MONDRIAN_TOUCH
 // Mondrian DT 3e34760:5671-5686,11994-12037. Only pass the VRM address
 // of the board's 1.8 V LDO. Never expose the physical command DB.
@@ -110,6 +114,11 @@ PublishGpuPower (VOID)
     }
 #if MONDRIAN_TOUCH
     PublishTouchRail (Acpi, Copy);
+#if MONDRIAN_K9GP
+    if (Status == EFI_SUCCESS) {
+      PublishLease (Acpi, Table);
+    }
+#endif
 #endif
   }
   ZeroMem (Copy, A730_DB_BYTES);

@@ -24,6 +24,7 @@
   UefiBootServicesTableLib
 
 [Guids]
+  gMondrianGpuLeaseHobGuid
   gMondrianDdrMapHobGuid
 
 [Protocols]

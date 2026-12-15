@@ -13,6 +13,7 @@
   WinPeSrat.aslc| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat
   WinPePptt.aslc| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi
   WinPeGpu.asl| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration
+  WinPeGpuLease.asl| | | |gMondrianPkgTokenSpaceGuid.PcdGpuLease
   WinPeGpuResources.asl| | | |gMondrianPkgTokenSpaceGuid.PcdA730Resources
   WinPeUfs.asl| | | |gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
   UserdataUfs.asl| | | |gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat
@@ -26,6 +27,7 @@
   mondrianPkg/mondrian.dec
 
 [FeaturePcd]
+  gMondrianPkgTokenSpaceGuid.PcdGpuLease
   gMondrianPkgTokenSpaceGuid.PcdMondrianTouch
   gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat
   gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration
