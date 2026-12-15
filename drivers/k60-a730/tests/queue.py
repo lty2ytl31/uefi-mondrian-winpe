@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Execute the WDK POST -> temporary GPU context -> ring path."""
 from first import Model, STATE, base, CRS, ZAP, SEQ, X0, POOL, HIGH, MMU, CORE, packet
-from struct import unpack, iter_unpack
+from struct import pack, unpack, iter_unpack
 
 FB, UP, SRC = 0xb8000000,0x50000000,0x60000000
 SIZE = 5760*3200
@@ -32,7 +32,12 @@ class Queue(Model):
         return (e&0xfffffffff000)+(va&4095)-(0 if role=='post' else HIGH)
 
     def execute(self,pos):
-        assert self.hold and pos==self.doorbells[-1]+12
+        assert self.hold
+        if self.doorbells[-1]==8183:
+            assert pos==12
+            assert unpack('<9I',self.u.mem_read(self.alloc[5][0]+4*8183,36))==(packet(0x10,8),)+(0,)*8
+        else:
+            assert pos==self.doorbells[-1]+12
         self.doorbells.append(pos)
         ring=self.alloc[5][0]
         w=unpack('<12I',self.u.mem_read(ring+4*(pos-12),48))
@@ -59,6 +64,13 @@ class Queue(Model):
         self.ib=self
         self.active=True
         self.boot=self.wide(TTBR)
+        if not stale:
+            self.call('near_end',STATE)
+            self.active=False
+            self.doorbells[-1]=8183
+            self.set(CORE+4*0x806,8183)
+            self.u.mem_write(CORE+4*0x807,bytes(pack('<I',8183)))
+            self.active=True
         before=len(self.doorbells)
         def draw(bad):return self.call('screen',STATE,FB,UP,SRC,bad)&0xffffffff
         assert draw(1) and len(self.doorbells)==before

@@ -17,7 +17,7 @@ static NTSTATUS submit_rows(void *cookie,const UINT32 *p,UINT32 words)
         w->retained || !w->auth.ready || w->auth.poisoned ||
         w->attempt.phase!=COMPLETE || w->attempt.fault || !powered(w) ||
         !k60_smmu_observe(&w->mmu,1)) return STATUS_DEVICE_NOT_READY;
-    if (w->attempt.wptr>=w->mem.buf[RING].bytes/4-12 || w->job_serial==UINT32_MAX)
+    if (w->attempt.wptr>=w->mem.buf[RING].bytes/4-1 || w->job_serial==UINT32_MAX)
         return STATUS_INSUFFICIENT_RESOURCES;
     uint32_t lo=UINT32_MAX,hi=0,total=0;
     for (unsigned i=0;i<words;i+=6) {

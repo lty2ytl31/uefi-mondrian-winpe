@@ -214,3 +214,8 @@ __declspec(dllexport) NTSTATUS screen(struct fixture *f,UINT32 *pixels,
     p.pDirtyRect=rects;
     return A730QueuePresent(&f->w,&a,&p,upload,18432000);
 }
+
+__declspec(dllexport) void near_end(struct fixture *f)
+{
+    f->w.attempt.wptr=f->w.attempt.rptr=8183;
+}

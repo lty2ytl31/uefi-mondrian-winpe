@@ -104,6 +104,16 @@ static int ib_run(struct engine *e,struct a730_job *j,uint32_t count)
     unsigned pos=a->wptr;
     if (*fence || !ib_check(e) || !tick(e)) return 0;
     uint64_t start=a->last_us;
+    // ib_hold verified that RPTR == WPTR and the core is idle.
+    unsigned capacity=e->memory->buf[RING].bytes/4;
+    if (capacity!=8192 || pos>=capacity) return 0;
+    if (capacity-pos<=12) {
+        unsigned tail=capacity-pos;
+        if (tail<2) return 0;
+        ring[pos++]=packet(0x10,tail-1);
+        while (pos<capacity) ring[pos++]=0;
+        pos=0;
+    }
     ring[pos++]=packet(0x3f,3); // CP_INDIRECT_BUFFER_PFE
     ring[pos++]=j->bo[IB_COMMAND].va;
     ring[pos++]=0;
@@ -127,7 +137,9 @@ static int ib_run(struct engine *e,struct a730_job *j,uint32_t count)
         if (a->last_us-start>=500000) break;
         flush_io();
         uint32_t seen=*fence;
-        if (a->rptr<old || a->rptr>pos || (seen && seen!=j->serial)) return stop(e,STALE);
+        if (a->rptr>=capacity ||
+            (old<=pos ? (a->rptr<old || a->rptr>pos) : (a->rptr<old && a->rptr>pos)) ||
+            (seen && seen!=j->serial)) return stop(e,STALE);
         if (seen && a->rptr==pos && !(status&(1u<<23)))
             return expect(e,GEN7_CP_RB_WPTR,UINT32_MAX,pos) && ib_check(e);
         if (!pause_us(e,100)) return 0;
