@@ -33,7 +33,7 @@ BUSY_REG = {
     'running': (0,0x1f800,0), 'hfi-live': (0,0x1f980,1),
     'gx-running': (0,0x1f8d0,0), 'rscc-live': (1,0x101,1),
 }
-PROBES={'probe':9,'probe-id':1,'probe-bank':2,'probe-route':3,'probe-fault':7}
+PROBES={'probe':9,'probe-id':1,'probe-bank':2,'probe-gmu':3,'probe-route':6,'probe-fault':7}
 CORE_FAIL = {**dict.fromkeys(PROBES,6),**dict.fromkeys(BUSY_REG,5),'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
              'smmu-fault':8,'no-fence':10,'no-write':15,'bad-ack':12,'foreign':6,
              'prior-wdog':8,'cm3-irq':8,'ahb-irq':8,'gx-drop':8,'link-drop':8,
@@ -57,6 +57,7 @@ class Power(Device):
         m.u, m.calls = self.u, self.calls
         m.peripherals(case.removeprefix('probe-') if case!='probe-route' else 'foreign')
         if case=='probe-id': m.set(MMU+0x24,0xffffffff)
+        if case=='probe-gmu': m.set(MMU+0x820,0x80000405)
         if case.startswith('ao-') or case.startswith('probe'):
             self.ao_reads=0
             def ao_read(u,access,at,size,val,ctx):
