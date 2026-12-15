@@ -99,13 +99,18 @@ class Joined(Panel):
         g.stale='timeout'
         g.case='no-fence'
         self.put(SRC+25604,'I',777)
-        chk(32,OBJ,BUF,ok=False)
-        assert g.pool and self.read(locations[0])==513
-        chk(3,OBJ,ok=False)
-        assert self.mapped
-        self.drain=True
-        chk(32,OBJ,BUF)
-        assert self.read(locations[0])==777 and g.pool
+        if getattr(self,'immediate',False):
+            self.drain=True
+            chk(32,OBJ,BUF)
+            assert self.read(locations[0])==777 and g.pool
+        else:
+            chk(32,OBJ,BUF,ok=False)
+            assert g.pool and self.read(locations[0])==513
+            chk(3,OBJ,ok=False)
+            assert self.mapped
+            self.drain=True
+            chk(32,OBJ,BUF)
+            assert self.read(locations[0])==777 and g.pool
         chk(32,OBJ,BUF)
         assert len(g.doorbells)==before+1
         chk(3,OBJ)
@@ -115,10 +120,15 @@ class Joined(Panel):
         assert not g.pool and sorted(g.freed)==g.alloc and not self.allocated
         print(f'PASS {self.events} joined SYS checks: 4 rotations, dirty + move, 32+1 rows, loss, OOM, timeout, drain retry, CPU replay and release')
 
-g=Queue('ok')
-assert not g.call('start',STATE,0,base,CRS,ZAP,SEQ)
-g.ib=g
-g.active=True
-g.stale=False
-g.boot=g.wide(0x3da0000+0x20020)
-Joined(g).exercise()
+def run_joined(immediate_recover=False):
+    g=Queue('ok')
+    assert not g.call('start',STATE,0,base,CRS,ZAP,SEQ)
+    g.ib=g
+    g.active=True
+    g.stale=False
+    g.boot=g.wide(0x3da0000+0x20020)
+    j=Joined(g)
+    j.immediate=immediate_recover
+    j.exercise()
+run_joined(False)
+run_joined(True)
