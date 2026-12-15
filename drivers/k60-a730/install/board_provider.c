@@ -206,15 +206,59 @@ static void BoardReleaseLease(PVOID ctx)
 
 static void UnmapAll(K60_BOARD_CTX *b)
 {
+    if (b->cycle.core) {
+        MmUnmapIoSpace((PVOID)b->cycle.core,0x40000);
+        b->cycle.core=NULL;
+    }
+    if (b->cycle.gmu) {
+        MmUnmapIoSpace((PVOID)b->cycle.gmu,0x37000);
+        b->cycle.gmu=NULL;
+    }
     if (b->zap) { MmUnmapIoSpace((PVOID)b->zap, BOARD_ZAP_LEN); b->zap = NULL; }
     if (b->gcc) { MmUnmapIoSpace((PVOID)b->gcc, BOARD_GCC_LEN); b->gcc = NULL; }
     if (b->rsc) { MmUnmapIoSpace((PVOID)b->rsc, BOARD_RSC_LEN); b->rsc = NULL; }
 }
 
+// Only the two translated windows used by recovery. The main driver
+// separately checks all seven ranges before requesting a grant.
+static BOOLEAN MapRecovery(struct k60_cycle *c,WDFCMRESLIST raw,WDFCMRESLIST list)
+{
+    if (!raw || !list || WdfCmResourceListGetCount(raw)!=10 ||
+        WdfCmResourceListGetCount(list)!=10) return FALSE;
+    unsigned found=0;
+    for (ULONG i=0;i<10;i++) {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR a=WdfCmResourceListGetDescriptor(raw,i);
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR r=WdfCmResourceListGetDescriptor(list,i);
+        if (!a || !r || a->Type!=r->Type ||
+            a->ShareDisposition!=CmResourceShareDeviceExclusive ||
+            r->ShareDisposition!=CmResourceShareDeviceExclusive) return FALSE;
+        if (r->Type==CmResourceTypeInterrupt) {
+            if ((a->Flags|r->Flags)&(CM_RESOURCE_INTERRUPT_LATCHED|CM_RESOURCE_INTERRUPT_MESSAGE))
+                return FALSE;
+            unsigned j=0;
+            while (j<3 && a->u.Interrupt.Vector!=lines[j]) j++;
+            if (j==3 || (found&(1u<<j))) return FALSE;
+            c->vectors[j]=r->u.Interrupt.Vector;
+            found|=1u<<j;
+        } else if (r->Type==CmResourceTypeMemory) {
+            if ((a->Flags|r->Flags)&(CM_RESOURCE_MEMORY_READ_ONLY|CM_RESOURCE_MEMORY_WRITE_ONLY))
+                return FALSE;
+            PHYSICAL_ADDRESS pa=r->u.Memory.Start;
+            if (pa.QuadPart!=0x03d00000 && pa.QuadPart!=0x03d68000) continue;
+            BOOLEAN core=pa.QuadPart==0x03d00000;
+            ULONG len=core?0x40000:0x37000;
+            volatile ULONG **dest=core?&c->core:&c->gmu;
+            if (*dest || r->u.Memory.Length!=len || a->u.Memory.Length!=len ||
+                a->u.Memory.Start.QuadPart!=pa.QuadPart) return FALSE;
+            *dest=MmMapIoSpaceEx(pa,len,PAGE_READWRITE|PAGE_NOCACHE);
+            if (!*dest) return FALSE;
+        } else return FALSE;
+    }
+    return found==7 && c->core && c->gmu;
+}
+
 NTSTATUS BoardPrepare(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST translated)
 {
-    UNREFERENCED_PARAMETER(raw);
-    UNREFERENCED_PARAMETER(translated);
     K60_BOARD_CTX *b = BoardCtx(dev);
     InterlockedExchange(&b->ready, 0);
     if (b->seq || !ParseOem7Limits(b->limits)) return STATUS_SUCCESS;
@@ -239,6 +283,11 @@ NTSTATUS BoardPrepare(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST translated)
                 bus->header.InterfaceDereference(bus->header.Context);
             UnmapAll(b);
             return STATUS_REVISION_MISMATCH;
+        }
+        if (!MapRecovery(&b->cycle,raw,translated)) {
+            bus->header.InterfaceDereference(bus->header.Context);
+            UnmapAll(b);
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
         }
         b->trusted=TRUE;
     } else if (query!=STATUS_NOT_SUPPORTED) {

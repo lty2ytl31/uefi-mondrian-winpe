@@ -7,8 +7,8 @@
 static const GUID K60_PLATFORM_V1 =
     {0x10e4ee2c,0xd3ad,0x4fc3,{0x8a,0x9d,0xa7,0xb6,0x7c,0x73,0x08,0x01}};
 enum k60_op {
-    CLAIM=1, MASK_IRQ, CHECK_IRQ, LIVE, PUBLISH, QUIESCE, READ_WORD,
-    WRITE_WORD, WAIT_ACK, HARD_RESET, DRAIN, REVOKE_ROUTES, SYNC_TLB,
+    CLAIM=1, MASK_IRQ, CHECK_IRQ, LIVE, PUBLISH, QUIESCE, PERMIT_READ,
+    PERMIT_WRITE, WAIT_ACK, HARD_RESET, DRAIN, REVOKE_ROUTES, SYNC_TLB,
     RESTORE_VOTES, RELEASE_IRQ, DROP
 };
 // MASK_IRQ synchronously owns an exclusive level interrupt, disables delivery
@@ -27,6 +27,8 @@ struct k60_cycle {
     struct k60_platform bus;
     uint32_t epoch,held,phase,dirty,closing,drained,failed;
     uint64_t metadata;
+    volatile ULONG *core,*gmu;
+    uint32_t vectors[3];
 };
 static const uint32_t lines[3]={332,336,337};
 static int operation(struct k60_cycle *c,uint32_t op,uint64_t key,uint64_t v,uint32_t *out)
@@ -41,14 +43,14 @@ static int masked(struct k60_cycle *c)
 {
     if (c->held!=7) return 0;
     for (unsigned i=0;i<3;i++)
-        if (!operation(c,CHECK_IRQ,lines[i],0,NULL)) return 0;
+        if (!operation(c,CHECK_IRQ,lines[i],c->vectors[i],NULL)) return 0;
     return 1;
 }
 __declspec(noinline) int K60Drop(struct k60_cycle *c)
 {
     if (!c->epoch || !c->drained) return 0;
     for (unsigned i=3;i--;) if (c->held&(1u<<i)) {
-        if (!operation(c,RELEASE_IRQ,lines[i],0,NULL)) return 0;
+        if (!operation(c,RELEASE_IRQ,lines[i],c->vectors[i],NULL)) return 0;
         c->held&=~(1u<<i);
     }
     if (!operation(c,DROP,0,0,NULL)) return 0;
@@ -58,10 +60,14 @@ __declspec(noinline) int K60Drop(struct k60_cycle *c)
 __declspec(noinline) int K60Claim(struct k60_cycle *c,uint32_t generation)
 {
     if (!generation || c->epoch || c->closing || c->drained || !c->bus.scm) return 0;
+    for (unsigned i=0;i<3;i++) {
+        if (!c->vectors[i]) return 0;
+        for (unsigned j=0;j<i;j++) if (c->vectors[i]==c->vectors[j]) return 0;
+    }
     c->epoch=generation;
     if (!operation(c,CLAIM,13,BOARD_ZAP_PA,NULL)) { c->epoch=0; return 0; }
     for (unsigned i=0;i<3;i++) {
-        if (!operation(c,MASK_IRQ,lines[i],0,NULL)) break;
+        if (!operation(c,MASK_IRQ,lines[i],c->vectors[i],NULL)) break;
         c->held|=1u<<i;
     }
     if (masked(c)) return 1;
@@ -107,11 +113,28 @@ __declspec(noinline) int K60Secure(struct k60_cycle *c,uint32_t fn,uint32_t info
 }
 static int read_reg(struct k60_cycle *c,unsigned reg,uint32_t *v)
 {
-    return operation(c,READ_WORD,reg,0,v) && *v!=UINT32_MAX;
+    if (!operation(c,PERMIT_READ,reg,0,NULL)) return 0;
+    switch (reg) {
+    case 0x17: case 0x3c46:
+        *v=READ_REGISTER_ULONG(c->core+reg); break;
+    case 0x1f800: case 0x1f8d0: case 0x1f8ec:
+        *v=READ_REGISTER_ULONG(c->gmu+(reg-0x68000/4)); break;
+    default: return 0;
+    }
+    return *v!=UINT32_MAX;
 }
 static int write_reg(struct k60_cycle *c,unsigned reg,uint32_t v)
 {
-    return operation(c,WRITE_WORD,reg,v,NULL);
+    if (!operation(c,PERMIT_WRITE,reg,v,NULL)) return 0;
+    switch (reg) {
+    case 0x16: case 0x3c45: case 0x43:
+        WRITE_REGISTER_ULONG(c->core+reg,v); break;
+    case 0x1f800:
+        WRITE_REGISTER_ULONG(c->gmu+(reg-0x68000/4),v); break;
+    default: return 0;
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 1;
 }
 static int halt_bus(struct k60_cycle *c,unsigned reg,unsigned mask)
 {
@@ -128,12 +151,12 @@ static int halt_bus(struct k60_cycle *c,unsigned reg,unsigned mask)
 // ACK proves completion of prior transactions or makes page reuse safe.
 __declspec(noinline) int K60Recover(struct k60_cycle *c)
 {
-    uint32_t mode,gx,v;
+    uint32_t mode=0,gx,v=0;
     if (c->closing || c->drained || !c->epoch) return 0;
     c->closing=1;
     if (!masked(c) || !operation(c,QUIESCE,0,0,&mode)) return 0;
     if (mode==1) {
-        if (!write_reg(c,0x1f800,1) || !read_reg(c,0x1f800,&v) || v!=1 ||
+        if (!c->core || !c->gmu || !write_reg(c,0x1f800,1) || !read_reg(c,0x1f800,&v) || v!=1 ||
             !read_reg(c,0x1f8d0,&gx)) return 0;
         if (!(gx&3) && !halt_bus(c,0x16,1)) return 0;
         if (!halt_bus(c,0x3c45,2)) return 0;
@@ -150,6 +173,7 @@ __declspec(noinline) int K60Recover(struct k60_cycle *c)
             || rc || result) return 0;
         c->dirty=0;
     }
+    v=0;
     if (!operation(c,HARD_RESET,0,0,NULL) || !operation(c,DRAIN,0,0,&v) ||
         v!=c->epoch || !operation(c,REVOKE_ROUTES,0x3f,0,NULL) ||
         !operation(c,SYNC_TLB,3,0,NULL) || !masked(c) ||

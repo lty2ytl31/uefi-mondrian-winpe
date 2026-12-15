@@ -4,7 +4,7 @@
 from struct import pack,unpack
 import re
 import pefile
-from unicorn import Uc,UC_ARCH_ARM64,UC_MODE_ARM,UC_HOOK_CODE
+from unicorn import UC_HOOK_MEM_WRITE,Uc,UC_ARCH_ARM64,UC_MODE_ARM,UC_HOOK_CODE
 from unicorn.arm64_const import UC_ARM64_REG_X0 as X,UC_ARM64_REG_LR as LR,UC_ARM64_REG_SP as SP
 from test_power import Power,j,SEQ
 
@@ -34,9 +34,18 @@ class Bus:
         u.mem_map(base,(len(code)+4095)&~4095)
         u.mem_write(base,code)
         u.mem_map(P,0x20000)
+        u.mem_map(0x3d00000,0xa0000)
+        u.mem_write(P+88,pack('<QQ3I',0x3d00000,0x3d68000,72,76,77))
+        u.hook_add(UC_HOOK_MEM_WRITE,self.write,begin=0x3d00000,end=0x3d9ffff)
         u.mem_write(P+32,pack('<QQ',OP,SCM))
         u.mem_write(OP,bytes.fromhex('c0035fd6')*2)
         u.hook_add(UC_HOOK_CODE,self.fn,begin=OP,end=SCM)
+
+    def write(self,u,access,addr,size,v,ctx):
+        k=(addr-0x3d00000)//4
+        assert self.ops[-1]==8 and k in (0x1f800,0x16,0x3c45,0x43)
+        self.reg[k]=v
+        if k in (0x16,0x3c45) and self.fail!=('timeout',k):self.reg[k+1]=v
 
     def fn(self,u,pc,size,ctx):
         _,gen,op,k,v,out,res=[u.reg_read(X+i) for i in range(7)]
@@ -58,6 +67,7 @@ class Bus:
         if op==1:assert (k,v)==(13,Z)
         elif op==2:
             assert k in (332,336,337) and k not in self.irqs
+            assert v==k-260
             self.irqs.add(k)
         elif op==3:assert k in self.irqs
         elif op==6:ans=2 if self.fail=='cold' else 1
@@ -66,10 +76,9 @@ class Bus:
             if self.fail=='stale' and k==0x17:ans=1
             if self.fail=='gx-off' and k==0x1f8d0:ans=3
             if self.fail=='ifpc' and k==0x1f8ec:ans=1
+            u.mem_write(0x3d00000+k*4,pack('<I',ans))
         elif op==8:
             assert k in (0x1f800,0x16,0x3c45,0x43)
-            self.reg[k]=v
-            if k in (0x16,0x3c45) and self.fail!=('timeout',k):self.reg[k+1]=v
         elif op==11:ans=gen-int(self.fail=='old')
         elif op==12:assert k==0x3f
         elif op==13:assert k==3
