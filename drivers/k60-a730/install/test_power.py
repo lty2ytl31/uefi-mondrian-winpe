@@ -18,7 +18,7 @@ A, B, IRQ = RSC+0x14e0, RSC+0x1780, RSC+0xd04
 GUID = UUID('c10b384e-82ef-4019-9180-79d573361023').bytes_le
 MAPS = [(CORE,0x40000),(CORE+0x68000,0x37000),(CORE+0x50000,0x10000),
         (PDC,0x10000),(MMU,0x40000)]
-GOOD = {'ok','v3','floor','drain','reset','removal','irq-only'}
+GOOD = {'ok','ao-real','v3','floor','drain','reset','removal','irq-only'}
 BEFORE = {'revision','denied','revoked','bad-rsc','no-pas','bad-reserved','model',
           'map','oom','alias','slots','invalid-seq','bad-gcc','changed-oem7'}
 RAILS = {'bad-address':2,'cap':2,'pll':3,'alpha':3,'version':4,'capacity':4,
@@ -26,6 +26,9 @@ RAILS = {'bad-address':2,'cap':2,'pll':3,'alpha':3,'version':4,'capacity':4,
          'partial':8,'ahb':8,'ahb-auto':8,'clock-back':9,'unlock':3,'bus-off':7,'pll-open':3}
 # engine.c:start_cx reports DWORD indices, not byte offsets.
 BUSY_REG = {
+    'ao-wdog': (0,0x23b06,0xff00003e), 'ao-fence': (0,0x23b06,0xff000037),
+    'ao-ahb': (0,0x23b06,0xff00001f), 'ao-zero': (0,0x23b06,0),
+    'ao-unexpected': (0,0x23b06,0xff00007f),
     'cfg-race': (3,0x20401,0), 'cx-on': (0,0x26417,1<<31),
     'running': (0,0x1f800,0), 'hfi-live': (0,0x1f980,1),
     'gx-running': (0,0x1f8d0,0), 'rscc-live': (1,0x101,1),
@@ -52,6 +55,15 @@ class Power(Device):
         m = self.gpu = Model.__new__(Model)
         m.u, m.calls = self.u, self.calls
         m.peripherals(case)
+        if case.startswith('ao-') or case.startswith('probe'):
+            self.ao_reads=0
+            def ao_read(u,access,at,size,val,ctx):
+                if not self.ao_reads:
+                    assert m.word(at)==0xffffffff
+                self.ao_reads+=1
+                m.set(at,BUSY_REG[case][2] if case in BUSY_REG else 0xff00003f)
+            at=CORE+4*0x23b06
+            self.u.hook_add(UC_HOOK_MEM_READ,ao_read,begin=at,end=at)
         if case=='cx-on': m.set(CC+0x905c,1<<31)
         if case=='hfi-live': m.set(CORE+4*0x1f980,1)
         if case=='rscc-live': m.set(CORE+0x50000+4*0x101,1)
@@ -280,6 +292,8 @@ class Power(Device):
         wire=bytes(self.u.mem_read(OUTPUT,80))
         status=unpack('<20I',wire)
         state,code,step,rail,writes,phase,fault,accepted,engine,fence=status[10:]
+        if mode.startswith('ao-') or mode.startswith('probe'):
+            assert self.ao_reads
         if mode in BUSY_REG or mode=='probe':
             assert 'release' in self.events and not self.maps
             self.call('K60Request',10,11,32,0,IOCTL+16)

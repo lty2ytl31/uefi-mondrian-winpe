@@ -83,6 +83,16 @@ static int c_parents(void *p)
     return !e->io->parents(e->io->cookie);
 }
 
+// K60 V5, 2026-12-15: a full mask write read back as 0xff00003f.
+// Accept only the two observed/modelled encodings. KGSL 9ae3998
+// kgsl_gmu_core.h:132-140 requires watchdog, fence and AHB bits.
+static int ao_masked(struct engine *e)
+{
+    uint32_t v;
+    if (!rd(e,GEN7_GMU_AO_HOST_INTERRUPT_MASK,&v)) return 0;
+    return v==UINT32_MAX || v==0xff00003fu || stop(e,BUSY);
+}
+
 static int start_cx(struct engine *e)
 {
     uint32_t state;
@@ -111,7 +121,7 @@ static int start_cx(struct engine *e)
         !wr(e,GEN7_GMU_AO_HOST_INTERRUPT_MASK,UINT32_MAX)) return 0;
     flush_io();
     return expect(e,GEN7_GMU_GMU2HOST_INTR_MASK,UINT32_MAX,UINT32_MAX) &&
-           expect(e,GEN7_GMU_AO_HOST_INTERRUPT_MASK,UINT32_MAX,UINT32_MAX) &&
+           ao_masked(e) &&
            gmu_quiet(e);
 }
 

@@ -323,7 +323,8 @@ class Model(Arm64):
                 self.ib.execute(val)
                 return
         if i == 0x1f800 and not val:
-            assert self.reg(0x1f993)==self.reg(0x23b06)==0xffffffff
+            assert self.reg(0x1f993)==0xffffffff
+            assert self.reg(0x23b06)==(0xff00003f if self.case=='ao-real' else 0xffffffff)
             self.check_tables()
             cache = self.translate(1,0x4000,execute=True)
             assert self.u.mem_read(cache,56492) == BLOBS[1][16*13+476:16*13+476+56492]
