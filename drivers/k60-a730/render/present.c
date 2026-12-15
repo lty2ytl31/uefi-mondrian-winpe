@@ -68,7 +68,9 @@ static int query(void)
         }
     }
     if (status.state==K60_FAILED && status.phase==3 && status.fault==6)
-        reason=L"时钟检查通过，DMA 未接通";
+        reason=diag.window!=4 ? L"时钟检查通过，DMA 未接通" :
+            diag.reg==9 && !diag.observed ? L"SMMU 预检通过，DMA 保持关闭" :
+            L"SMMU 预检未通过，DMA 保持关闭";
     return status.state==K60_INITIALIZED && status.passed_fence==1 && status.accepted==5 &&
         !status.start_status && !status.missing && !status.fault && !status.rail_fault &&
         status.memory_count==7 && status.irq_count==3 && status.prepared==1;

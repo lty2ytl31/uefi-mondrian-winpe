@@ -33,7 +33,8 @@ BUSY_REG = {
     'running': (0,0x1f800,0), 'hfi-live': (0,0x1f980,1),
     'gx-running': (0,0x1f8d0,0), 'rscc-live': (1,0x101,1),
 }
-CORE_FAIL = {**dict.fromkeys(BUSY_REG,5),'probe':6,'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
+PROBES={'probe':9,'probe-id':1,'probe-bank':2,'probe-route':3,'probe-fault':7}
+CORE_FAIL = {**dict.fromkeys(PROBES,6),**dict.fromkeys(BUSY_REG,5),'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
              'smmu-fault':8,'no-fence':10,'no-write':15,'bad-ack':12,'foreign':6,
              'prior-wdog':8,'cm3-irq':8,'ahb-irq':8,'gx-drop':8,'link-drop':8,
              'fence-irq':8,'late-wdog':8,'pll-drop':8,'ahb-drop':8,
@@ -54,7 +55,8 @@ class Power(Device):
         self.u.mem_map(GCC,0x200000)
         m = self.gpu = Model.__new__(Model)
         m.u, m.calls = self.u, self.calls
-        m.peripherals(case)
+        m.peripherals(case.removeprefix('probe-') if case!='probe-route' else 'foreign')
+        if case=='probe-id': m.set(MMU+0x24,0xffffffff)
         if case.startswith('ao-') or case.startswith('probe'):
             self.ao_reads=0
             def ao_read(u,access,at,size,val,ctx):
@@ -188,10 +190,10 @@ class Power(Device):
         if name == 131:
             assert a==42 and b==123 and e==72 and f==2 and not g
             guid=bytes(u.mem_read(c,16))
-            if case=='probe' and guid==GUID:
+            if case in PROBES and guid==GUID:
                 ret=0xc00000bb
             else:
-                assert guid==(GUID[:-1]+bytes([36]) if case=='probe' else GUID)
+                assert guid==(GUID[:-1]+bytes([36]) if case in PROBES else GUID)
                 self.query(d)
         elif name == 'ExGetSystemFirmwareTable' and case=='changed-oem7' and self.events:
             super().fn(u,pc,sz,ctx)
@@ -294,12 +296,14 @@ class Power(Device):
         state,code,step,rail,writes,phase,fault,accepted,engine,fence=status[10:]
         if mode.startswith('ao-') or mode.startswith('probe'):
             assert self.ao_reads
-        if mode in BUSY_REG or mode=='probe':
+        if mode in BUSY_REG or mode in PROBES:
             assert 'release' in self.events and not self.maps
             self.call('K60Request',10,11,32,0,IOCTL+16)
             assert self.reply==(0,32)
             diag=unpack('<8I',self.u.mem_read(OUTPUT,32))
             assert diag[0]==status[0] and diag[6:]==(11,0),diag
+            if mode in PROBES:
+                assert diag[2:4]==(4,PROBES[mode]) and (diag[4]==0)==(mode=='probe'),diag
             if mode in BUSY_REG:
                 assert phase==2 and fault==5 and diag[2:5]==BUSY_REG[mode],(mode,phase,fault,diag)
                 assert not m.smmu and not self.scm and not m.doorbells
@@ -327,7 +331,7 @@ class Power(Device):
         else:
             assert state==5 and step==11 and writes and fault==CORE_FAIL[mode]
             assert rail==(3 if mode in ('pll-drop','ahb-drop') else 0)
-            if mode=='probe':
+            if mode in PROBES:
                 assert phase==3 and not m.smmu and not self.scm and not m.doorbells
             if mode=='prior-wdog':
                 assert not m.smmu

@@ -133,12 +133,23 @@ static int powered(void *cookie)
     w->power.fault=RAIL_PARENT;
     return 0;
 }
-// P3/E6 is the deliberate endpoint. Never publish a stream or start CM3.
+// Stream validation requires non-null write callbacks. Never hand the
+// diagnostic path an MMIO writer, even if its shared checks change later.
+static int deny32(void *c,size_t at,uint32_t v)
+{ (void)c; (void)at; (void)v; return 1; }
+static int deny64(void *c,size_t at,uint64_t v)
+{ (void)c; (void)at; (void)v; return 1; }
 static int deny_attach(void *cookie, const struct a730_memory *mem)
 {
-    (void)cookie;
-    (void)mem;
-    return 0;
+    struct a730_windows *w=cookie;
+    if (!powered(w) || mem!=&w->mem) return 0;
+    w->mmu.io=(ArmSmmu4KIo){w,0x40000,read_s,read64_s,deny32,deny64,barrier_s,1};
+    int ok=k60_smmu_preflight(&w->mmu,&w->lease);
+    // W4 is a software checkpoint, never a physical address or TTBR.
+    w->attempt.window=4;
+    w->attempt.reg=w->mmu.stage;
+    w->attempt.observed=ok ? 0 : (w->mmu.last ? (uint32_t)w->mmu.last : UINT32_MAX);
+    return 0; // P3/E6 is mandatory until a proven DMA drain is available.
 }
 static int attach(void *cookie, const struct a730_memory *mem)
 {

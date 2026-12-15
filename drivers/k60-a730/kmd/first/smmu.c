@@ -93,10 +93,11 @@ static int tables(struct k60_smmu *s, struct k60_domain *d, const struct a730_le
     return s->last == ArmSmmu4KSuccess;
 }
 
-int k60_smmu_begin(struct k60_smmu *s, const struct a730_lease *l)
+int k60_smmu_preflight(struct k60_smmu *s, const struct a730_lease *l)
 {
     if (!s || s->attempted || !k60_validate_lease(l)) return 0;
     s->attempted = 1;
+    s->stage = 1;
     ArmSmmu4KIo *io = &s->io;
     uint32_t id0,id1,id2,v;
     void *c = io->cookie;
@@ -106,6 +107,7 @@ int k60_smmu_begin(struct k60_smmu *s, const struct a730_lease *l)
         (id1>>31) || (id1&255) <= l->gmu_bank || (id0&255) < 6) return 0;
     uint32_t pages = 1u << (((id1>>28)&7)+1);
     if (pages > 32 || pages < (id1&255)) return 0;
+    s->stage = 2;
     // The platform must have leased ASIDs 1 and 2, before either bank is enabled.
     for (unsigned b = 0; b < (id1&255); b++) {
         uint32_t off = (pages+b)*4096;
@@ -127,10 +129,24 @@ int k60_smmu_begin(struct k60_smmu *s, const struct a730_lease *l)
             unsigned index = i*2 + j;
             d->ids[j] = (ArmSmmu4KStream){l->slots[index],sid[index]};
         }
+        s->stage = 3+3*i;
         s->last = ArmSmmu4KCheckFaultedStreams(io,d->ids,d->count,d->bank,&s->stream);
-        if (s->last || io->read32(c,d->at+0x58,&v) || (v&0xc00001fe) ||
-            !tables(s,d,l,i,id0,id2)) return 0;
+        if (s->last) return 0;
+        s->stage++;
+        if (io->read32(c,d->at+0x58,&v) || (v&0xc00001fe)) return 0;
+        s->stage++;
+        if (!tables(s,d,l,i,id0,id2)) return 0;
     }
+    s->stage = 9;
+    return 1;
+}
+
+int k60_smmu_begin(struct k60_smmu *s, const struct a730_lease *l)
+{
+    if (!k60_smmu_preflight(s,l)) return 0;
+    ArmSmmu4KIo *io = &s->io;
+    void *c = io->cookie;
+    uint32_t v;
     for (unsigned i = 0; i < 2; i++) {
         struct k60_domain *d = &s->dom[i];
         if (io->read32(c,d->at,&v) || (v&1)) return 0;

@@ -25,7 +25,7 @@ struct k60_smmu {
     ArmSmmu4KAuditResult walk;
     ArmSmmu4KStreamResult stream;
     ArmSmmu4KProgramResult program;
-    unsigned attempted, active;
+    unsigned attempted, active, stage;
     ArmSmmu4KStatus last;
 };
 // All backing allocations are contiguous and exclusive. 'slots' comes from
@@ -37,6 +37,7 @@ struct a730_lease {
     unsigned slots[6], gmu_bank, smccc_width;
 };
 int k60_validate_lease(const struct a730_lease *);
+int k60_smmu_preflight(struct k60_smmu *, const struct a730_lease *);
 int k60_smmu_begin(struct k60_smmu *, const struct a730_lease *);
 int k60_smmu_observe(struct k60_smmu *, int audit);
 
