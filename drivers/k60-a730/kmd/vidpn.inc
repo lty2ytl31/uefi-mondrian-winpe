@@ -232,7 +232,10 @@ static NTSTATUS APIENTRY enumerate(HANDLE h,IN_CONST_PDXGKARG_ENUMVIDPNCOFUNCMOD
         return leave(a,STATUS_INVALID_PARAMETER);
     if (!v.pinnedSource && pivot!=D3DKMDT_EPT_VIDPNSOURCE) st=sourceSet(&v,FALSE);
     if (!st && !v.pinnedTarget && pivot!=D3DKMDT_EPT_VIDPNTARGET) st=targetSet(&v,FALSE);
-    if (!st) {
+    if (!st && ((pivot!=D3DKMDT_EPT_SCALING &&
+                 v.path.ContentTransformation.Scaling==D3DKMDT_VPPS_UNPINNED) ||
+                (pivot!=D3DKMDT_EPT_ROTATION &&
+                 v.path.ContentTransformation.Rotation==D3DKMDT_VPPR_UNPINNED))) {
         support(&v.path,pivot,v.width);
         st=v.t->pfnUpdatePathSupportInfo(v.topo,&v.path);
     }

@@ -107,7 +107,7 @@ static NTSTATUS descriptor(IN_CONST_PVOID h,ULONG id,PDXGK_DEVICE_DESCRIPTOR d)
     PANEL *a=h;
     RUN(a);
     if (!d || id!=a->target) return leave(a,STATUS_INVALID_PARAMETER);
-    return leave(a,d->DescriptorOffset?STATUS_MONITOR_NO_MORE_DESCRIPTOR_DATA:STATUS_MONITOR_NO_DESCRIPTOR);
+    return leave(a,STATUS_MONITOR_NO_DESCRIPTOR);
 }
 static NTSTATUS power(IN_CONST_PVOID h,ULONG id,DEVICE_POWER_STATE state,POWER_ACTION action)
 {
@@ -123,6 +123,11 @@ static NTSTATUS power(IN_CONST_PVOID h,ULONG id,DEVICE_POWER_STATE state,POWER_A
 static NTSTATUS APIENTRY adapter(HANDLE h, IN_CONST_PDXGKARG_QUERYADAPTERINFO q)
 {
     if (!h || !q || !q->pOutputData) return STATUS_INVALID_PARAMETER;
+    if (q->Type==DXGKQAITYPE_DISPLAY_DRIVERCAPS_EXTENSION) {
+        if (q->OutputDataSize<sizeof(DXGK_DISPLAY_DRIVERCAPS_EXTENSION)) return STATUS_BUFFER_TOO_SMALL;
+        RtlZeroMemory(q->pOutputData,sizeof(DXGK_DISPLAY_DRIVERCAPS_EXTENSION));
+        return 0;
+    }
     if (q->Type!=DXGKQAITYPE_DRIVERCAPS) return STATUS_NOT_SUPPORTED;
     DXGK_DRIVERCAPS *caps=q->pOutputData;
     if (q->OutputDataSize<sizeof(*caps)) return STATUS_BUFFER_TOO_SMALL;
@@ -138,7 +143,15 @@ static NTSTATUS APIENTRY presentPanel(HANDLE h, IN_CONST_PDXGKARG_PRESENT_DISPLA
     RUN(a);
     if (!p || p->VidPnSourceId) return leave(a,STATUS_INVALID_PARAMETER);
     if (!a->visible || !a->active || !a->awake || !a->child) return leave(a,0);
-    return leave(a,A730DesktopPresent(&a->post.screen,p));
+    NTSTATUS st;
+    // The source can fault. Never strand the presentation lock on an
+    // inaccessible source page. No pointer is retained past this call.
+    __try {
+        st=A730DesktopPresent(&a->post.screen,p);
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        st=GetExceptionCode();
+    }
+    return leave(a,st);
 }
 // Full KMD only. KMDOD has no address DDI. Never program a new physical address.
 NTSTATUS APIENTRY A730SetVidPnSourceAddress(HANDLE h, IN_CONST_PDXGKARG_SETVIDPNSOURCEADDRESS p)
