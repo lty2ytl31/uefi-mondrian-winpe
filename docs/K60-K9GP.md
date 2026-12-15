@@ -87,3 +87,27 @@ python3 drivers/k60-a730/install/test_native.py "$NATIVE" "$CHECK/synthetic-k9gp
 测试。还覆盖拒绝或重复的提供者、查询超时、复位丢失、陈旧快照、
 未清空的任一 TBU、交接后停止位未释放、GX 状态不符及 TCS3 再次忙碌。
 此测试不证明实机安全调用、DRAM 事务完成或 GPU 实际显示。
+
+## 0.4.0.10 常驻服务适配层
+
+MondrianResident.h 实现 revision 2 的 Transition。仅允许受信任的单个
+固件实例在发布前设置 Resident.Expected、Epoch、Run。Epoch 和请求
+须来自安全侧，后端须自行验证操作次序、跨域排他、供电、冷启动代次
+和票据的一次性。结构字段匹配只能检查回执关联，不能鉴别签发者。
+HoldReset 返回本次冻结的非零栅栏，DrainFabric 必须等待这个栅栏
+覆盖的下游写入完成，CommitCold 必须保持跨 EBS 的独占。
+任一步异常都会锁死本地状态并尝试 Isolate。即使 Isolate 失败也禁止
+重试授权，此时不能推断硬件已隔离。BDS 可再次请求隔离。
+
+尚无符合上述契约的 K60 安全侧实现。该头文件只接入离线测试，
+未注册进 DXE，未创建 HOB，正常启动仍不签发。禁止将测试回调用作
+固件后端。测试使用 LLVM 19 与 Unicorn，入口 test 的偏移须为零。
+
+```sh
+f=Platforms/Xiaomi/mondrianPkg
+mkdir -p ../resident
+clang --target=aarch64-none-elf -O1 -mgeneral-regs-only -mno-outline-atomics -ffreestanding -I"$f/Include" -c scripts/test-resident.c -o ../resident/test.o
+ld.lld -Ttext=0x10000 --oformat=binary ../resident/test.o -o ../resident/test.bin
+llvm-nm ../resident/test.o |head
+python3 scripts/test-resident.py ../resident/test.bin
+```
