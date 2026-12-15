@@ -183,7 +183,7 @@ def acpi(hob, gpu=None, case="valid", lease=None):
     ops, probes, captures = [], [], []
     if native:
         hooks.extend([END+36,END+40,END+44])
-        arm.ptr(bs+0xa8,END+40)
+        arm.ptr(bs+0xb0,END+40)
         arm.ptr(bs+0x98,END+44)
         hooks.extend([arm.addr["GetNextGuidHob"], END+32])
         arm.ptr(acpi+8,END+32)
