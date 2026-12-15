@@ -9,7 +9,7 @@ static const GUID K60_PLATFORM_V1 =
 enum k60_op {
     CLAIM=1, MASK_IRQ, CHECK_IRQ, LIVE, PUBLISH, QUIESCE, READ_WORD,
     WRITE_WORD, WAIT_ACK, HARD_RESET, DRAIN, REVOKE_ROUTES, SYNC_TLB,
-    RESTORE, RELEASE_IRQ, DROP
+    RESTORE_VOTES, RELEASE_IRQ, DROP
 };
 // MASK_IRQ synchronously owns an exclusive level interrupt, disables delivery
 // and synchronizes pending handlers. CHECK_IRQ rechecks that reservation.
@@ -153,7 +153,7 @@ __declspec(noinline) int K60Recover(struct k60_cycle *c)
     if (!operation(c,HARD_RESET,0,0,NULL) || !operation(c,DRAIN,0,0,&v) ||
         v!=c->epoch || !operation(c,REVOKE_ROUTES,0x3f,0,NULL) ||
         !operation(c,SYNC_TLB,3,0,NULL) || !masked(c) ||
-        !operation(c,RESTORE,0,0,NULL)) return 0;
+        !operation(c,RESTORE_VOTES,0,0,NULL)) return 0;
     c->drained=1;
     return 1;
 }

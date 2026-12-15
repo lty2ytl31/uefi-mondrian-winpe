@@ -264,6 +264,17 @@ NTSTATUS BoardRelease(WDFDEVICE dev, WDFCMRESLIST list)
     return STATUS_SUCCESS;
 }
 
+static EVT_WDF_DEVICE_PROCESS_QUERY_INTERFACE_REQUEST FullQuery;
+static NTSTATUS FullQuery(WDFDEVICE dev,LPGUID id,PINTERFACE out,PVOID data)
+{
+    (void)id; (void)data;
+    K60_BOARD_CTX *b=BoardCtx(dev);
+    if (!b->trusted) return STATUS_NOT_SUPPORTED;
+    if (!b->ready || out->Size!=sizeof(struct k60_owner) || out->Version!=2)
+        return STATUS_DEVICE_NOT_READY;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS BoardAdd(WDFDRIVER drv, PWDFDEVICE_INIT init)
 {
     UNREFERENCED_PARAMETER(drv);
