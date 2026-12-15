@@ -24,7 +24,13 @@ BEFORE = {'revision','denied','revoked','bad-rsc','no-pas','bad-reserved','model
 RAILS = {'bad-address':2,'cap':2,'pll':3,'alpha':3,'version':4,'capacity':4,
          'busy':5,'armed':5,'irq-owned':5,'overlap':6,'stale':8,'lost':1,
          'partial':8,'ahb':8,'ahb-auto':8,'clock-back':9,'unlock':3,'bus-off':7,'pll-open':3}
-CORE_FAIL = {'probe':6,'gx-running':5,'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
+# engine.c:start_cx reports DWORD indices, not byte offsets.
+BUSY_REG = {
+    'cfg-race': (3,0x20401,0), 'cx-on': (0,0x26417,1<<31),
+    'running': (0,0x1f800,0), 'hfi-live': (0,0x1f980,1),
+    'gx-running': (0,0x1f8d0,0), 'rscc-live': (1,0x101,1),
+}
+CORE_FAIL = {**dict.fromkeys(BUSY_REG,5),'probe':6,'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
              'smmu-fault':8,'no-fence':10,'no-write':15,'bad-ack':12,'foreign':6,
              'prior-wdog':8,'cm3-irq':8,'ahb-irq':8,'gx-drop':8,'link-drop':8,
              'fence-irq':8,'late-wdog':8,'pll-drop':8,'ahb-drop':8,
@@ -46,6 +52,16 @@ class Power(Device):
         m = self.gpu = Model.__new__(Model)
         m.u, m.calls = self.u, self.calls
         m.peripherals(case)
+        if case=='cx-on': m.set(CC+0x905c,1<<31)
+        if case=='hfi-live': m.set(CORE+4*0x1f980,1)
+        if case=='rscc-live': m.set(CORE+0x50000+4*0x101,1)
+        if case=='cfg-race':
+            self.cfg_reads=0
+            def race(u,access,at,size,val,ctx):
+                self.cfg_reads+=1
+                # Initial, enabled, two PLL checks with two samples each.
+                if self.cfg_reads==7: m.set(at,0)
+            self.u.hook_add(UC_HOOK_MEM_READ,race,begin=GCC+0x81004,end=GCC+0x81004)
         self.wait = A+(0x20 if case=='v3' else 0x10)
         self.cmd = A+(0x34 if case=='v3' else 0x30)
         self.stride = 24 if case=='v3' else 20
@@ -264,6 +280,15 @@ class Power(Device):
         wire=bytes(self.u.mem_read(OUTPUT,80))
         status=unpack('<20I',wire)
         state,code,step,rail,writes,phase,fault,accepted,engine,fence=status[10:]
+        if mode in BUSY_REG or mode=='probe':
+            assert 'release' in self.events and not self.maps
+            self.call('K60Request',10,11,32,0,IOCTL+16)
+            assert self.reply==(0,32)
+            diag=unpack('<8I',self.u.mem_read(OUTPUT,32))
+            assert diag[0]==status[0] and diag[6:]==(11,0),diag
+            if mode in BUSY_REG:
+                assert phase==2 and fault==5 and diag[2:5]==BUSY_REG[mode],(mode,phase,fault,diag)
+                assert not m.smmu and not self.scm and not m.doorbells
         print(f'{mode:14} state={state} st={code:08x} rails={step}/{rail} writes={writes} '
               f'phase={phase}/{fault} HFI={accepted} PAS={self.scm} fence={fence}',flush=True)
         assert status[2:5]==(0,7,3) and status[8:10]==(0,1)
