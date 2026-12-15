@@ -182,7 +182,7 @@ def ufs_aml(tables):
     print('AML K60U0001, noncoherent MMIO 0x01d84000+0x15000, GSI 297 verified.')
 
 
-def aml(tables, a730=False):
+def aml(tables, a730=False, switch=None):
     checks = ['_UID', '_STA', '_PXM', '_CCA', '_CLS', '_HID', '_STR', '_CRS']
     commands = [fr'evaluate \_SB.CPU{i}.{key}' for i in range(8) for key in ('_UID', '_STA', '_HID')]
     commands.extend(fr'evaluate \_SB.GPU0.{key}' for key in checks)
@@ -192,6 +192,9 @@ def aml(tables, a730=False):
             path = Path(folder) / (key.decode()+'.aml')
             path.write_bytes(tables[key])
             paths.append(path)
+        if switch:
+            paths.append(Path(folder)/"switch.aml")
+            paths[-1].write_bytes(switch)
         log = subprocess.check_output(['acpiexec', '-b', ';'.join(commands), *paths],
                                       stderr=subprocess.STDOUT, text=True)
     check('failed' not in log.lower() and 'ACPI Error' not in log, log)
@@ -207,6 +210,8 @@ def aml(tables, a730=False):
         regions = [(0x03d00000, 0x40000), (0x03d40000, 0x10000), (0x03d50000, 0x10000),
                    (0x03d61000, 0x800), (0x03d68000, 0x37000), (0x03da0000, 0x40000),
                    (0x0b290000, 0x10000)]
+    if switch:
+        regions.extend([(0x3de9000,4096),(0x3ded000,4096)])
     crs = b''.join(struct.pack('<BHBII', 0x86, 9, 1, *r) for r in regions)
     irqs = [332,336,337] if a730 else [332]
     crs += b''.join(struct.pack('<BHBBI', 0x89, 6, 1, 1, i) for i in irqs) + b'\x79\x00'

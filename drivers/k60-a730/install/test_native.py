@@ -162,6 +162,12 @@ class Plug(Native):
         self.lease[:9]=pack('<IIB',0x5047394b,64,1)
         self.lease[36:]=pack('<7I',0x07030002,511,SEQ,Z,8192,2,2)
         self.lease[9]=(-sum(self.lease))&255
+        import sys
+        if len(sys.argv)==3:
+            from pathlib import Path
+            actual=Path(sys.argv[2]).read_bytes()
+            assert actual[36:]==self.lease[36:] and not sum(actual)%256
+            self.lease[:]=actual
         super().__init__()
         self.count=10 if mode=='old' else 12
         for i,(pa,size) in enumerate([(CORE,0x40000),(CORE+0x40000,65536),(RSCC,65536),

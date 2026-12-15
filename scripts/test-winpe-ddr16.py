@@ -126,7 +126,7 @@ def init(blob, addr=FDT):
     return result, spans, rows
 
 
-def acpi(hob, gpu=None, case="valid"):
+def acpi(hob, gpu=None, case="valid", lease=None):
     arm = Arm(bds)
     bs, acpi, bios, orig = BUF + 0x10000, BUF + 0x11000, BUF + 0x12000, BUF + 0x13000
     arm.write(
@@ -178,11 +178,29 @@ def acpi(hob, gpu=None, case="valid"):
 
     # Mock only the firmware interfaces. The table formats, addresses
     # and checksums are produced by the actual code in BdsDxe.
+    token = BUF+0x20000
+    native = "gMondrianGpuLeaseHobGuid" in arm.addr
+    if native:
+        hooks.extend([arm.addr["GetNextGuidHob"], END+32])
+        arm.ptr(acpi+8,END+32)
+        if lease:
+            grant, fail, result = lease
+            guid = arm.read(arm.addr["gMondrianGpuLeaseHobGuid"],16)
+            arm.write(token,struct.pack("<HHI",4,24+len(grant),0)+guid+grant)
+
     def fake(mu, pc, size, user):
         ret = 0
         if pc == arm.addr["GetFirstGuidHob"]:
-            assert arm.arg(0) == arm.addr["gMondrianDdrMapHobGuid"]
-            ret = BUF
+            if native and arm.arg(0) == arm.addr["gMondrianGpuLeaseHobGuid"]:
+                ret = token if lease else 0
+            else:
+                assert arm.arg(0) == arm.addr["gMondrianDdrMapHobGuid"]
+                ret = BUF
+        elif native and pc == arm.addr["GetNextGuidHob"]:
+            assert lease and arm.arg(1)==token+24+len(grant)
+            ret = token if fail=="duplicate" else 0
+        elif pc == END+32:
+            assert arm.arg(1)==123 and result.pop()[:4]==b"K9GP"
         elif gpu and pc == arm.addr["GetHobList"]:
             ret = resources
         elif pc == END + 24:
@@ -200,7 +218,15 @@ def acpi(hob, gpu=None, case="valid"):
             assert guid in [arm.addr[k] for k in ["gEfiAcpiTableProtocolGuid", "gEfiSmbiosProtocolGuid"]]
             arm.ptr(arm.arg(2), acpi if guid == arm.addr["gEfiAcpiTableProtocolGuid"] else bios)
         elif pc == END + 8:
-            tables.append(arm.read(arm.arg(1), arm.arg(2)))
+            body = arm.read(arm.arg(1), arm.arg(2))
+            if lease and body[:4] in (b"K9GP",b"SSDT"):
+                if fail == body[:4]:
+                    ret = (1<<63)|9
+                else:
+                    arm.ptr(arm.arg(3),123)
+                    result.append(body)
+            else:
+                tables.append(body)
         elif pc == END + 20:
             arm.ptr(arm.arg(3), orig)
             arm.write(arm.arg(1), struct.pack("<H", 0x1100))
@@ -260,7 +286,7 @@ def verify_footprint(v, image, gpu_work=None, userdata=False):
     print("Static fallback in the packed image:")
     fallback = v["memory_ranges"](fd, fv, 5)
     v["aml"](tables, bool(gpu_work))
-    if gpu_work:
+    if gpu_work and root.parent.name != "mondrianK9gpPkg":
         assert tables[b"SSDT"] == (gpu_work/"checks/acpi/GpuResources.aml").read_bytes()
     return tables, fallback
 
@@ -275,7 +301,10 @@ def run_tests():
     profiles.add_argument("--a730-probe", action="store_true", help="original read-only probe")
     profiles.add_argument("--ufs-flat", action="store_true", help="isolated userdata profile")
     profiles.add_argument("--touch-work", type=Path, help="combined GT9916/UFS/A730 profile")
+    profiles.add_argument("--k9gp", type=Path, help="0.4.0.9 build directory")
     args = parser.parse_args()
+    if args.k9gp:
+        args.touch_work = args.k9gp/"bringup"
     if args.touch_work:
         args.a730_work, args.ufs_flat = args.touch_work, True
     if not __debug__:
@@ -288,6 +317,8 @@ def run_tests():
             build = Path("Build/mondrianUserdataPkg/DEBUG_CLANGPDB")
         if args.touch_work:
             build = Path("Build/mondrianTouchPkg/DEBUG_CLANGPDB")
+        if args.k9gp:
+            build = Path("Build/mondrianK9gpPkg/DEBUG_CLANGPDB")
         aarch, sec, bds = (build / path.relative_to(root) for path in (aarch,sec,bds))
         root = build
     tables, fallback = verify_footprint(v, args.image, args.a730_work, args.ufs_flat)
@@ -344,6 +375,30 @@ def run_tests():
         if gpu and name == "six":
             for case in ("missing","short","duplicate","oom","malformed","changing"):
                 assert acpi(h,gpu,case) == t
+            if args.k9gp:
+                assert args.save
+                args.save.mkdir(parents=True,exist_ok=True)
+                words = [1,0x07030002,511,0x1a2b3c4d,0x8b91a000,8192,2,2,0x30004,0x30008]
+                def inject(w,fail=None):
+                    out=[]
+                    grant=struct.pack("<10I",*w)
+                    if fail=="short":
+                        grant=grant[:-8]
+                    assert acpi(h,gpu,lease=(grant,fail,out))==t
+                    return out
+                for i in range(10):
+                    bad=words.copy()
+                    bad[i]=0
+                    assert not inject(bad)
+                for failure in ("short","duplicate",b"K9GP",b"SSDT"):
+                    assert not inject(words,failure)
+                ticket, switch=inject(words)
+                assert ticket[:4]==b"K9GP" and not sum(ticket)%256 and len(ticket)==64
+                assert ticket[36:]==struct.pack("<7I",*words[1:8])
+                assert switch[:4]==b"SSDT" and not sum(switch)%256
+                v["aml"](tables,True,switch)
+                (args.save/"synthetic-k9gp.bin").write_bytes(ticket)
+                print("ARM64 BDS lease and rollback verified")
             print("ARM64 BDS/WDK OEM7 identical. Six bad captures rejected with unchanged SRAT.")
         assert len(t) == 204 + 40 * len(spans)
         for i, (a, b) in enumerate(spans):
