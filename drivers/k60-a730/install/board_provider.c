@@ -16,9 +16,11 @@
 #define BOARD_CDB_LEN 0x20000u
 
 #include "platform.h"
+#include "native.h"
 
 typedef struct {
     struct k60_cycle cycle;
+    struct k60_native native;
     BOOLEAN trusted,full;
     volatile ULONG *rsc;
     volatile ULONG *gcc;
@@ -206,6 +208,13 @@ static void BoardReleaseLease(PVOID ctx)
 
 static void UnmapAll(K60_BOARD_CTX *b)
 {
+    struct k60_native *n=&b->native;
+    if (n->mmu) { MmUnmapIoSpace((PVOID)n->mmu,0x40000); n->mmu=NULL; }
+    if (n->rscc) { MmUnmapIoSpace((PVOID)n->rscc,0x10000); n->rscc=NULL; }
+    for (unsigned i=0;i<2;i++) if (n->tbu[i]) {
+        MmUnmapIoSpace((PVOID)n->tbu[i],4096);
+        n->tbu[i]=NULL;
+    }
     if (b->cycle.core) {
         MmUnmapIoSpace((PVOID)b->cycle.core,0x40000);
         b->cycle.core=NULL;
@@ -223,10 +232,11 @@ static void UnmapAll(K60_BOARD_CTX *b)
 // separately checks all seven ranges before requesting a grant.
 static BOOLEAN MapRecovery(struct k60_cycle *c,WDFCMRESLIST raw,WDFCMRESLIST list)
 {
-    if (!raw || !list || WdfCmResourceListGetCount(raw)!=10 ||
-        WdfCmResourceListGetCount(list)!=10) return FALSE;
+    if (!raw || !list) return FALSE;
+    ULONG total=WdfCmResourceListGetCount(raw);
+    if ((total!=10 && total!=12) || WdfCmResourceListGetCount(list)!=total) return FALSE;
     unsigned found=0;
-    for (ULONG i=0;i<10;i++) {
+    for (ULONG i=0;i<total;i++) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR a=WdfCmResourceListGetDescriptor(raw,i);
         PCM_PARTIAL_RESOURCE_DESCRIPTOR r=WdfCmResourceListGetDescriptor(list,i);
         if (!a || !r || a->Type!=r->Type ||
@@ -256,6 +266,8 @@ static BOOLEAN MapRecovery(struct k60_cycle *c,WDFCMRESLIST raw,WDFCMRESLIST lis
     }
     return found==7 && c->core && c->gmu;
 }
+
+#include "handoff.inc"
 
 NTSTATUS BoardPrepare(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST translated)
 {
@@ -290,6 +302,11 @@ NTSTATUS BoardPrepare(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST translated)
             return STATUS_DEVICE_CONFIGURATION_ERROR;
         }
         b->trusted=TRUE;
+    } else if (query==STATUS_NOT_SUPPORTED && translated &&
+               WdfCmResourceListGetCount(translated)==12) {
+        NTSTATUS st=PrepareLocal(b,dev,raw,translated);
+        if (st!=STATUS_SUCCESS) { UnmapAll(b); return st; }
+        b->trusted=TRUE;
     } else if (query!=STATUS_NOT_SUPPORTED) {
         UnmapAll(b);
         return NT_SUCCESS(query)?STATUS_UNSUCCESSFUL:query;
@@ -306,7 +323,7 @@ NTSTATUS BoardRelease(WDFDEVICE dev, WDFCMRESLIST list)
     if (b->cycle.epoch || b->acquired || b->refs) return STATUS_DEVICE_BUSY;
     if (b->trusted) {
         INTERFACE *h=&b->cycle.bus.header;
-        h->InterfaceDereference(h->Context);
+        if (!b->native.ticket) h->InterfaceDereference(h->Context);
         b->trusted=FALSE;
     }
     UnmapAll(b);

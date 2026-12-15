@@ -114,7 +114,8 @@ NTSTATUS K60Prepare(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST list)
     if (!list) return STATUS_DEVICE_CONFIGURATION_ERROR;
     ULONG count = WdfCmResourceListGetCount(list), n = 0, irq = 0;
     if (count > 64) return STATUS_DEVICE_CONFIGURATION_ERROR;
-    BOOLEAN exact = count == 10 && raw && WdfCmResourceListGetCount(raw) == count;
+    ULONG tbus=0;
+    BOOLEAN exact = (count == 10 || count == 12) && raw && WdfCmResourceListGetCount(raw) == count;
     ULONG gsi = 0;
     struct a730_span mem[32];
     for (ULONG i = 0; i < count; i++) {
@@ -127,7 +128,11 @@ NTSTATUS K60Prepare(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST list)
             if (n == RTL_NUMBER_OF(mem) || r->u.Memory.Start.QuadPart < 0 ||
                 (r->Flags & (CM_RESOURCE_MEMORY_READ_ONLY | CM_RESOURCE_MEMORY_WRITE_ONLY)))
                 return STATUS_DEVICE_CONFIGURATION_ERROR;
-            mem[n++] = (struct a730_span){(uint64_t)r->u.Memory.Start.QuadPart,r->u.Memory.Length};
+            LONGLONG pa=r->u.Memory.Start.QuadPart;
+            if (count==12 && (pa==0x3de9000 || pa==0x3ded000)) {
+                if (r->u.Memory.Length!=4096) return STATUS_DEVICE_CONFIGURATION_ERROR;
+                tbus|=pa==0x3de9000?1:2;
+            } else mem[n++] = (struct a730_span){(uint64_t)pa,r->u.Memory.Length};
             if (exact && (a->u.Memory.Start.QuadPart != r->u.Memory.Start.QuadPart ||
                           a->u.Memory.Length != r->u.Memory.Length ||
                           (a->Flags & (CM_RESOURCE_MEMORY_READ_ONLY | CM_RESOURCE_MEMORY_WRITE_ONLY))))
@@ -147,7 +152,7 @@ NTSTATUS K60Prepare(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST list)
     }
     K60_CONTEXT *c = ContextFor(dev);
     NTSTATUS st = K60Stage(c,mem,n,irq);
-    if (NT_SUCCESS(st)) c->exact = exact && irq == 3 && gsi == 7 && A730ExactResources(mem,n);
+    if (NT_SUCCESS(st)) c->exact = exact && (count==10 || tbus==3) && irq == 3 && gsi == 7 && A730ExactResources(mem,n);
     return st;
 }
 
