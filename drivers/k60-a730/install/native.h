@@ -68,13 +68,16 @@ __declspec(noinline) int K60Smc13(uint32_t fn,uint32_t info,const uint64_t *a,
         if ((int32_t)x0==-12 && command==fn && busy++<20) {
             LARGE_INTEGER delay;
             delay.QuadPart=-300000;
-            if (KeDelayExecutionThread(KernelMode,FALSE,&delay)!=STATUS_SUCCESS) return 1;
+            if (KeDelayExecutionThread(KernelMode,FALSE,&delay)!=STATUS_SUCCESS) return 2;
             continue;
         }
+        // Positive monitor statuses (including WAITQ) are not a completed
+        // call. Never issue PAS shutdown over an unresolved continuation.
+        if ((int64_t)x0>0) return 2;
         *transport=(int32_t)x0; *result=(int64_t)x1;
         return x0!=0 || x1!=0;
     }
-    return 1;
+    return 2;
 }
 static int native_scm(void *opaque,uint32_t token,uint32_t fn,uint32_t info,
                       const uint64_t *a,int32_t *rc,int64_t *result)
@@ -83,14 +86,16 @@ static int native_scm(void *opaque,uint32_t token,uint32_t fn,uint32_t info,
     if (!token || token!=n->epoch || n->held!=7 || n->online!=7 || !a ||
         KeGetCurrentIrql()!=PASSIVE_LEVEL || InterlockedCompareExchange(&n->busy,1,0)) return 1;
     int shutdown=fn==0x42000206;
-    int ok=shutdown ? (n->stage==N_STOP && n->pas) :
+    int ok=shutdown ? (n->stage==N_STOP && n->pas && n->pas!=~0u) :
         (n->stage==N_OWNED && !n->fault &&
          ((!n->pas && fn==0x42000201 && n->published && n->published==a[1]) ||
           (n->pas==1 && fn==0x42000202) ||
           (n->pas==2 && fn==0x42000205 && n->published==BOARD_ZAP_PA)));
     if (ok) {
         n->pas=~0u; // uncertain completion requires shutdown
-        ok=!K60Smc13(fn,info,a,rc,result);
+        int completion=K60Smc13(fn,info,a,rc,result);
+        ok=!completion;
+        if (completion==1) n->pas=0xfe; // completed refusal, shutdown required
         if (ok) n->pas=shutdown?0:fn&255;
         else InterlockedExchange(&n->fault,1);
     }
@@ -169,6 +174,7 @@ __declspec(noinline) int K60Revoke(struct k60_native *n)
     if (rr(m)!=0x002b0406 || rr(m+8)!=0x4c017e18 || !held_reset(n)) return 0;
     for (unsigned i=0;i<24;i++) {
         ULONG id=rr(m+0x200+i),route=rr(m+0x300+i);
+        if (id==MAXULONG || route==MAXULONG) return 0;
         if (i>=6) {
             if ((id>>31) && !(route&0x30000) && (route&255)<2) return 0;
         } else if (route!=0x20000 && (route!=(ULONG)(i<2) || id!=(0x80000000|sid[i])))
@@ -204,6 +210,9 @@ __declspec(noinline) int K60SyncBanks(struct k60_native *n)
 static int mask_source(struct k60_native *n,unsigned i)
 {
     if (i==0) {
+        // RBBM may be inaccessible with GX in reset. The line was masked
+        // while accessible and is still exclusively connected to KMDF.
+        if (n->stage>=N_RESET) return held_reset(n);
         ULONG state=rr(GM(n,0x1f8d0));
         if (state==MAXULONG) return 0;
         if (state&1) return 1; // cold reset, sources disabled
@@ -301,7 +310,7 @@ static int native_op(void *opaque,uint32_t gen,uint32_t op,uint64_t key,uint64_t
     if (n->held!=7 || n->online!=7 || n->busy) return 1;
     switch (op) {
     case QUIESCE:
-        if (n->stage!=N_OWNED || !quiesce(n)) return 1;
+        if (n->stage!=N_OWNED || n->pas==~0u || !quiesce(n)) return 1;
         n->stage=N_STOP; *out=1; return 0;
     case PERMIT_READ: case PERMIT_WRITE: return n->stage!=N_STOP;
     case WAIT_ACK:

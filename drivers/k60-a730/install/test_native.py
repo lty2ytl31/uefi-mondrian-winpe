@@ -125,7 +125,7 @@ class Native(Bus):
 
     def write(self,u,access,at,size,v,ctx):
         self.writes.append(at)
-        if at==AO:self.set(AO,0xff00003f)
+        if at==CORE+0x38:assert not any(self.word(addr)&1 for addr in RESET)
         if at in (CORE+4*0x16,CORE+4*0x3c45):self.set(at+4,v)
         for t in TBU:
             if at==t and self.fail!=('halt',t):self.set(t+0x20,2)
@@ -252,6 +252,9 @@ def exercise():
     for fail in ('busy','interrupt','waitq',0x42000201,0x42000202,0x42000205):
         b=Native(fail)
         assert not b.start() and not b.run('Drop')
+        if fail in ('waitq','interrupt'):
+            prior=list(b.smc)
+            assert not b.run('Recover') and b.smc==prior and not b.run('Drop')
         if fail=='busy':assert b.delays==20 and len(b.smc)==21
         if fail=='interrupt':assert len(b.smc)==64
     b=Native()
