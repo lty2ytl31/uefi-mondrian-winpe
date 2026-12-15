@@ -192,3 +192,25 @@ __declspec(dllexport) void report(const struct fixture *f, unsigned *dst)
     };
     RtlCopyMemory(dst,values,sizeof(values));
 }
+
+// Private test fixture, not a display device or an IOCTL.
+__declspec(dllexport) NTSTATUS screen(struct fixture *f,UINT32 *pixels,
+    UINT32 *upload,UINT32 *src,UINT32 bad)
+{
+    A730_POST a={0};
+    a.info.Width=1440;
+    a.info.Height=3200;
+    a.info.Pitch=5760;
+    a.info.PhysicAddress.QuadPart=bad?0xbab00000:0xb8000000;
+    a.info.ColorFormat=D3DDDIFMT_A8R8G8B8;
+    a.unmap=unmap;
+    a.screen=(A730_SCANOUT){pixels,18432000,1440,3200,5760,D3DKMDT_VPPR_IDENTITY};
+    RECT rects[]={{1,0,5,33},{3,3199,8,3200}};
+    DXGKARG_PRESENT_DISPLAYONLY p={0};
+    p.pSource=src;
+    p.BytesPerPixel=4;
+    p.Pitch=5760;
+    p.NumDirtyRects=2;
+    p.pDirtyRect=rects;
+    return A730QueuePresent(&f->w,&a,&p,upload,18432000);
+}
