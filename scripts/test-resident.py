@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+import sys
+from pathlib import Path
+from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM
+from unicorn.arm64_const import UC_ARM64_REG_LR, UC_ARM64_REG_SP, UC_ARM64_REG_X0, UC_ARM64_REG_PC
+
+code = Path(sys.argv[1]).read_bytes()
+for mode in [0] + [10*a+f for a in range(1,5) for f in range(1,6)]:
+    cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    cpu.mem_map(0x10000, 0x40000)
+    cpu.mem_write(0x10000, code)
+    cpu.reg_write(UC_ARM64_REG_SP, 0x50000)
+    cpu.reg_write(UC_ARM64_REG_LR, 0x40000)
+    cpu.reg_write(UC_ARM64_REG_X0, mode)
+    cpu.emu_start(0x10000, 0x40000, count=100000)
+    assert cpu.reg_read(UC_ARM64_REG_PC) == 0x40000
+    assert not cpu.reg_read(UC_ARM64_REG_X0), (mode, cpu.reg_read(UC_ARM64_REG_X0))
+print("PASS ARM64 resident adapter: 1 nominal + 20 receipt faults, simulated backend")
