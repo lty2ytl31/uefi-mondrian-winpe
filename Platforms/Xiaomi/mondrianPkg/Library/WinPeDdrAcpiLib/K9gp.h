@@ -50,13 +50,14 @@ IssueLease (EFI_ACPI_TABLE_PROTOCOL *Acpi, CONST UINT8 *Power,
       Size != sizeof (Handle) || !Handle ||
       gBS->HandleProtocol (Handle, &gMondrianGpuOwnerProtocolGuid,
                            (VOID **)&Owner) != EFI_SUCCESS ||
-      !Owner || Owner->Revision != 1 || !Owner->Transition) {
+      !Owner || Owner->Revision != 2 || !Owner->Transition) {
     return FALSE;
   }
   if (!GpuTransfer (Owner, GpuAcquire, Grant)) {
     goto Quarantine;
   }
-  if (!GpuPasSupported () || !GpuTcsIdle () || !GpuFrozen () ||
+  if (!GpuPasSupported () || !GpuTcsIdle () || !GpuHalt () ||
+      !GpuTransfer (Owner, GpuFreeze, Grant) || !GpuFrozen () ||
       !GpuSnapshot (0x03DE9000) || !GpuFrozen () ||
       !GpuSnapshot (0x03DED000) || !GpuFrozen () ||
       !GpuTransfer (Owner, GpuSeal, Grant) || !GpuCold () || !GpuTcsIdle ()) {

@@ -17,15 +17,19 @@ typedef struct {
 } MONDRIAN_GPU_LEASE;
 
 // Implemented only by trusted resident firmware. Acquire must atomically
-// consume the cold ticket, hold PAS 13, inhibit new bus masters, pre-halt
-// both TBUs, hold the panel supply and grant nonsecure register access.
+// consume the cold ticket, hold PAS 13, hold the panel supply and inhibit
+// producers. Complete GMU sleep, keep CX and the interconnect clocked,
+// and grant nonsecure register access with GBIF and both TBUs running.
+// Freeze is called after new client and AXI halt ACKs. It must hold
+// reset and halt both TBUs without releasing the GBIF arbiter halt.
 // Seal attests fabric completion, releases debug halts, returns the GPU
 // to the cold driver entry state and pins the reservation across EBS.
 // Quarantine retains reset and all outstanding reservations until cold boot.
 typedef enum {
   GpuAcquire = 1,
   GpuSeal,
-  GpuQuarantine
+  GpuQuarantine,
+  GpuFreeze
 } MONDRIAN_GPU_OPERATION;
 
 typedef struct {

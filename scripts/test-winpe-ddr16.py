@@ -378,7 +378,7 @@ def verify_footprint(v, image, gpu_work=None, userdata=False):
     print("Static fallback in the packed image:")
     fallback = v["memory_ranges"](fd, fv, 5)
     v["aml"](tables, bool(gpu_work))
-    if gpu_work and root.parent.name != "mondrianOwnerPkg":
+    if gpu_work and root.parent.name != "mondrianScmPkg":
         assert tables[b"SSDT"] == (gpu_work/"checks/acpi/GpuResources.aml").read_bytes()
     return tables, fallback
 
@@ -410,7 +410,7 @@ def run_tests():
         if args.touch_work:
             build = Path("Build/mondrianTouchPkg/DEBUG_CLANGPDB")
         if args.k9gp:
-            build = Path("Build/mondrianOwnerPkg/DEBUG_CLANGPDB")
+            build = Path("Build/mondrianScmPkg/DEBUG_CLANGPDB")
         aarch, sec, bds = (build / path.relative_to(root) for path in (aarch,sec,bds))
         root = build
     tables, fallback = verify_footprint(v, args.image, args.a730_work, args.ufs_flat)

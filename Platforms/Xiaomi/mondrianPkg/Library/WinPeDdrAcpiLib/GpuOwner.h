@@ -43,13 +43,51 @@ GpuBits (UINTN Address, UINT32 Bits)
   return V != MAX_UINT32 && (V & Bits) == Bits;
 }
 
+// LineageOS sm8450 490755f, adreno_gen7_gmu.c:2567-2586.
+// Use only after the owner has stopped the producers. Leave the halt
+// asserted for GpuFreeze. Never resume a stalled SMMU fault here.
+#define K60_GBIF_REQ (*(volatile UINT32 *)(UINTN)0x03D0F114)
+#define K60_GBIF_ACK (*(volatile UINT32 *)(UINTN)0x03D0F118)
+
+STATIC BOOLEAN
+GpuHaltStep (UINT32 Mask)
+{
+  K60_GBIF_REQ = Mask;
+  MemoryFence ();
+  for (UINTN I = 0; I < 10000; I++) {
+    UINT32 Ack = K60_GBIF_ACK;
+    if (Ack == MAX_UINT32 || K60_GBIF_REQ != Mask) {
+      return FALSE;
+    }
+    if ((Ack & 3) == Mask) {
+      MemoryFence ();
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+STATIC BOOLEAN
+GpuHalt (VOID)
+{
+  if (K60_GBIF_REQ || (K60_GBIF_ACK & 3) ||
+      (*(volatile UINT32 *)(UINTN)0x03DE9000 & BIT16) ||
+      (*(volatile UINT32 *)(UINTN)0x03DED000 & BIT16) ||
+      (*(volatile UINT32 *)(UINTN)0x03DE9020 & 2) ||
+      (*(volatile UINT32 *)(UINTN)0x03DED020 & 2)) {
+    return FALSE;
+  }
+  return GpuHaltStep (1) && GpuHaltStep (2);
+}
+
 STATIC BOOLEAN
 GpuFrozen (VOID)
 {
   MemoryFence ();
   return *(volatile UINT32 *)(UINTN)0x03D7E000 == 1 &&
          GpuBits (0x03D99058, 1) && GpuBits (0x03D99358, 1) &&
-         GpuBits (0x03D9958C, 1) && GpuBits (0x03D0F118, 2) &&
+         GpuBits (0x03D9958C, 1) && K60_GBIF_REQ == 2 &&
+         (K60_GBIF_ACK & 3) == 2 &&
          GpuBits (0x03DE9000, BIT16) && GpuBits (0x03DE9020, 2) &&
          GpuBits (0x03DED000, BIT16) && GpuBits (0x03DED020, 2);
 }
@@ -118,7 +156,7 @@ GpuCold (VOID)
          !(*(volatile UINT32 *)(UINTN)0x03D99058 & 1) &&
          !(*(volatile UINT32 *)(UINTN)0x03D99358 & 1) &&
          !(*(volatile UINT32 *)(UINTN)0x03D9958C & 1) &&
-         !(*(volatile UINT32 *)(UINTN)0x03D0F118 & 2);
+         !K60_GBIF_REQ && !(K60_GBIF_ACK & 3);
 }
 
 STATIC BOOLEAN
