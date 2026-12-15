@@ -180,7 +180,7 @@ def acpi(hob, gpu=None, case="valid", lease=None):
     # and checksums are produced by the actual code in BdsDxe.
     token = BUF+0x20000
     native = "gMondrianGpuLeaseHobGuid" in arm.addr
-    ops, probes, captures = [], [], []
+    ops, probes, captures, halts = [], [], [], []
     if native:
         hooks.extend([END+36,END+40,END+44])
         arm.ptr(bs+0xb0,END+40)
@@ -193,7 +193,7 @@ def acpi(hob, gpu=None, case="valid", lease=None):
             arm.write(token,struct.pack("<HHI",4,24+len(grant),0)+guid+grant)
 
             owner = BUF+0x25000
-            arm.ptr(owner,1)
+            arm.ptr(owner,1 if fail=="old-owner" else 2)
             arm.ptr(owner+8,END+36)
             tbus=(0x3de9000,0x3ded000)
             def device():
@@ -201,16 +201,27 @@ def acpi(hob, gpu=None, case="valid", lease=None):
                     arm.uc.mem_map(base,4096)
                 for a in (0x3d7e000,0x3d99058,0x3d99358,0x3d9958c):
                     arm.write(a,struct.pack("<I",1))
-                arm.ptr(0x3d0f118,0 if fail=="gbif" else 2)
+                arm.ptr(0x3d0f118,2 if fail=="early-ack" else 0)
+                def request(mu,kind,addr,size,val,ctx):
+                    assert ops==[1] and probes==expected
+                    assert size==4 and val==len(halts)+1 and val<=2
+                    halts.append(val)
+                    ack=val
+                    if fail=="client" and val==1: ack=0
+                    if fail=="gbif" and val==2: ack=1
+                    if fail=="floating": ack=0xffffffff
+                    if fail=="overlap" and val==2: ack=3
+                    arm.ptr(0x3d0f118,ack)
+                arm.uc.hook_add(u.UC_HOOK_MEM_WRITE,request,begin=0x3d0f114,end=0x3d0f114)
                 arm.ptr(0x17a20000,0x20700)
                 arm.write(0x17a2000c,struct.pack("<I",0x80008000))
                 arm.ptr(0x17a214f8,int(fail!="busy"))
                 for i,base in enumerate(tbus):
-                    arm.ptr(base,65536)
-                    arm.ptr(base+32,0 if fail=="halt" and i else 2)
+                    arm.ptr(base,65536 if fail=="prehalt" else 0)
                     arm.ptr(base+0x138,int(fail==f"pending{i}"))
                     arm.ptr(base+0x178,int(fail=="stale"))
                 def capture(mu,kind,addr,size,val,ctx):
+                    assert ops==[1,4] and halts==[1,2]
                     base=addr-0x130
                     assert base in tbus and size==8 and val in (128,262144,0)
                     if val==262144:
@@ -255,16 +266,23 @@ def acpi(hob, gpu=None, case="valid", lease=None):
             op=arm.arg(0)
             assert arm.arg(1)==13 and arm.read(arm.arg(2),48)==grant
             ops.append(op)
+            if op==4:
+                assert ops==[1,4] and halts==[1,2] and not captures
+                for i,base in enumerate(tbus):
+                    arm.ptr(base,65536)
+                    arm.ptr(base+32,0 if fail=="halt" and i else 2)
+                if fail=="lost-arb": arm.ptr(0x3d0f118,0)
             if op==2:
                 assert probes==expected and captures==list(tbus)
                 for addr in (0x3d99058,0x3d99358,0x3d9958c,0x3d0f118,*tbus):
                     arm.write(addr,bytes(4))
+                arm.write(0x3d0f114,struct.pack("<I",2 if fail=="release" else 0))
                 arm.ptr(tbus[0]+32,0)
                 arm.ptr(tbus[1]+32,2 if fail=="wedged" else 0)
                 arm.ptr(0x3d7e340,int(fail!="gx"))
                 if fail=="late-busy":
                     arm.ptr(0x17a214f8,0)
-            if (op==1 and fail=="denied") or (op==2 and fail=="seal"):
+            if (op==4 and fail=="freeze") or (op==1 and fail=="denied") or (op==2 and fail=="seal"):
                 ret=(1<<63)|15
             else:
                 arm.write(arm.arg(3),bytes(4) if fail=="echo" else grant[12:16])
@@ -331,13 +349,21 @@ def acpi(hob, gpu=None, case="valid", lease=None):
     arm.run(arm.addr["UpdateAcpiTables"])
     if lease:
         if result:
-            assert ops==[1,2] and probes==expected and captures==list(tbus)
+            assert ops==[1,4,2] and probes==expected and captures==list(tbus)
         elif ops:
-            assert ops in ([1,3],[1,2,3]),ops
-        if fail in ("absent","multiple"):
+            assert ops in ([1,3],[1,4,3],[1,4,2,3]),ops
+        if fail in ("old-owner","prehalt","early-ack","busy","denied","unsupported","stuck"):
+            assert not halts and not captures
+        if fail in ("client","floating"):
+            assert ops==[1,3] and halts==[1] and not captures
+        if fail in ("gbif","overlap"):
+            assert ops==[1,3] and halts==[1,2] and not captures
+        if fail in ("freeze","lost-arb","halt"):
+            assert ops==[1,4,3] and not captures
+        if fail in ("absent","multiple","old-owner"):
             assert not ops
         if fail in ("wedged","gx","late-busy","seal",b"K9GP",b"SSDT"):
-            assert ops==[1,2,3]
+            assert ops==[1,4,2,3]
         if fail in ("absent","echo","denied"):
             assert not probes and not captures
     assert not allocated
@@ -491,7 +517,9 @@ def run_tests():
                     assert not inject(bad)
                 for failure in ("short","duplicate",b"K9GP",b"SSDT","absent","denied","echo",
                                 "busy","stale","gbif","halt","lost","unsupported","stuck",
-                                "pending0","pending1","timeout","seal","multiple","gx","late-busy","wedged"):
+                                "pending0","pending1","timeout","seal","multiple","gx","late-busy","wedged",
+                                "old-owner","prehalt","early-ack","client","floating","overlap",
+                                "freeze","lost-arb","release"):
                     assert not inject(words,failure)
                 ticket, switch=inject(words)
                 assert inject(words,"resume")==[ticket,switch]
@@ -501,7 +529,7 @@ def run_tests():
                 v["aml"](tables,True,switch)
                 v["touch_aml"](v["read_tables"](v["payload"](args.image)[1],True),switch)
                 (args.save/"synthetic-k9gp.bin").write_bytes(ticket)
-                print("ARM64 BDS lease and rollback verified")
+                print("ARM64 BDS lease, client/AXI ACK, freeze, capture and rollback verified")
             print("ARM64 BDS/WDK OEM7 identical. Six bad captures rejected with unchanged SRAT.")
         assert len(t) == 204 + 40 * len(spans)
         for i, (a, b) in enumerate(spans):
