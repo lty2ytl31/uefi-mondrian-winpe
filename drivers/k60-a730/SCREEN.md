@@ -158,3 +158,25 @@ WDK 10.0.28000.0 dispmprt.h 中的
 模拟内核和 dxgkrnl，检查注册、资源失败、模式回滚、引用释放、
 四方向像素及停止重试。重新构建可恢复测试所需的符号映射。
 产物未签名，不包含 INF 或 CAT。测试未在 Windows 中加载驱动。
+
+### 第二阶段：K60Panel 队列路由、修复与隔离回退
+
+K60Panel.sys 已修复构建与运行时边界问题：链接参数补齐 `/tsaware:no`、
+`/release`、`/subsystem:native,10.0`、`/opt:ref`、`/opt:icf`，编译参数
+补齐 `-mno-implicit-float` 与 `-fstack-protector-strong`，实测 PE 头
+`TSAWARE=False` 且校验和非零。PASSIVE_LEVEL 回调改用 `FAST_MUTEX` +
+`KEVENT` 串行化以保持调用 dxgkrnl 与读取源表面时处于 PASSIVE_LEVEL，
+而 `SystemDisplay*`、`ResetDevice` 与 `A730SetVidPnSourceAddress` 保持无锁。
+`TranslatedResourceList` 在存在内存资源时仍做唯一完整可写范围校验，
+在纯显示设备未分配内存资源时回退到 GOP 保留区（`0xb8000000..0xbab00000`）
+边界校验。VidPN 源模式与 `a->post.info.ColorFormat` 对齐，同时支持
+`A8R8G8B8` 与 `X8R8G8B8`。
+
+`DxgkDdiPresentDisplayOnly` 已通过 `kmd/panel_queue.inc`（`A730PanelAttach`
+/ `A730PanelDetach`）接入 `A730QueuePresent`（GPU `CP_MEMCPY` 队列）。
+状态机按 `Detached -> Attached -> Draining -> Isolated` 转换：队列就绪时
+分批提交脏矩形与移动矩形并等待栅栏完成；发生权限丢失、OOM 或栅栏超时
+时先确认硬件停止并排空 DMA，再解除隔离回退到 `A730DesktopPresent` CPU
+路径，避免 CPU 与未停止的 GPU DMA 并发改写帧缓冲。执行
+`python3 tests/panel_queue.py WORK` 可在单一 Unicorn ARM64 地址空间中
+联合验证 K60Panel.sys 与模拟 GPU（含同次恢复回退与延迟排空重试）。
