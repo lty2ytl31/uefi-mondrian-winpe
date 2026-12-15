@@ -73,3 +73,26 @@ python3 tests/desktop.py "$out/test.dll"
 不能证明 DWM 硬件合成。仍需可用的 GPU 授权、WDDM 渲染与用户态
 驱动，实机需确认桌面合成提交确实由 Adreno 完成。通用游戏和
 应用的 3D 兼容工作留到 Windows 11 安装后。
+
+## K60 POST 与局部复制实验
+
+A730PostAcquire 通过 DxgkCbAcquirePostDisplayOwnership 接收显示参数。
+仅接受 mondrian.dsc 第 179–181 行的 1440×3200 和可用的 32 位
+BGRA 布局。整个映射必须位于 MemoryMapLib.c 的 Display Reserved 内。
+参见 [Microsoft POST 交接约定](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/dispmprt/nc-dispmprt-dxgkcb_acquire_post_display_ownership)。
+调用方须先核实实际显示设备关联、缓存属性、映射权限和独占，
+从 VidPN 设置旋转并串行化提交及停止。对象须从全零初始化开始。
+仅在 GPU 停止且已拆除对应 IOVA 后允许正常释放。
+
+A730PostPresent 将脏区和移动目标从当前桌面 CPU 暂存到独立上传区。
+参照本地 Mesa freedreno/registers/adreno/adreno_pm4.xml:1446
+与 vulkan/tu_device.cc:2488，按物理行编码 CP_MEMCPY，每批最多
+32 行。只支持内核持有的独立 32 位 IOVA 范围。同步提交者负责
+核对实际页映射、禁止物理别名、缓存同步、栅栏和故障排空。
+提交失败后保留映射并禁止 CPU 回退，尚无在线解除隔离路径。
+
+在上一节链接命令增加 /export:A730PostAcquire /export:A730PostRelease
+/export:A730PostPresent 后，额外运行 python3 tests/post.py "$out/test.dll"。
+WDK 28000 模型使用模拟回调和解释执行复制包。未注册 Windows
+显示设备，未接通实际 GPU 队列，未实现 DWM 合成。禁止直接将
+此静态库当作驱动安装。没有修改横屏输入、UFS、固件或 PE。
