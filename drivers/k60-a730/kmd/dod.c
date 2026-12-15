@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Fixed GOP display-only miniport. No GPU ownership or render capability.
-#include "wddm.h"
+#include "first/windows.h"
 #define TAG 0x446f364b
 #define W 1440u
 #define H 3200u
 typedef struct {
     A730_POST post;
+    A730_PANEL_QUEUE queue;
+    enum { Detached, Attached, Draining, Isolated } route;
+    UINT32 generation;
     DXGKCB_QUERYVIDPNINTERFACE query;
     FAST_MUTEX gate;
     KEVENT available;
@@ -41,6 +44,7 @@ static NTSTATUS leave(PANEL *a,NTSTATUS st)
 #define LOCK(a) do { NTSTATUS lockStatus=enter(a); if(lockStatus) return lockStatus; } while(0)
 #define RUN(a) do { LOCK(a); if(!(a)->started) return leave(a,STATUS_DEVICE_NOT_READY); } while(0)
 
+#include "panel_queue.inc"
 static NTSTATUS add(IN_CONST_PDEVICE_OBJECT dev, OUT_PPVOID out)
 {
     if (!dev || !out) return STATUS_INVALID_PARAMETER;
@@ -85,7 +89,9 @@ static NTSTATUS handoff(PVOID h,UINT target,DXGK_DISPLAY_INFORMATION *out)
     RUN(a);
     if (!out || (target!=a->target && target!=D3DDDI_ID_UNINITIALIZED))
         return leave(a,STATUS_INVALID_PARAMETER);
-    NTSTATUS st=A730PostRelease(&a->post,out);
+    NTSTATUS st=detach(a);
+    if (st) return leave(a,st);
+    st=A730PostRelease(&a->post,out);
     if (!st) {
         a->started=a->active=a->visible=FALSE;
         a->query=NULL;
@@ -175,7 +181,7 @@ static NTSTATUS APIENTRY presentPanel(HANDLE h, IN_CONST_PDXGKARG_PRESENT_DISPLA
     // The source can fault. Never strand the presentation lock on an
     // inaccessible source page. No pointer is retained past this call.
     __try {
-        st=A730DesktopPresent(&a->post.screen,p);
+        st=draw(a,p);
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         st=GetExceptionCode();
     }

@@ -23,6 +23,7 @@ PY
 power=power.c
 sources=()
 flags=()
+if [[ ${A730_PANEL_BUILD:-0} == 1 ]]; then flags+=(-ffunction-sections -mno-implicit-float -fstack-protector-strong); fi
 vendor="$work/dist/sm8475"
 target="$lib/k60-a730.lib"
 if [[ ${2:-} == --first ]]; then

@@ -3,6 +3,7 @@
 set -euo pipefail
 out=$(realpath "${1:?output}")
 cd "$(dirname "$0")"
+A730_PANEL_BUILD=1 bash build.sh "$out" --first
 v=10.0.28000.0
 w=$out/tools/wdk/c
 mkdir -p "$out/obj"
@@ -13,8 +14,8 @@ for n in dod desktop; do
         -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-pragma-pack -Wno-ignored-attributes \
         -isystem "$w/Include/$v/km" -isystem "$w/Include/$v/shared" \
         -isystem "$out/tools/sdk/c/Include/$v/shared" -isystem "$w/Include/$v/km/crt" \
-        -c "$n.c" -o "$out/obj/$n.obj"
+        -I"$out/build/kmd" -c "$n.c" -o "$out/obj/$n.obj"
 done
 lld-link /driver /subsystem:native,10.0 /release /tsaware:no /opt:ref /opt:icf /include:A730SetVidPnSourceAddress /machine:arm64 /nodefaultlib /entry:GsDriverEntry /map:"$out/obj/dod.map" \
-    /Brepro /dynamicbase /nxcompat /out:"$out/K60Panel.sys" /libpath:"$w/Lib/$v/km/ARM64" \
-    "$out/obj/dod.obj" "$out/obj/desktop.obj" displib.lib ntoskrnl.lib hal.lib bufferoverflowfastfailk.lib libcntpr.lib
+    /export:A730PanelAttach /export:A730PanelDetach /Brepro /dynamicbase /nxcompat /out:"$out/K60Panel.sys" /libpath:"$w/Lib/$v/km/ARM64" \
+    "$out/obj/dod.obj" "$out/obj/desktop.obj" "$out/artifacts/kernel/k60-first-submit.lib" displib.lib ntoskrnl.lib hal.lib bufferoverflowfastfailk.lib libcntpr.lib

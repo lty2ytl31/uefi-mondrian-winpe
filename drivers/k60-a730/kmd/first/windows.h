@@ -97,3 +97,15 @@ NTSTATUS A730DisplayStart(A730_DISPLAY *,const DXGKRNL_INTERFACE *);
 NTSTATUS A730DisplayStop(A730_DISPLAY *,DXGK_DISPLAY_INFORMATION *);
 DXGKDDI_PRESENTDISPLAYONLY A730PresentDisplayOnly;
 NTSTATUS A730RegisterDisplay(PDRIVER_OBJECT,PUNICODE_STRING,PKMDDOD_INITIALIZATION_DATA);
+
+// Trusted in-kernel owner pins the GPU, staging and callbacks from attach
+// until successful detach or panel stop. Exclusive use, no callback reentry.
+// Recovery must synchronously stop the engine and drain all DMA.
+typedef struct {
+    struct a730_windows *gpu;
+    volatile UINT32 *upload;
+    SIZE_T bytes;
+    BOOLEAN (*recover)(struct a730_windows *);
+} A730_PANEL_QUEUE;
+NTSTATUS A730PanelAttach(HANDLE,const A730_PANEL_QUEUE *);
+NTSTATUS A730PanelDetach(HANDLE,struct a730_windows *);
