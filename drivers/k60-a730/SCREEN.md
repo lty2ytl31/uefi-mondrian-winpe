@@ -127,3 +127,34 @@ python3 tests/queue.py WORK。模型测试注册表项缺失、注册失败、
 环形队列回绕和错误栅栏。静态库不包含模型。未验证实际显示缓存
 一致性、真实 GPU 或 Windows 加载。DWM 硬件合成仍需 WDDM 渲染
 设备、显存管理、调度和用户态驱动。显示专用呈现只复制已有图像。
+
+## K60Panel 独立显示微型端口
+
+K60Panel.sys 通过 DxgkInitializeDisplayOnlyDriver 注册显示专用回调。
+设备支持添加、启动、停止、交还 POST、移除、适配器和子设备查询、
+电源切换及系统显示。固定内屏通过 RecommendMonitorModes 公布模式，
+无 EDID 时返回 STATUS_MONITOR_NO_DESCRIPTOR。
+
+启动时同时核对 POST 所有权、K60 显示保留区和设备获分配的可写
+内存资源。必须有唯一完整匹配范围，长度按实际行距计算。缺失或
+不足时拒绝映射。解除映射失败保留记录供重试。实际 Windows 是否
+为此设备分配对应范围尚待验证。
+
+VidPN 支持单源单目标、功能推荐、共功能枚举、路径更新和可见性。
+物理输出固定为 1440×3200，32 位像素。逻辑源在 0° 和 180° 时为
+1440×3200，在 90° 和 270° 时为 3200×1440。提交失败保留旧模式。
+PresentDisplayOnly 使用 CPU 复制和旋转脏矩形。此前的 GPU 队列
+仍独立，未验证 DWM 硬件合成。
+
+WDK 10.0.28000.0 dispmprt.h 中的
+[KMDDOD_INITIALIZATION_DATA](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/dispmprt/ns-dispmprt-_kmddod_initialization_data)
+没有 SetVidPnSourceAddress 槽。A730SetVidPnSourceAddress 仅在离线
+测试中直接调用，限制为当前 POST 地址。向 dxgkrnl 注册地址切换
+还需完整 WDDM 驱动和显存分配支持。
+
+在驱动目录使用配置好 WDK 和 LLVM 的工作目录 WORK 执行
+`bash kmd/dod.sh WORK` 和 `python3 tests/panel.py WORK`。
+测试读取构建生成的 obj/dod.map，在 Unicorn 中执行 ARM64 SYS，
+模拟内核和 dxgkrnl，检查注册、资源失败、模式回滚、引用释放、
+四方向像素及停止重试。重新构建可恢复测试所需的符号映射。
+产物未签名，不包含 INF 或 CAT。测试未在 Windows 中加载驱动。
