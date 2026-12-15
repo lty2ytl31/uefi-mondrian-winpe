@@ -56,7 +56,7 @@ class Queue(Model):
             self.u.mem_write(dst,bytes(self.u.mem_read(src,4*n)))
         fence=self.walk(w[9],'fence')
         assert fence==self.alloc[-2][0]
-        self.set(fence,w[11]+int(self.stale))
+        self.set(fence,0 if self.stale=="timeout" else w[11]+int(self.stale))
         self.set(CORE+4*0x806,pos)
 
     def exercise(self,stale):
@@ -95,6 +95,7 @@ class Queue(Model):
         assert not self.call('release',STATE,1)
         assert not self.pool and sorted(self.freed)==self.alloc
 
-for fault in (False,True):
-    Queue('ok').exercise(fault)
-print('PASS modeled ARM64 POST queue: SMMU, dirty rows, disjoint batches, stale fence and reset')
+if __name__=='__main__':
+    for fault in (False,True):
+        Queue('ok').exercise(fault)
+    print('PASS modeled ARM64 POST queue: SMMU, dirty rows, disjoint batches, stale fence and reset')

@@ -13,8 +13,10 @@ FB,SRC=0xb8000000,0x50000000
 SIZE=1440*3200*4
 ERR=0xc0000001
 class Panel(Arm64):
-    def __init__(self):
-        super().__init__(root/'K60Panel.sys')
+    def __init__(self,gpu=None):
+        self.gpu=gpu
+        self.device=base+0xc0000 if gpu else 123
+        super().__init__(root/'K60Panel.sys',gpu.u if gpu else None)
         self.u.mem_map(FB,SIZE)
         self.u.mem_map(SRC,SIZE)
         self.fail=''
@@ -47,11 +49,11 @@ class Panel(Arm64):
         self.u.hook_add(UC_HOOK_CODE,self.external,begin=reg,end=reg)
         def slots(where,entries):
             for index,name in entries.items():
-                pc=base+0x104000+4*len(self.calls)
+                pc=self.stubs+0x4000+4*len(self.calls)
                 self.calls[pc]=name
                 self.put(pc,'I',0xd65f03c0)
                 self.put(where+8*index,'Q',pc)
-        self.put(DX+8,'Q',123)
+        self.put(DX+8,'Q',self.device)
         slots(DX,{3:'info',5:'map',10:'unmap',18:'query',27:'post'})
         slots(V,{1:'topo',2:'sget',3:'srelease',4:'snew',5:'sassign',
                  7:'tget',8:'trelease',9:'tnew',10:'tassign'})
@@ -94,7 +96,7 @@ class Panel(Arm64):
             assert self.allocated and not self.mapped and a==OBJ
             self.allocated=False
         elif name=='info':
-            assert a==123
+            assert a==self.device
             self.put(b+32,'Q',base+0xe000 if self.resource!=-1 else 0)
             self.put(base+0xe000,'IIIHHIBBHQI',1,0,0,1,1,int(self.resource>0),max(self.resource,0),1,0,FB,self.length)
         elif name=='post':self.put(b,'IIIIQII',1440,3200,self.pitch,self.format,self.pa,7,19)
@@ -361,4 +363,4 @@ class Panel(Arm64):
         assert not self.allocated and not self.mapped
         print(f'PASS {self.events} ARM64 DDI status checks, 4 rotated pixel checks, no outstanding model references')
 
-Panel().run()
+if __name__=='__main__':Panel().run()
