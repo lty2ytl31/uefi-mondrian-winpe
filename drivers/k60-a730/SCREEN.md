@@ -96,3 +96,34 @@ A730PostPresent 将脏区和移动目标从当前桌面 CPU 暂存到独立上�
 WDK 28000 模型使用模拟回调和解释执行复制包。未注册 Windows
 显示设备，未接通实际 GPU 队列，未实现 DWM 合成。禁止直接将
 此静态库当作驱动安装。没有修改横屏输入、UFS、固件或 PE。
+
+## POST 到 GPU 队列联调
+
+仅 kmd/build.sh 的 --first 静态库包含以下实验路径。
+kmd/first/register.c 对拥有设备生命周期的 miniport 提供
+DxgkInitializeDisplayOnlyDriver 注册调用和失败回滚。依赖外部
+DriverEntry、PnP、电源、VidPN 和故障显示回调。测试回调只编入
+first.dll，不随静态库交付。未生成可安装的 Display 类设备。
+参见 [Microsoft 显示驱动入口](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/driverentry-of-display-miniport-driver)。
+
+display.c 的 A730DisplayStart 要求完成首帧、授权有效、同一个
+Dxgkrnl 设备句柄并取得 POST 映射。A730PresentDisplayOnly 在
+PASSIVE_LEVEL 同步提交，检查启动代次和独占权。调用方负责设备
+生命周期串行化、稳定源缓冲区和独立的非分页暂存区。禁止和原
+KMDF 驱动同时拥有硬件。启动代次只能拒绝过期上下文，不能签发
+K9GP。正常启动仍缺少可信安全侧提供者。
+
+post.inc 重新构建 CP_MEMCPY，临时 SMMU 域加入第四个映射范围，
+覆盖每批首尾行之间的连续页，含页内非更新像素和行间空隙。
+上传区只读，显示区读写且不可执行。复用 ib.inc 的 OOB、切表、
+门铃、栅栏、恢复和故障保留逻辑。空闲环尾不足时以 CP_NOP 补齐。
+单次提交失败可能已有部分行更新。隔离后不得复用、释放或改用 CPU
+写入，须由外部复位排空。每批分配连续内存并切表，吞吐量未测。
+当前同步复制未处理垂直同步、撕裂、热插拔和显示电源恢复。
+
+从驱动目录执行 bash tests/first.sh WORK，再执行
+python3 tests/queue.py WORK。模型测试注册表项缺失、注册失败、
+重复注册、拒绝过期代次、丢失独占、1440 像素跨页、末行局部更新、
+环形队列回绕和错误栅栏。静态库不包含模型。未验证实际显示缓存
+一致性、真实 GPU 或 Windows 加载。DWM 硬件合成仍需 WDDM 渲染
+设备、显存管理、调度和用户态驱动。显示专用呈现只复制已有图像。
