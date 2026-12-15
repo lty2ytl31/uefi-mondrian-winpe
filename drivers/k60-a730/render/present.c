@@ -56,6 +56,19 @@ static int query(void)
     else if (status.state==K60_REFUSED) reason=L"未获得独占资源";
     else if (status.state==K60_QUARANTINE) reason=L"GPU 已隔离";
     else reason=L"尚未完成上电与首帧自检";
+    if (status.state==K60_FAILED && status.phase==2 && status.fault==5 &&
+        diag.abi==K60_ABI) {
+        if (diag.window==3 && diag.reg==0x20401) reason=L"GCC 配置总线时钟未使能";
+        else if (diag.window==1 && diag.reg==0x101) reason=L"RSCC 时序控制器忙";
+        else if (!diag.window) switch (diag.reg) {
+            case 0x26417: reason=L"GPUCC 状态位 31 已置位"; break;
+            case 0x1f800: reason=L"CM3 复位值不为 1"; break;
+            case 0x1f980: reason=L"HFI 接口已激活"; break;
+            case 0x1f8d0: reason=L"GX 未处于断电状态"; break;
+        }
+    }
+    if (status.state==K60_FAILED && status.phase==3 && status.fault==6)
+        reason=L"时钟检查通过，DMA 未接通";
     return status.state==K60_INITIALIZED && status.passed_fence==1 && status.accepted==5 &&
         !status.start_status && !status.missing && !status.fault && !status.rail_fault &&
         status.memory_count==7 && status.irq_count==3 && status.prepared==1;
@@ -161,7 +174,7 @@ static void paint(HWND win)
         verified?L"Adreno 730  ·  二维回读通过":L"GDI  ·  未验证硬件绘制");
     label(dc,2*unit,area.bottom+unit*5/2,unit,RGB(231,241,249),
         verified?L"窗口由 GDI 显示":reason);
-    label(dc,2*unit,area.bottom+4*unit,unit*3/4,RGB(157,185,207),detail);
+    label(dc,2*unit,area.bottom+4*unit,unit/2,RGB(157,185,207),detail);
     BitBlt(screen,0,0,r.right,r.bottom,dc,0,0,SRCCOPY);
     SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);
     EndPaint(win,&ps);
