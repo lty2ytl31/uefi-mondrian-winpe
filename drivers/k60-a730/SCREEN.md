@@ -180,3 +180,13 @@ K60Panel.sys 已修复构建与运行时边界问题：链接参数补齐 `/tsaw
 路径，避免 CPU 与未停止的 GPU DMA 并发改写帧缓冲。执行
 `python3 tests/panel_queue.py WORK` 可在单一 Unicorn ARM64 地址空间中
 联合验证 K60Panel.sys 与模拟 GPU（含同次恢复回退与延迟排空重试）。
+
+### 第三阶段：K60Panel 离线驱动包、测试签名与冲突审计
+
+新增 `kmd/K60Panel.inf`（`Class=Display`、`FeatureScore=F9`、`ACPI\K60P1440`、
+服务名 `K60Panel`、`ErrorControl=0`，无 KMDF 依赖）、`kmd/package_panel.sh`
+与 `tests/check_panel_package.py`。打包脚本复用现有测试证书（拒绝静默生成新密钥），
+生成 UTF-16LE BOM INF、签名版 `K60Panel.sys`、PKCS#7 目录 `K60Panel.cat`
+与 `K60Test.cer`，并在电脑端自动校验 PE 头（`TSAWARE=False`、校验和与签名目录）、
+23/23 WinPE 28000 内核导入、`osslsigncode` 验签、CTL 成员哈希以及全仓库 INF
+服务名/设备 ID 零冲突。所有验证均在电脑端离线完成，未刷机、未修改原版 PE 和 UEFI。
