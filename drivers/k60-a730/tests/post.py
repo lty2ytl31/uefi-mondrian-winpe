@@ -78,4 +78,6 @@ fail=True
 assert call('Present',post,p,c)!=0 and len(events)==4
 fail=False
 assert call('Present',post,p,c)!=0 and len(events)==4
+assert call("Present",post,p,0)!=0
+assert call("Release",post,rect)!=0 and len(events)==4
 print('PASS modeled POST acquire/release, rotations, dirty pixels, 3 batches, alias, failure and blocked retry')

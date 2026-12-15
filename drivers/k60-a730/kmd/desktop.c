@@ -58,7 +58,7 @@ NTSTATUS A730DesktopPresent(const A730_SCANOUT *s,
 // display with this adapter. Never derive the address from a PCD alone.
 NTSTATUS A730PostAcquire(A730_POST *a,const DXGKRNL_INTERFACE *dx)
 {
-    if (!a || a->screen.pixels || !dx || !dx->DxgkCbAcquirePostDisplayOwnership ||
+    if (!a || a->quarantined || a->screen.pixels || !dx || !dx->DxgkCbAcquirePostDisplayOwnership ||
         !dx->DxgkCbMapMemory || !dx->DxgkCbUnmapMemory)
         return STATUS_INVALID_PARAMETER;
     DXGK_DISPLAY_INFORMATION v = {0};
@@ -85,7 +85,7 @@ NTSTATUS A730PostAcquire(A730_POST *a,const DXGKRNL_INTERFACE *dx)
 // Quiesce present and detach all GPU mappings before release.
 NTSTATUS A730PostRelease(A730_POST *a,DXGK_DISPLAY_INFORMATION *out)
 {
-    if (!a || !out || !a->screen.pixels || !a->unmap) return STATUS_INVALID_PARAMETER;
+    if (!a || a->quarantined || !out || !a->screen.pixels || !a->unmap) return STATUS_INVALID_PARAMETER;
     NTSTATUS st=a->unmap(a->handle,(PVOID)a->screen.pixels);
     if (st==STATUS_SUCCESS) {
         *out=a->info;
@@ -109,7 +109,7 @@ static RECT physical(RECT r,UINT32 rot,LONG w,LONG h)
 // Fixed-size batches keep stack usage independent of panel height.
 NTSTATUS A730PostPresent(A730_POST *a,const DXGKARG_PRESENT_DISPLAYONLY *p,A730_COPY *c)
 {
-    if (!a || !a->screen.pixels) return STATUS_DEVICE_NOT_READY;
+    if (!a || a->quarantined || !a->screen.pixels) return STATUS_DEVICE_NOT_READY;
     A730_SCANOUT s=a->screen;
     if (!c) return A730DesktopPresent(&s,p);
     UINT64 limit=1ULL<<32;
@@ -146,6 +146,9 @@ NTSTATUS A730PostPresent(A730_POST *a,const DXGKARG_PRESENT_DISPLAYONLY *p,A730_
     }
     if (n) st=c->submit(c->cookie,words,n);
 fault:
-    if (st!=STATUS_SUCCESS) c->poisoned=TRUE;
+    if (st!=STATUS_SUCCESS) {
+        a->quarantined=TRUE;
+        c->poisoned=TRUE;
+    }
     return st;
 }

@@ -36,6 +36,7 @@ typedef struct {
     DXGK_DISPLAY_INFORMATION info;
     HANDLE handle;
     DXGKCB_UNMAP_MEMORY unmap;
+    BOOLEAN quarantined;
 } A730_POST;
 
 // Private resident BO mappings. Submit must enforce the domain, wait for
