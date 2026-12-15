@@ -20,7 +20,7 @@ import sys
 here, build = map(Path,sys.argv[1:])
 sys.path.insert(0,str(here.parent/'portable'))
 from pack import emit
-names = ['K60A730.inf','K60A730.cat','K60A730.sys','K60Test.cer']
+names = ['K60A730.inf','K60A730.cat','K60A730.sys','K60Board.sys','K60Test.cer']
 emit({n:(build.parent/'package'/n).read_bytes() for n in names},build)
 PY
 cd "$bin"

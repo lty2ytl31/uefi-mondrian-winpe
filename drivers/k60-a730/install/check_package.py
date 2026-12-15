@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Audit both signed CTL members. osslsigncode cannot open INF as an input."""
+"""Audit all signed CTL members. osslsigncode cannot open INF as an input."""
 from hashlib import sha256
 from pathlib import Path
 import subprocess
@@ -15,6 +15,7 @@ directory = j/'package'
 cert = (directory/'K60Test.cer').read_bytes()
 cat = directory/'K60A730.cat'
 image = directory/'K60A730.sys'
+board = directory/'K60Board.sys'
 inf = (directory/'K60A730.inf').read_bytes()
 assert inf.startswith(b'\xff\xfe')
 rows = inf.decode('utf-16').splitlines()
@@ -24,10 +25,10 @@ for field in ['KmdfLibraryVersion=1.15','Class=System','StartType=3',
               'CatalogFile=K60A730.cat',r'ServiceBinary=%13%\K60A730.sys']:
     assert field in rows
 assert set(directory.iterdir()) == {directory/n for n in
-    ('K60A730.sys','K60A730.inf','K60A730.cat','K60Test.cer')}
+    ('K60A730.sys','K60Board.sys','K60A730.inf','K60A730.cat','K60Test.cer')}
 pem = subprocess.check_output(['openssl','x509','-inform','DER','-in',directory/'K60Test.cer'])
 assert pem == (j/'keys/test.pem').read_bytes()
-for args in (['-in',image],['-in',cat],['-catalog',cat,'-in',image]):
+for args in (['-in',image],['-in',board],['-catalog',cat,'-in',board],['-in',cat],['-catalog',cat,'-in',image]):
     subprocess.run(['osslsigncode','verify','-CAfile',j/'keys/test.pem',*args],
                    check=True,stdout=subprocess.DEVNULL)
 signed = cms.ContentInfo.load(cat.read_bytes(),strict=True)['content']
@@ -55,5 +56,6 @@ for entry in core.SequenceOf.load(ctl[4].dump(),spec=core.Sequence):
     assert kind == (b'\x80\0' if name.endswith('.sys') else b'\x82\0')
     assert entry[0].native == digest
     members[name] = digest
-assert members == {'k60a730.inf':sha256(inf).digest(),'k60a730.sys':authenticode(image.read_bytes())}
-print('Local test signatures and both SHA-256 CTL members verified. Windows trust not evaluated.')
+assert members == {'k60a730.inf':sha256(inf).digest(),'k60a730.sys':authenticode(image.read_bytes()),
+                   'k60board.sys':authenticode(board.read_bytes())}
+print('Local test signatures and all three SHA-256 CTL members verified. Windows trust not evaluated.')
