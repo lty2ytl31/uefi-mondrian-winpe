@@ -2,7 +2,7 @@
 
 本配置在八核 DDR16、WinPE USB、UEFI UFS、单卷 userdata、
 A730 资源和触摸配置基础上增加 `-D MONDRIAN_K9GP=1`。
-产物在 Build/mondrianOwnerPkg。旧配置保持独立。授权路径需要配套的 0.1.0.3 触摸驱动。
+产物在 Build/mondrianScmPkg。旧配置保持独立。授权路径需要配套的 0.1.0.3 触摸驱动。
 
 ## 授权边界
 
@@ -33,13 +33,18 @@ drivers/k60-touch/power.c 第 24–35 行和 GPU kmd/first/rails.c
 
 ## 在线所有权检查
 
+本分支要求私有协议第 2 版。详见[固件及 LineageOS 证据](K60-SCM-REVIEW.md)。
+
 HOB 之后还必须有唯一的 gMondrianGpuOwnerProtocolGuid 提供者。
 这是项目内部 ABI。当前没有找到 K60 原厂对应的可信实现，固件未安装
 模拟提供者。接口定义在 MondrianGpuLease.h。可信 DXE 及其下层须保证：
 
 - GpuAcquire 原子消费当次冷启动票据，取得 PAS13 及 SCM 排他权，
-  保证面板持续供电，冻结总线、保持复位、停止两个 TBU，并允许
-  非安全侧访问五个映射页。拒绝后不得使用其他所有者的资源。
+  保证面板持续供电，阻止新提交，完成 GMU 休眠，保留 CX 和总线时钟。
+  初始 GBIF 与 TBU 没有停止请求或遗留回执。允许访问五个映射页。
+- UEFI 在取得独占后按客户端、AXI 的顺序请求停止，分别验证回执。
+  GpuFreeze 在仲裁停止保持期间接管复位并停止两路 TBU。只有此后
+  才能由 BDS 采集新快照。拒绝后不得使用其他所有者的资源。
 - GpuSeal 需要独立确认互连完成并返回驱动所需的冷状态。跨越
   ExitBootServices 的保证由常驻层维持。UEFI 的协议函数只在 BDS 调用。
 - GpuQuarantine 只针对该请求。必须幂等，拒绝其他票据，遇到未完成

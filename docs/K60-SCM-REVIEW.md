@@ -1,0 +1,65 @@
+# K60 原厂固件与 LineageOS 的 PAS13 交接调查
+
+## 结论
+
+尚未在可核对的源代码和公开 ABI 中找到跨 ExitBootServices 持续保留
+PAS13、仲裁所有安全调用者并为系统互连提供最终完成证明的服务。
+当前镜像没有此授权源。即使 Windows 能直接调用 SCM，也不意味着已独占。
+禁止用可用性查询、初始空闲位、静态票据或测试回执代替板级承诺。
+
+## 样本与证据范围
+
+本地 Xiaomi Firmware Updater 国行 mondrian OS2.0.210.0.VMNCNXM。
+SHA256 为 f007163c9454b3ffd4a8c7df99762658ba47cb6c2719159fd44ee46516d83d5c。
+尚未核对当前手机的实际 TZ 和 HYP 版本。脚本只读 ZIP 内容。
+运行 `python3 scripts/audit-k60-scm.py ARCHIVE --extractor /path/to/uefiextract`。
+固件卷位于 uefi.img 偏移 4096，长度 2752512，头部校验通过。
+UEFIExtract NE alpha 71 提示缺少 Volume Top File。静态清单只覆盖
+已提取的 PE，不能借此排除其他固件卷、TE 映像或未公开的安全世界服务。
+
+- tz.img 和 hyp.img 构建串均为 TZ.XF.5.18-40341-8。HYP 中可见
+  PIL 加载、内存区、状态、认证和解锁诊断。字符串无法证明调用权限。
+- 原厂 FV 共识别 95 个 ARM64 PE、10 个运行时驱动。ScmDxeLA、
+  PILDxe 和 PILProxyDxe 的 PE Subsystem 均为 11。SCM 包含退出
+  启动服务的处理程序字样。没有依据把其协议指针保留给 Windows。
+  uefipil.cfg 的有效子系统编号为 1、4、12、14、18、20 和 21。
+  此列表只描述该 UEFI 加载配置，不能据此否定 Windows 的 PAS13 能力。
+- RscRtDxe 和 SCHandlerRtDxe 的文件 GUID 分别与 Mu_Basecore
+  MdeModulePkg/Universal 下 ReportStatusCodeRouter/RuntimeDxe 和
+  StatusCodeHandler/RuntimeDxe 的 INF 匹配，二者属于状态码处理。
+- Silicon/Qualcomm/QcomPkg/Include/Protocol/scm_sip_interface.h
+  第 575–594 行描述启动里程碑，第 826–845 行的解锁操作会停止外设，
+  第 898–925、3759–3780 行的内存区查询只给出允许加载的范围。
+  本次未调用上述改变状态的操作，未尝试未知 SMC 编号。
+
+## LineageOS 交叉验证
+
+依据 [mondrian 依赖](https://github.com/LineageOS/android_device_xiaomi_mondrian/blob/0bb28ea96d3adb7ff72064cc1428ad1520799ada/lineage.dependencies)
+和 [SM8450 公共依赖](https://github.com/LineageOS/android_device_xiaomi_sm8450-common/blob/c215955d0213156c5ad8c0efa15a9bbe73824a6a/lineage.dependencies)
+定位 lineage-23.2 的 Xiaomi 内核及设备树。
+
+- [Cape GPU](https://github.com/LineageOS/android_kernel_xiaomi_sm8450-devicetrees/blob/096f783227ec4c3c4d195fb7e8a3d2a1ddee0854/qcom/cape-gpu.dtsi#L5-L68)
+  标注 Adreno730v3、0x07030002、gen7-4-0。相同版本的
+  cape-reserved-memory.dtsi 第 89–92 行为 ZAP 保留 0x8b91a000
+  起始的 8192 字节。msm-arm-smmu-waipio.dtsi 第 68–81 行给出双 TBU。
+- [KGSL ZAP](https://github.com/LineageOS/android_kernel_xiaomi_sm8450/blob/490755fcc6ccddb2fe73e66d3d76af0eda226372/drivers/gpu/msm/kgsl_util.c#L85-L180)
+  使用 PAS 13。加载 MDT 后认证，卸载时执行 shutdown_retry。
+  同一内核 drivers/firmware/qcom_scm-smc.c 第 26、182–184 行的
+  mutex 只覆盖内核内部调用。qcom_scm.c 第 2247–2260 行的
+  wait_safe_toggle 控制 SMMU 勘误开关，不返回未完成事务数。
+- [Gen7 正常关闭](https://github.com/LineageOS/android_kernel_xiaomi_sm8450/blob/490755fcc6ccddb2fe73e66d3d76af0eda226372/drivers/gpu/msm/adreno_gen7_gmu.c#L2567-L2625)
+  在 GMU 休眠之后停止客户端和 AXI。gen7_reg.h 第 981–986 行
+  给出字偏移和掩码。BDS 使用 0x03D0F114/118，每步独立检查，
+  保持仲裁停止直到平台接管。此顺序只适用于有可信所有者的正常交接，
+  未更改 Windows 0.4.0.9 的故障恢复流程。
+- [V500 快照](https://github.com/LineageOS/android_kernel_xiaomi_sm8450/blob/490755fcc6ccddb2fe73e66d3d76af0eda226372/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c#L645-L686)
+  是局部诊断。即使两张位图均为零，下游写入的完成仍需常驻层确认。
+
+## 测试边界
+
+按 K60-K9GP.md 运行。新覆盖旧协议、提前停止、遗留 ACK、客户端和
+AXI 各自超时、全一读数、重叠回执、复位阶段拒绝、仲裁丢失和撤销失败。
+模拟器验证失败时不发布 K9GP 并请求隔离。成功路径的常驻层与 SMC
+仍由电脑模型提供，不能把它们写入出厂镜像。下一项依赖是可审查的
+安全侧接口或平台文档，需明确票据生命周期、其他调用者隔离、互连
+写入完成语义和复位后的撤销条件。
