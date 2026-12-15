@@ -6,7 +6,7 @@ import re
 from unicorn import UC_HOOK_CODE
 from unicorn.arm64_const import UC_ARM64_REG_PC as PC
 from test_platform import Bus,Combined,P,M,A,X,SEQ,j,img,code,STOP,SP,LR,Z,META
-from test_power import Power
+from test_driver import TABLE as OEM7
 
 N=P+0x3000
 F=P+0x5000
@@ -50,7 +50,7 @@ class Native(Bus):
             u.mem_write(pc,bytes.fromhex('c0035fd6'))
         for lib in img.DIRECTORY_ENTRY_IMPORT:
             for f in lib.imports:stub(f.address,f.name.decode())
-        for i in (143,202):stub(F+i*8,i)
+        for i in (143,202,131,141,304,305):stub(F+i*8,i)
         u.hook_add(UC_HOOK_CODE,self.os,begin=STUB,end=STUB+0x1000)
         # Trap the real instruction at its PC, before CPU execution.
         text=next(s for s in img.sections if s.Name.startswith(b'.text'))
@@ -149,7 +149,91 @@ class Native(Bus):
             self.set(BOOT,0)
         return super().run(name,*args)
 
+B=P+0xa000
+Q=P+0xb000
+G=P+0xc000
+class Plug(Native):
+    def __init__(self,mode):
+        self.mode=mode
+        self.created=0
+        self.maps=set()
+        self.lease=bytearray(64)
+        self.lease[:9]=pack('<IIB',0x5047394b,64,1)
+        self.lease[36:]=pack('<7I',0x07030002,511,SEQ,Z,8192,2,2)
+        self.lease[9]=(-sum(self.lease))&255
+        super().__init__()
+        self.count=10 if mode=='old' else 12
+        for i,(pa,size) in enumerate([(CORE,0x40000),(CORE+0x40000,65536),(RSCC,65536),
+             (CORE+0x61000,2048),(GMU,0x37000),(MMU,0x40000),(0xb290000,65536),
+             (TBU[0],4096),(TBU[1],4096)][:self.count-3]):
+            if mode=='overlap' and pa==TBU[1]:pa=TBU[0]
+            self.u.mem_write(Q+i*32,pack('<BBHQI',3,1,0,pa,size))
+        for i,gsi in enumerate((332,336,337)):
+            pos=Q+(self.count-3+i)*32
+            self.u.mem_write(pos,pack('<BBHII',2,1,0,0,gsi))
+            self.u.mem_write(pos+512,pack('<BBHII',2,1,0,0,72 if mode=='dup' else gsi-260))
+        self.u.mem_write(G,pack('<HH',72,2))
+
+    def os(self,u,pc,sz,ctx):
+        name=self.stubs[pc]
+        a,b,c,d,e=[u.reg_read(X+i) for i in range(5)]
+        ret=0
+        if name==202 and b==123:ret=B
+        elif name==131:ret=0xc00000bb
+        elif name==304:ret=self.count
+        elif name==305:
+            ret=Q+32*c+512*int(b==1 and c>=self.count-3)
+        elif name==141:
+            assert b==123 and self.created<3
+            u.mem_write(e,pack('<Q',11+self.created))
+            self.created+=1
+        elif name=='ExEnumerateSystemFirmwareTables':
+            data=b'OEM7'+(b'' if self.mode=='missing' else b'K9GP')
+            u.mem_write(b,data);self.set(d,len(data))
+        elif name=='ExGetSystemFirmwareTable':
+            data=OEM7 if b==0x374d454f else bytes(self.lease)
+            assert d==len(data)
+            u.mem_write(c,data);self.set(e,len(data))
+        elif name=='ExAllocatePool2':ret=P+0xe000
+        elif name=='ExFreePoolWithTag':pass
+        elif name=='MmMapIoSpaceEx':
+            assert a not in self.maps
+            self.maps.add(a);ret=a
+        elif name=='MmUnmapIoSpace':self.maps.remove(a)
+        elif name=='MmGetPhysicalAddress':ret=a
+        else:return super().os(u,pc,sz,ctx)
+        u.reg_write(X,ret)
+
+    def check(self):
+        rc=self.call('BoardPrepare',123,2,1)
+        if self.mode in ('overlap','dup','missing'):
+            assert rc and not self.maps and not self.created,(self.mode,rc)
+            return
+        assert not rc,(self.mode,rc)
+        rc=self.call('FullQuery',123,0,G,0)
+        if self.mode=='old':
+            assert rc==0xc00000bb and not self.created
+        else:
+            assert not rc and self.created==3
+            for i in range(3):assert not self.call('irq_enable',11+i,123)
+            assert not self.call('BoardAcquireFull',B,G,192)
+            assert self.word(G)==0x07030002
+            for cmd,info,pa,n in [(1,130,META,0),(2,3,Z,4096),(5,1,0,0)]:
+                if cmd!=2:
+                    phys=Z if cmd==5 else META
+                    self.u.mem_write(M,pack('<3Q',phys,phys,8192 if cmd==5 else 4096))
+                    assert not self.call('pas_publish',B,M,2236 if cmd==5 else 4096)
+                self.u.mem_write(A,pack('<3Q',13,pa,n))
+                assert not self.call('pas_scm',B,0x42000200+cmd,info,A,A+32,A+40)
+            self.set(GX,0)
+            self.set(BOOT,0)
+            assert not self.call('BoardRecover',B) and self.call('BoardStopped',B)==1
+            self.call('BoardReleaseLease',B)
+        assert not self.call('BoardRelease',123,1) and not self.maps
+
 def exercise():
+    for mode in ('old','missing','overlap','dup','native'):Plug(mode).check()
+    print('PASS signed lower filter PnP, legacy fallback, native lease, PAS and release')
     b=Native()
     t=bytearray(64)
     t[:9]=pack('<IIB',0x5047394b,64,1)

@@ -75,6 +75,10 @@ class Device:
         legacy = mode == 'installed'
         data = (b/'checks/acpi'/('WinPeGpu.map' if legacy else 'GpuResources.map')).read_bytes()
         n,irq = unpack('<II',data[:8])
+        if mode in ('native','native-short','native-alias'):
+            data+=pack('<4Q',0x3de9000,4096,0x3de9000 if mode=='native-alias' else 0x3ded000,
+                       2048 if mode=='native-short' else 4096)
+            n+=2
         self.count = n + irq
         for i,(start,size) in enumerate(iter_unpack('<QQ',data[8:])):
             if mode == 'bad-base' and start == 0x3d00000:
@@ -120,7 +124,7 @@ class Device:
         elif name == 77:
             assert b == 123 and not d
         elif name == 131:
-            assert mode=='candidate' and b==123 and e==72 and f==2 and not g
+            assert mode in ('candidate','native') and b==123 and e==72 and f==2 and not g
             ret = 0xc00000bb
         elif name == 152:
             assert pack('<Q',symbols['K60Request']) in u.mem_read(c,96)
@@ -189,7 +193,7 @@ class Device:
             return
         assert not rc
         rc = self.call('K60Prepare',123,0 if mode=='no-raw' else 2,1)
-        if mode in ('pool1','pool2','bad-image','bad-base','bad-irq'):
+        if mode in ('pool1','pool2','bad-image','bad-base','bad-irq','native-short'):
             expected = {'pool1':0xc000009a,'pool2':0xc000009a,'bad-image':0xc0000428}
             assert rc == expected.get(mode,0xc0000182),hex(rc)
         else:
@@ -203,7 +207,7 @@ class Device:
             resources = (0x5f8,3,1) if mode == 'installed' else (0,7,3)
             assert fields[:8] == (0x07300003,0x07030002,*resources,0x1730158,0x40000007,208896), fields
             assert (fields[8]==0) == (fields[9]==1) == (mode not in ('installed','duplicate','bad-table'))
-            assert fields[10] == {'candidate':3,'duplicate':2,'bad-table':2}.get(mode,1), fields
+            assert fields[10] == {'candidate':3,'native':3,'duplicate':2,'bad-table':2}.get(mode,1), fields
             assert fields[11] and not any(fields[12:]) and len(self.alloc)==1
             if mode in ('installed','candidate'):
                 print(mode,'missing',hex(fields[2]),'staged',fields[7],'HFI plan',fields[9])
@@ -218,7 +222,7 @@ class Device:
         self.call('K60Request',10,11,80,0,IOCTL)
         assert self.reply == (0xc00000a3,0)
 
-cases = ('installed','candidate','wrong','pool1','pool2','bad-image','bad-base','bad-irq',
+cases = ('native','native-short','native-alias','installed','candidate','wrong','pool1','pool2','bad-image','bad-base','bad-irq',
          'duplicate','bad-table','no-raw','wrong-gsi','overbroad','shared')
 if __name__ == '__main__':
     for case in cases:
