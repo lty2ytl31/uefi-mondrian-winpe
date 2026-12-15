@@ -20,7 +20,7 @@ class Board(Power):
     active=False
     fault=''
     def __init__(self):
-        super().__init__('ok')
+        super().__init__('v7')
         m=self.gpu
         for key,args in [('DriverEntry',(1,2)),('K60Add',(1,2)),('K60Prepare',(123,2,1)),
                          ('K60D0Entry',(123,0))]:

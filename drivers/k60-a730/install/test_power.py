@@ -18,7 +18,7 @@ A, B, IRQ = RSC+0x14e0, RSC+0x1780, RSC+0xd04
 GUID = UUID('c10b384e-82ef-4019-9180-79d573361023').bytes_le
 MAPS = [(CORE,0x40000),(CORE+0x68000,0x37000),(CORE+0x50000,0x10000),
         (PDC,0x10000),(MMU,0x40000)]
-GOOD = {'ok','ao-real','v3','floor','drain','reset','removal','irq-only'}
+GOOD = {'v7','ok','ao-real','v3','floor','drain','reset','removal','irq-only'}
 BEFORE = {'revision','denied','revoked','bad-rsc','no-pas','bad-reserved','model',
           'map','oom','alias','slots','invalid-seq','bad-gcc','changed-oem7'}
 RAILS = {'bad-address':2,'cap':2,'pll':3,'alpha':3,'version':4,'capacity':4,
@@ -36,7 +36,7 @@ BUSY_REG = {
 CONTROL={'probe-irq':0x002f0406,'probe-off':0x403,'probe-bypass':0x2,
          'probe-noreport':0x404,'probe-exid':0x40a,'probe-global':0x406}
 PROBES={**dict.fromkeys(CONTROL,3),'probe-irq':9,'probe':9,'probe-id':1,'probe-bank':2,'probe-gmu':3,'probe-route':6,'probe-fault':7}
-CORE_FAIL = {'real-irq':6,**dict.fromkeys(PROBES,6),**dict.fromkeys(BUSY_REG,5),'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
+CORE_FAIL = {'v7-gfsr':8,'v7-cb':8,'v7-drift':8,'v7-id':6,'real-irq':6,**dict.fromkeys(PROBES,6),**dict.fromkeys(BUSY_REG,5),'clock':4,'gx-off':10,'auth':13,'no-hold':10,'cm3':8,
              'smmu-fault':8,'no-fence':10,'no-write':15,'bad-ack':12,'foreign':6,
              'prior-wdog':8,'cm3-irq':8,'ahb-irq':8,'gx-drop':8,'link-drop':8,
              'fence-irq':8,'late-wdog':8,'pll-drop':8,'ahb-drop':8,
@@ -59,6 +59,9 @@ class Power(Device):
         m.u, m.calls = self.u, self.calls
         m.peripherals(case.removeprefix('probe-') if case!='probe-route' else 'foreign')
         if case in CONTROL: m.set(MMU,CONTROL[case])
+        if case.startswith('v7'):
+            m.set(MMU,0x002b0406)
+            m.set(MMU+0x20,0x4c017e18 ^ int(case=='v7-id'))
         if case=='real-irq': m.set(MMU,0x002f0406)
         if case=='probe-global': m.set(MMU+0x48,1)
         if case=='probe-id': m.set(MMU+0x24,0xffffffff)
@@ -300,6 +303,16 @@ class Power(Device):
         wire=bytes(self.u.mem_read(OUTPUT,80))
         status=unpack('<20I',wire)
         state,code,step,rail,writes,phase,fault,accepted,engine,fence=status[10:]
+        if mode in ('v7-gfsr','v7-cb','v7-drift'):
+            self.call('K60Request',10,11,48,0,IOCTL+16)
+            row=unpack('<12I',self.u.mem_read(OUTPUT,48))
+            off,value={'v7-gfsr':(0x48,1),'v7-cb':(0x20058,2),'v7-drift':(0,0x002b0402)}[mode]
+            assert row[2:5]==(4,0x10000000|off,value),row
+            assert not self.scm and not m.doorbells and not fence
+        if mode=='v7-id': assert not m.smmu
+        if mode=='v7':
+            assert m.word(MMU)==0x002b0406 and m.smmu
+            for bank in (0,1): assert m.word(MMU+0x20000+bank*4096)&0x41==1
         if mode.startswith('ao-') or mode.startswith('probe'):
             assert self.ao_reads
         if mode in BUSY_REG or mode in PROBES:

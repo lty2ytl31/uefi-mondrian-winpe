@@ -26,6 +26,8 @@ struct k60_smmu {
     ArmSmmu4KStreamResult stream;
     ArmSmmu4KProgramResult program;
     unsigned attempted, active, stage;
+    unsigned irq_owned, pinned_irq, poisoned;
+    uint32_t fault_reg, fault_value;
     ArmSmmu4KStatus last;
 };
 // All backing allocations are contiguous and exclusive. 'slots' comes from

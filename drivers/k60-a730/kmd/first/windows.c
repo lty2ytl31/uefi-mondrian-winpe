@@ -156,6 +156,8 @@ static int attach(void *cookie, const struct a730_memory *mem)
     struct a730_windows *w = cookie;
     if (!powered(w) || mem != &w->mem) return 0;
     w->mmu.io = (ArmSmmu4KIo){w,0x40000,read_s,read64_s,write_s,write64_s,barrier_s,1};
+    // Only a full KMDF owner guarantees IRQ exclusion and reset/drain.
+    w->mmu.irq_owned = w->parent.live != NULL;
     return k60_smmu_begin(&w->mmu,&w->lease);
 }
 static int check(void *cookie)

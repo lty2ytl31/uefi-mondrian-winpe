@@ -93,6 +93,35 @@ static int tables(struct k60_smmu *s, struct k60_domain *d, const struct a730_le
     return s->last == ArmSmmu4KSuccess;
 }
 
+// Preserve the first failure until the owner has drained and reset both
+// masters. Never acknowledge a fault on behalf of another SMMU client.
+static int poison(struct k60_smmu *s, uint32_t at, uint32_t value)
+{
+    if (!s->poisoned) {
+        s->fault_reg=at;
+        s->fault_value=value;
+        s->poisoned=1;
+    }
+    s->active=0;
+    return 0;
+}
+
+static int guard_faults(struct k60_smmu *s)
+{
+    ArmSmmu4KIo *io=&s->io;
+    const uint32_t offsets[]={0,0x20,0x48,s->dom[0].at+0x58,s->dom[1].at+0x58};
+    if (s->poisoned) return 0;
+    for (unsigned i=s->pinned_irq?0:2;i<5;i++) {
+        uint32_t v;
+        if (io->read32(io->cookie,offsets[i],&v))
+            return poison(s,offsets[i],UINT32_MAX);
+        if (i==0 ? v!=0x002b0406 : i==1 ? v!=0x4c017e18 :
+            i==2 ? v!=0 : (v&0xc00001fe)!=0)
+            return poison(s,offsets[i],v);
+    }
+    return 1;
+}
+
 static int preflight(struct k60_smmu *s, const struct a730_lease *l, int diagnostic)
 {
     if (!s || s->attempted || !k60_validate_lease(l)) return 0;
@@ -120,7 +149,15 @@ static int preflight(struct k60_smmu *s, const struct a730_lease *l, int diagnos
     }
     // ArmSmmu4KStreams.c:13-25. For observation only, match the
     // firmware GFIE setting. The library rechecks it for each domain.
-    // Keep the actual attach path strictly polled and never change sCR0.
+    // Global reporting belongs to firmware. Both private banks stay polled.
+    if (!diagnostic && s->irq_owned) {
+        if (io->read32(c,0,&v)) return 0;
+        if (v&4u) {
+            if (v!=0x002b0406 || id0!=0x4c017e18) return 0;
+            s->pinned_irq=1;
+            io->polled_faults=0;
+        }
+    }
     ArmSmmu4KIo scan=*io;
     if (diagnostic) {
         s->stage=3;
@@ -163,12 +200,13 @@ int k60_smmu_begin(struct k60_smmu *s, const struct a730_lease *l)
     uint32_t v;
     for (unsigned i = 0; i < 2; i++) {
         struct k60_domain *d = &s->dom[i];
-        if (io->read32(c,d->at,&v) || (v&1)) return 0;
+        if (!guard_faults(s) || io->read32(c,d->at,&v) || (v&1)) return 0;
         // Only GPU CB0 uses the V500 ACTLR setting. No global configuration writes.
         if (i == GPU_DOMAIN && (io->write32(c,d->at+4,0x32b) || io->barrier(c) ||
             io->read32(c,d->at+4,&v) || v != 0x32b)) return 0;
         s->last = ArmSmmu4KProgramDisabledContext(io,d->bank,&d->ctx,4096,&s->program);
         if (s->last) return 0;
+        if (!guard_faults(s)) return 0;
         s->last = ArmSmmu4KAttachStreams(io,&d->routes,d->ids,d->count,d->bank,&d->ctx,&s->stream);
         if (s->last) return 0;
     }
@@ -178,19 +216,19 @@ int k60_smmu_begin(struct k60_smmu *s, const struct a730_lease *l)
 
 int k60_smmu_observe(struct k60_smmu *s, int audit)
 {
-    if (!s || !s->active) return 0;
+    if (!s || !s->active || !guard_faults(s)) return 0;
     for (unsigned i = 0; i < 2; i++) {
         struct k60_domain *d = i==GPU_DOMAIN && s->job ? s->job : &s->dom[i];
         s->last = audit ?
             ArmSmmu4KObserveStreams(&s->io,&d->routes,&d->ctx,&s->stream) :
             ArmSmmu4KObserveOwnedStreams(&s->io,&d->routes,&d->ctx,&s->stream);
-        if (s->last) return 0;
+        if (s->last) return poison(s,0x800+i,s->last);
         if (audit) {
             s->last = ArmSmmu4KObserveAuditedContext(&s->io,d->bank,&d->ctx,&d->audit,&s->walk);
-            if (s->last) return 0;
+            if (s->last) return poison(s,d->at,s->last);
         }
     }
-    return 1;
+    return guard_faults(s);
 }
 
 // Keep the GMU and bootstrap mappings intact. A private translation root
@@ -234,7 +272,8 @@ int k60_context_swap(struct k60_smmu *s,struct k60_domain *from,struct k60_domai
     ArmSmmu4KIo *io=&s->io;
     if (io->barrier(io->cookie) || io->write64(io->cookie,to->at+0x20,image.ttbr0) ||
         io->barrier(io->cookie) ||
-        ArmSmmu4KSynchronizeOwnedContext(io,to->bank,&to->ctx,4096,&s->program)) return 0;
+        ArmSmmu4KSynchronizeOwnedContext(io,to->bank,&to->ctx,4096,&s->program))
+        return poison(s,to->at+0x20,UINT32_MAX);
     s->job=to==boot?NULL:to;
     return k60_smmu_observe(s,1);
 }

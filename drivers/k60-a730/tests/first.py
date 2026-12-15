@@ -253,6 +253,9 @@ class Model(Arm64):
         self.set(CORE+4*0x1f992,1)
         if self.case == 'cm3-irq':
             self.set(CORE+4*0x1f992,0x8001)
+        if self.case=='v7-gfsr': self.set(MMU+0x48,1)
+        if self.case=='v7-cb': self.set(MMU+0x20058,2)
+        if self.case=='v7-drift': self.set(MMU,0x002b0402)
         if self.case == 'smmu-fault':
             self.set(MMU+0x21058,2)
         if self.case == 'detach':

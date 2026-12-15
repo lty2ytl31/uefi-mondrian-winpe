@@ -189,6 +189,11 @@ NTSTATUS K60StartBoard(WDFDEVICE dev,struct k60_session **slot,struct k60_status
             diag->retain=w->attempt.retain;
             diag->rail_step=w->power.step;
             diag->rail_fault=w->power.fault;
+            if (w->mmu.poisoned) {
+                diag->window=4;
+                diag->reg=0x10000000u | w->mmu.fault_reg;
+                diag->observed=w->mmu.fault_value;
+            }
             if (diag->window==4 && w->mmu.stage>=3) {
                 diag->scr0=w->mmu.stream.scr0;
                 diag->id0=w->mmu.stream.id0;
