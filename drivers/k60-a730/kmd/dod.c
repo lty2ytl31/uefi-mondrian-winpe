@@ -88,8 +88,8 @@ static NTSTATUS relations(IN_CONST_PVOID h,PDXGK_CHILD_DESCRIPTOR d,ULONG n)
     d->ChildUid=a->target;
     d->AcpiUid=a->post.info.AcpiId;
     d->ChildCapabilities.HpdAwareness=HpdAwarenessAlwaysConnected;
-    d->ChildCapabilities.VideoOutput.InterfaceTechnology=D3DKMDT_VOT_INTERNAL;
-    d->ChildCapabilities.VideoOutput.MonitorOrientationAwareness=D3DKMDT_MOA_NONE;
+    d->ChildCapabilities.Type.VideoOutput.InterfaceTechnology=D3DKMDT_VOT_INTERNAL;
+    d->ChildCapabilities.Type.VideoOutput.MonitorOrientationAwareness=D3DKMDT_MOA_NONE;
     return leave(a,0);
 }
 static NTSTATUS childStatus(IN_CONST_PVOID h,PDXGK_CHILD_STATUS s,BOOLEAN passive)
