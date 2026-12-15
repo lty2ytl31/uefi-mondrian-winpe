@@ -17,6 +17,7 @@
   WinPeGpuResources.asl| | | |gMondrianPkgTokenSpaceGuid.PcdA730Resources
   WinPeUfs.asl| | | |gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
   UserdataUfs.asl| | | |gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat
+  WinPeTouchLease.asl| | | |gMondrianPkgTokenSpaceGuid.PcdGpuLease
   WinPeTouch.asl| | | |gMondrianPkgTokenSpaceGuid.PcdMondrianTouch
 
 [Packages]

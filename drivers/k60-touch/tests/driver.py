@@ -69,7 +69,7 @@ class Model:
         self.set(RSC+0x14e0+self.delta+8,1)
         self.set(RSC+0x1780+self.delta+8,int(case!='busy'))
         if case=='irq': self.set(RSC+0xd00,8)
-        if case=='live': self.up=True
+        if case in ('live','leased'): self.up=True
 
     def set(self,a,v):
         self.u.mem_write(a,pack('<I',v))
@@ -105,7 +105,7 @@ class Model:
         elif k==202: v=CTX
         elif k==265: self.result=c&0xffffffff,d
         elif k==270: u.mem_write(d,pack('<Q',OUT))
-        elif k==304: v=3
+        elif k==304: v=2 if self.case in ('leased','unpowered','unbound') else 3
         elif k==305: v=RES+32*c
         elif k=='RtlCompareMemory': v=c if u.mem_read(a,c)==u.mem_read(b,c) else 0
         elif k=='MmMapIoSpaceEx':
@@ -117,6 +117,7 @@ class Model:
         elif k=='ExEnumerateSystemFirmwareTables':
             assert a==0x41435049
             names=b'FACP' if self.case=='absent' else b'OEM8'*(2 if self.case=='duplicate' else 1)
+            if self.case in ('leased','unpowered','ambiguous'): names+=b'K9GP'
             u.mem_write(b,names);self.set(d,len(names))
         elif k=='ExGetSystemFirmwareTable':
             assert self.case not in ('absent','duplicate')
@@ -211,13 +212,14 @@ class Model:
         if self.call('TouchPrepare',123,2,1):
             assert self.case in ('map','mismatch','shared') and not self.mapped;return
         assert not self.call('TouchEnter',123,0)
+        if self.case in ('leased','unpowered'): assert RSC not in self.mapped and not self.votes
         f=self.poll(b'')
         assert f[0]==0x99160001
-        if self.case in ('absent','invalid','checksum','duplicate'):
+        if self.case in ('absent','invalid','checksum','duplicate','ambiguous','unbound'):
             assert not self.mapped and not self.votes and not self.sent
             assert f[1]==2 and f[3]==0 and f[5]==0
-        elif self.case in ('ok','v3','live'):
-            assert f[1]==8 and self.sent==[144,145] and bool(self.votes)==(self.case!='live')
+        elif self.case in ('ok','v3','live','leased'):
+            assert f[1]==8 and self.sent==[144,145] and bool(self.votes)==(self.case not in ('live','leased'))
             for n in range(1,11):
                 pts=[(i,i*1599,i*3555) for i in range(n)]
                 f=self.poll(report(pts))
@@ -240,7 +242,7 @@ class Model:
         assert not self.call('TouchRelease',123,1) and not self.mapped
         for i in range(6): assert self.get(GPIO+i*4096)==(12 if not i and self.case=='mux' else 0)
 
-cases='id mismatch shared map mux absent invalid checksum duplicate busy irq stale foreign bad-list alias cmd live ok v3'
+cases='id mismatch shared map mux absent invalid checksum duplicate busy irq stale foreign bad-list alias cmd live ok v3 leased unpowered unbound ambiguous'
 for case in cases.split():
     Model(case).check()
     print('PASS',case,flush=True)

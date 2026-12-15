@@ -139,7 +139,7 @@ def affinity(tables, ranges):
     print('SRAT matches all usable map intervals, MADT and ITS. PPTT has one package and eight cores.')
 
 
-def touch_aml(tables):
+def touch_aml(tables, switch=None):
     commands = [fr'evaluate \_SB.TSC0.{key}' for key in ('_HID','_UID','_STA','_CCA','_CRS')]
     with tempfile.TemporaryDirectory() as folder:
         paths = []
@@ -147,16 +147,20 @@ def touch_aml(tables):
             path = Path(folder) / (key.decode()+'.aml')
             path.write_bytes(tables[key])
             paths.append(path)
+        if switch:
+            paths.append(Path(folder)/"switch.aml")
+            paths[-1].write_bytes(switch)
         log = subprocess.check_output(['acpiexec', '-b', ';'.join(commands), *paths],
                                       stderr=subprocess.STDOUT, text=True)
     check('failed' not in log.lower() and 'ACPI Error' not in log, log)
     check(log.count('= "K60T9916"') == 1 and
           [int(s,16) for s in re.findall(r'\[Integer\] = ([0-9A-F]+)',log)] == [0,15,0], log)
     expected = [(0x0f110000,0x6000),(0x0f147000,0x1000),(0x17a20000,0x2000)]
+    if switch: expected.pop()
     crs = b''.join(struct.pack('<BHBII',0x86,9,1,*row) for row in expected)+b'\x79\x00'
     raw = re.findall(r'^\s*[0-9A-F]{4}: ([0-9A-F ]+)', log.split('[Buffer] Length ')[-1], re.M)
     check(bytes.fromhex(''.join(raw)) == crs, 'GT9916 resources')
-    print('AML K60T9916, TLMM 16-21 and 71 plus DRV2 verified with GPU and private UFS.')
+    print("GT9916 pins only, no RSC" if switch else 'AML K60T9916, TLMM 16-21 and 71 plus DRV2 verified with GPU and private UFS.')
 
 
 def ufs_aml(tables):

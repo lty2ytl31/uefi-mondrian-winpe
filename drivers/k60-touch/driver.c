@@ -113,13 +113,15 @@ static void wait_tcs(void *ctx)
     (void)ctx;
     KeStallExecutionProcessor(5);
 }
-static ULONG rail_address(void)
+static ULONG rail_address(ULONG windows)
 {
-    ULONG ids[256],bytes=0,count=0;
+    ULONG ids[256],bytes=0,count=0,leases=0;
     UCHAR table[48];
     if (!NT_SUCCESS(ExEnumerateSystemFirmwareTables(0x41435049,ids,sizeof(ids),&bytes)) ||
         bytes>sizeof(ids) || (bytes&3)) return 0;
     for (unsigned i=0;i<bytes/4;i++) if (ids[i]==0x384d454f) count++;
+    for (unsigned i=0;i<bytes/4;i++) if (ids[i]==0x5047394b) leases++;
+    if (leases!=(windows==2 ? 1u : 0u)) return 0;
     if (count!=1 || !NT_SUCCESS(ExGetSystemFirmwareTable(0x41435049,0x384d454f,
                                      table,sizeof(table),&bytes))) return 0;
     return gt_rail(table,bytes);
@@ -136,9 +138,10 @@ NTSTATUS TouchPrepare(WDFDEVICE dev,WDFCMRESLIST raw,WDFCMRESLIST translated)
 {
     PANEL *p=Panel(dev);
     ULONG seen=0;
-    if (!raw || !translated || p->win[0] || WdfCmResourceListGetCount(raw)!=3 ||
-        WdfCmResourceListGetCount(translated)!=3) return STATUS_DEVICE_CONFIGURATION_ERROR;
-    for (ULONG i=0;i<3;i++) {
+    ULONG windows=raw ? WdfCmResourceListGetCount(raw) : 0;
+    if ((windows!=2 && windows!=3) || !translated || p->win[0] ||
+        WdfCmResourceListGetCount(translated)!=windows) return STATUS_DEVICE_CONFIGURATION_ERROR;
+    for (ULONG i=0;i<windows;i++) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR r=WdfCmResourceListGetDescriptor(raw,i);
         PCM_PARTIAL_RESOURCE_DESCRIPTOR t=WdfCmResourceListGetDescriptor(translated,i);
         if (!r || !t || r->Type!=CmResourceTypeMemory || t->Type!=r->Type ||
@@ -150,13 +153,13 @@ NTSTATUS TouchPrepare(WDFDEVICE dev,WDFCMRESLIST raw,WDFCMRESLIST translated)
         for (ULONG j=0;j<3;j++) if (t->u.Memory.Start.QuadPart==bases[j] &&
             t->u.Memory.Length==sizes[j]) seen|=1u<<j;
     }
-    if (seen!=7) return STATUS_DEVICE_CONFIGURATION_ERROR;
+    if (seen!=(windows==2 ? 3u : 7u)) return STATUS_DEVICE_CONFIGURATION_ERROR;
     // An SSDT alone cannot attest that the target MMIO actually exists.
     // Without the K60 command DB handoff even a GPIO read can abort the CPU.
     // Keep the status interface alive and do not map or probe any aperture.
-    p->rail=rail_address();
+    p->rail=rail_address(windows);
     if (!p->rail) return STATUS_SUCCESS;
-    for (unsigned i=0;i<3;i++) {
+    for (unsigned i=0;i<windows;i++) {
         PHYSICAL_ADDRESS a;
         a.QuadPart=bases[i];
         p->win[i]=MmMapIoSpaceEx(a,sizes[i],PAGE_READWRITE|PAGE_NOCACHE);
@@ -185,7 +188,7 @@ NTSTATUS TouchEnter(WDFDEVICE dev,WDF_POWER_DEVICE_STATE previous)
 {
     (void)previous;
     PANEL *p=Panel(dev);
-    if (p->saved || (p->rail && !p->win[2])) return STATUS_INVALID_DEVICE_STATE;
+    if (p->saved) return STATUS_INVALID_DEVICE_STATE;
     p->bus=(struct gt_bus){p,transfer,sleep_ms};
     p->reset_count=p->bad=p->poll=0;
     p->last=0;
@@ -198,6 +201,7 @@ NTSTATUS TouchEnter(WDFDEVICE dev,WDF_POWER_DEVICE_STATE previous)
         p->gt.f.supply=1;
     } else {
         p->gt.f.state=GT_RAIL;
+        if (!p->win[2]) { p->gt.f.supply=3; goto failed; }
         const struct gt_rsc r={p,read_rsc,write_rsc,wait_tcs};
         int v=gt_vote(&r,p->rail);
         if (v<=0) {p->uncertain=v<0; p->gt.f.supply=v<0?4:3; goto failed;}

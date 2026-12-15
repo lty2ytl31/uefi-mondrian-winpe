@@ -401,6 +401,7 @@ def run_tests():
                 assert ticket[36:]==struct.pack("<7I",*words[1:8])
                 assert switch[:4]==b"SSDT" and not sum(switch)%256
                 v["aml"](tables,True,switch)
+                v["touch_aml"](v["read_tables"](v["payload"](args.image)[1],True),switch)
                 (args.save/"synthetic-k9gp.bin").write_bytes(ticket)
                 print("ARM64 BDS lease and rollback verified")
             print("ARM64 BDS/WDK OEM7 identical. Six bad captures rejected with unchanged SRAT.")

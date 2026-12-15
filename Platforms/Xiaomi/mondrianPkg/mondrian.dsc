@@ -335,7 +335,9 @@
   gMondrianPkgTokenSpaceGuid.PcdA730Resources|TRUE
 !endif
 !if $(MONDRIAN_TOUCH) == 1
+!if $(MONDRIAN_K9GP) != 1
   gMondrianPkgTokenSpaceGuid.PcdMondrianTouch|TRUE
+!endif
 !endif
 !else
   gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration|TRUE
