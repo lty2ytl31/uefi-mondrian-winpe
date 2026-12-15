@@ -16,15 +16,19 @@ static int CompareMem(const void *a,const void *b,unsigned n){
 }
 #include <MondrianGpuLease.h>
 #include <MondrianResident.h>
-static unsigned fault, isolated, commit, nested;
+static unsigned fault, isolated, commit, nested, verified;
 static EFI_STATUS model(K60_ACTION a,const MONDRIAN_GPU_LEASE *l,
                         UINT64 epoch,UINT64 fence,K60_RECEIPT *r){
   UINT32 echo=1;
   if(!ResidentTransition(GpuAcquire,13,l,&echo)||echo)nested++;
   if(a==Isolate)isolated++;
   if(a==CommitCold)commit++;
+  if(a==VerifyPinned){
+    if(commit!=1 || verified || isolated)return EFI_ACCESS_DENIED;
+    verified++;
+  }
   *r=(K60_RECEIPT){epoch,l->Ticket,a,a==HoldReset?77:fence,123,
-                   (a==DrainFabric || a==CommitCold)?fence:0};
+                   (a==DrainFabric || a==CommitCold || a==VerifyPinned)?fence:0};
   if(fault==100+(unsigned)a)r->Reservation=0;
   if(fault==110+(unsigned)a)r->Reservation=~(UINT64)0;
   if(fault==120+(unsigned)a)r->Reservation++;
@@ -69,9 +73,11 @@ int test(unsigned mode){
   CHECK(!nested);
   if(mode){
     CHECK(s&&!echo&&isolated==1&&Resident.Stage==GpuQuarantine);
-    CHECK(commit==((mode>=100?mode%10:mode/10)==4));
+    unsigned stage=mode>=100?mode%10:mode/10;
+    CHECK(commit==(stage==4||stage==6));
+    CHECK(verified==(stage==6));
   }else{
-    CHECK(!s&&echo==91&&commit==1&&!isolated);
+    CHECK(!s&&echo==91&&commit==1&&verified==1&&!isolated);
     CHECK(!CALL(GpuQuarantine)&&isolated==1);
   }
   CHECK(CALL(GpuAcquire)&&!echo);

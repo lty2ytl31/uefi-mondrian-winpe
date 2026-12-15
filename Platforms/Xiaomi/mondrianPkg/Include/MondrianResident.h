@@ -3,7 +3,7 @@
 // instance per cold boot. Backend and Expected must be private, immutable
 // firmware data. Never install this adapter without a verified backend.
 typedef enum {
-  PinProducers = 1, HoldReset, DrainFabric, CommitCold, Isolate
+  PinProducers = 1, HoldReset, DrainFabric, CommitCold, Isolate, VerifyPinned
 } K60_ACTION;
 
 typedef struct {
@@ -21,6 +21,9 @@ typedef struct {
 // owners through EBS. HoldReset supplies a fresh fabric fence, Drain
 // waits for downstream completion of that fence while still frozen.
 // Commit transfers the pinned reservation without opening a release gap.
+// VerifyPinned must query live secure ownership after commit, including
+// the same completed fabric fence. Never synthesize it from CommitCold,
+// a PAS state change, an assignment result or cached request fields.
 // Isolate is idempotent even after a partial Pin or completed Commit.
 typedef EFI_STATUS (EFIAPI *K60_BACKEND)(
   K60_ACTION, CONST MONDRIAN_GPU_LEASE *, UINT64, UINT64, K60_RECEIPT *);
@@ -57,7 +60,7 @@ ResidentStep (K60_ACTION Action)
       (Action != PinProducers && Reply.Reservation != Resident.Reservation)) {
     return FALSE;
   }
-  if (Action == DrainFabric || Action == CommitCold) {
+  if (Action == DrainFabric || Action == CommitCold || Action == VerifyPinned) {
     if (!Resident.Fence || Reply.CompletedFence != Resident.Fence) {
       return FALSE;
     }
@@ -109,7 +112,8 @@ ResidentTransition (MONDRIAN_GPU_OPERATION Op, UINT32 Peripheral,
     }
     Resident.Stage = GpuFreeze;
   } else if (Op == GpuSeal && Resident.Stage == GpuFreeze) {
-    if (!ResidentStep (DrainFabric) || !ResidentStep (CommitCold)) {
+    if (!ResidentStep (DrainFabric) || !ResidentStep (CommitCold) ||
+        !ResidentStep (VerifyPinned)) {
       goto Failed;
     }
     Resident.Stage = GpuSeal;

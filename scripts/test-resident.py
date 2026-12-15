@@ -9,6 +9,7 @@ code = Path(sys.argv[1]).read_bytes()
 faults = [10*a+f for a in range(1,5) for f in range(1,8)] + [38, 48]
 faults += [base+a for base in (100,110,130) for a in range(1,5)]
 faults += [122,123,124,143,144]
+faults += list(range(61,69)) + [106,116,126,136,146]
 for mode in [0] + faults:
     cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     cpu.mem_map(0x10000, 0x40000)
