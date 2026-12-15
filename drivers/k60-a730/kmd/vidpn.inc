@@ -88,7 +88,7 @@ static NTSTATUS inspect(PANEL *a,VIEW *v,BOOLEAN final)
         v->width=g->PrimSurfSize.cx;
         v->height=g->PrimSurfSize.cy;
         if (s->Type!=D3DKMDT_RMT_GRAPHICS ||
-            g->PixelFormat!=D3DDDIFMT_A8R8G8B8 || g->PixelValueAccessMode!=D3DKMDT_PVAM_DIRECT ||
+            g->PixelFormat!=a->post.info.ColorFormat || g->PixelValueAccessMode!=D3DKMDT_PVAM_DIRECT ||
             g->ColorBasis!=D3DKMDT_CB_SRGB || g->Stride!=4*v->width ||
             g->VisibleRegionSize.cx!=v->width || g->VisibleRegionSize.cy!=v->height ||
             !(fits(r,v->width,v->height) ||
@@ -114,7 +114,7 @@ static NTSTATUS inspect(PANEL *a,VIEW *v,BOOLEAN final)
     TRY(v->v->pfnReleaseTargetModeSet(v->h,th));
     return st;
 }
-static NTSTATUS sourceSet(VIEW *v,BOOLEAN pin)
+static NTSTATUS sourceSet(PANEL *a,VIEW *v,BOOLEAN pin)
 {
     D3DKMDT_HVIDPNSOURCEMODESET set;
     const DXGK_VIDPNSOURCEMODESET_INTERFACE *i;
@@ -131,7 +131,7 @@ static NTSTATUS sourceSet(VIEW *v,BOOLEAN pin)
         g->PrimSurfSize=g->VisibleRegionSize=(D3DKMDT_2DREGION){n?H:W,n?W:H};
         g->Stride=4*g->PrimSurfSize.cx;
         g->ColorBasis=D3DKMDT_CB_SRGB;
-        g->PixelFormat=D3DDDIFMT_A8R8G8B8;
+        g->PixelFormat=a->post.info.ColorFormat;
         g->PixelValueAccessMode=D3DKMDT_PVAM_DIRECT;
         UINT id=m->Id;
         st=i->pfnAddMode(set,m);
@@ -206,7 +206,7 @@ static NTSTATUS APIENTRY recommend(HANDLE h,IN_CONST_PDXGKARG_RECOMMENDFUNCTIONA
     st=v.t->pfnAddPath(v.topo,q);
     if (st) v.t->pfnReleasePathInfo(v.topo,q);
     else {
-        st=sourceSet(&v,TRUE);
+        st=sourceSet(a,&v,TRUE);
         if (!st) st=targetSet(&v,TRUE);
         if (st) {
             NTSTATUS undo=v.t->pfnRemovePath(v.topo,0,a->target);
@@ -230,7 +230,7 @@ static NTSTATUS APIENTRY enumerate(HANDLE h,IN_CONST_PDXGKARG_ENUMVIDPNCOFUNCMOD
          ((pivot!=D3DKMDT_EPT_VIDPNTARGET && p->EnumPivot.VidPnSourceId) ||
           (pivot!=D3DKMDT_EPT_VIDPNSOURCE && p->EnumPivot.VidPnTargetId!=a->target))))
         return leave(a,STATUS_INVALID_PARAMETER);
-    if (!v.pinnedSource && pivot!=D3DKMDT_EPT_VIDPNSOURCE) st=sourceSet(&v,FALSE);
+    if (!v.pinnedSource && pivot!=D3DKMDT_EPT_VIDPNSOURCE) st=sourceSet(a,&v,FALSE);
     if (!st && !v.pinnedTarget && pivot!=D3DKMDT_EPT_VIDPNTARGET) st=targetSet(&v,FALSE);
     if (!st && ((pivot!=D3DKMDT_EPT_SCALING &&
                  v.path.ContentTransformation.Scaling==D3DKMDT_VPPS_UNPINNED) ||

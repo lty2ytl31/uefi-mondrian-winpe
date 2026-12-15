@@ -72,15 +72,17 @@ NTSTATUS A730PostAcquireChecked(A730_POST *a,const DXGKRNL_INTERFACE *dx,
         (pa&4095) || pa<0xb8000000ULL || pa>=0xbab00000ULL || size>0xbab00000ULL-pa)
         return STATUS_NOT_SUPPORTED;
     if (list) {
-        ULONG matches=0;
+        ULONG matches=0, memory=0;
         for (ULONG i=0;i<list->Count;i++) {
             const CM_PARTIAL_RESOURCE_DESCRIPTOR *r=&list->PartialDescriptors[i];
-            if (r->Type!=CmResourceTypeMemory || (r->Flags & CM_RESOURCE_MEMORY_READ_ONLY))
+            if (r->Type!=CmResourceTypeMemory) continue;
+            ++memory;
+            if (r->Flags & CM_RESOURCE_MEMORY_READ_ONLY)
                 continue;
             UINT64 start=r->u.Memory.Start.QuadPart,len=r->u.Memory.Length;
             if (pa>=start && size<=len && pa-start<=len-size) ++matches;
         }
-        if (matches!=1) return STATUS_CONFLICTING_ADDRESSES;
+        if (memory && matches!=1) return STATUS_CONFLICTING_ADDRESSES;
     }
     PVOID map = NULL;
     st = dx->DxgkCbMapMemory(dx->DeviceHandle,v.PhysicAddress,(ULONG)size,

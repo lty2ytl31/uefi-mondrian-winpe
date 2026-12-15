@@ -4,7 +4,7 @@ from arm64 import Arm64,base,X0
 from unicorn import UC_HOOK_CODE
 from pathlib import Path
 from struct import pack,unpack
-import sys
+import sys,pefile
 
 if not __debug__: raise RuntimeError("assertions required")
 root=Path(sys.argv[1])
@@ -29,6 +29,14 @@ class Panel(Arm64):
         self.length=SIZE
         self.pitch=5760
         self.format=21
+        self.resource=3
+        self.lock=None
+        self.events_set={}
+        pe=pefile.PE(str(root/'K60Panel.sys'))
+        h=pe.OPTIONAL_HEADER
+        assert not h.DllCharacteristics&0x8000 and h.CheckSum==pe.generate_checksum()!=0
+        assert (h.Subsystem,h.MajorSubsystemVersion,h.MinorSubsystemVersion)==(1,10,0)
+        print(f'PASS TSAWARE=False native 10.0 checksum={h.CheckSum:#x}')
         for line in (root/'obj/dod.map').read_text().splitlines():
             cols=line.split()
             if len(cols)>2 and cols[1] in ('DriverEntry','DxgkInitializeDisplayOnlyDriver','A730SetVidPnSourceAddress'):
@@ -60,6 +68,19 @@ class Panel(Arm64):
         self.trace.append(name)
         ret=0
         if name==self.fail:ret=0 if name=='ExAllocatePool2' else ERR
+        elif name=='ExAcquireFastMutex':
+            assert not self.lock
+            self.lock=a
+        elif name=='ExReleaseFastMutex':
+            assert self.lock==a
+            self.lock=None
+        elif name=='KeInitializeEvent':self.events_set[a]=c
+        elif name=='KeClearEvent':
+            assert self.lock
+            self.events_set[a]=0
+        elif name=='KeSetEvent':
+            assert self.lock
+            self.events_set[a]=1
         elif name=='register':
             for i in (1,2,3,4,5,8,9,10,11,13,14,15,17,23,24,25,26,27,28,29,31,32,33,34,35):
                 self.exports[i]=self.read(c+8*i,8)
@@ -74,8 +95,8 @@ class Panel(Arm64):
             self.allocated=False
         elif name=='info':
             assert a==123
-            self.put(b+32,'Q',base+0xe000)
-            self.put(base+0xe000,'IIIHHIBBHQI',1,0,0,1,1,1,3,1,0,FB,self.length)
+            self.put(b+32,'Q',base+0xe000 if self.resource!=-1 else 0)
+            self.put(base+0xe000,'IIIHHIBBHQI',1,0,0,1,1,int(self.resource>0),max(self.resource,0),1,0,FB,self.length)
         elif name=='post':self.put(b,'IIIIQII',1440,3200,self.pitch,self.format,self.pa,7,19)
         elif name=='map':
             assert not self.mapped and b==FB and c==SIZE and not d and not e
@@ -140,6 +161,8 @@ class Panel(Arm64):
         status=self.call(key,*args)&0xffffffff
         self.fail=''
         assert (not status)==ok,(key,hex(status),fail,self.trace)
+        assert not self.lock
+        if key in (13,34,35,'A730SetVidPnSourceAddress'):assert 'ExAcquireFastMutex' not in self.trace
         assert not self.refs,(self.refs,self.trace)
         if fail:assert fail in self.trace,(fail,self.trace)
         self.events+=1
@@ -151,6 +174,10 @@ class Panel(Arm64):
         chk(1,1,A)
         assert self.read(A,8)==OBJ
         args=(OBJ,R,DX,A,A+4)
+        for self.resource in (-1,0,2):
+            chk(2,*args)
+            chk(3,OBJ)
+        self.resource=3
         self.length=SIZE-1
         chk(2,*args,ok=False)
         assert 'map' not in self.trace
@@ -210,6 +237,7 @@ class Panel(Arm64):
             assert self.count==0
         chk(24,OBJ,A)
         chk(24,OBJ,A,ok=False)
+        assert self.read(SM+28)==self.format
         assert self.pins=={'s':SM,'t':TM}
         self.put(A,'QIIQII',V,0,0,0,0,0)
         chk(27,OBJ,A)

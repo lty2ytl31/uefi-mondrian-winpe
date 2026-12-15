@@ -7,7 +7,9 @@
 typedef struct {
     A730_POST post;
     DXGKCB_QUERYVIDPNINTERFACE query;
-    volatile LONG busy;
+    FAST_MUTEX gate;
+    KEVENT available;
+    BOOLEAN occupied;
     BOOLEAN started,visible,active,awake,child;
     UINT target,width,height;
 } PANEL;
@@ -15,12 +17,25 @@ typedef struct {
 static NTSTATUS enter(PANEL *a)
 {
     if (!a) return STATUS_INVALID_PARAMETER;
-    if (InterlockedCompareExchange(&a->busy,1,0)) return STATUS_DEVICE_BUSY;
+    // Never call dxgkrnl or touch pageable source data at APC_LEVEL.
+    ExAcquireFastMutex(&a->gate);
+    while (a->occupied) {
+        ExReleaseFastMutex(&a->gate);
+        NTSTATUS st=KeWaitForSingleObject(&a->available,Executive,KernelMode,FALSE,NULL);
+        if (st) return st;
+        ExAcquireFastMutex(&a->gate);
+    }
+    a->occupied=TRUE;
+    KeClearEvent(&a->available);
+    ExReleaseFastMutex(&a->gate);
     return STATUS_SUCCESS;
 }
 static NTSTATUS leave(PANEL *a,NTSTATUS st)
 {
-    InterlockedExchange(&a->busy,0);
+    ExAcquireFastMutex(&a->gate);
+    a->occupied=FALSE;
+    KeSetEvent(&a->available,IO_NO_INCREMENT,FALSE);
+    ExReleaseFastMutex(&a->gate);
     return st;
 }
 #define LOCK(a) do { NTSTATUS lockStatus=enter(a); if(lockStatus) return lockStatus; } while(0)
@@ -30,6 +45,11 @@ static NTSTATUS add(IN_CONST_PDEVICE_OBJECT dev, OUT_PPVOID out)
 {
     if (!dev || !out) return STATUS_INVALID_PARAMETER;
     *out=ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(PANEL),TAG);
+    if (*out) {
+        PANEL *a=*out;
+        ExInitializeFastMutex(&a->gate);
+        KeInitializeEvent(&a->available,SynchronizationEvent,TRUE);
+    }
     return *out?STATUS_SUCCESS:STATUS_INSUFFICIENT_RESOURCES;
 }
 static NTSTATUS start(IN_CONST_PVOID h, IN_PDXGK_START_INFO info,
@@ -46,9 +66,9 @@ static NTSTATUS start(IN_CONST_PVOID h, IN_PDXGK_START_INFO info,
     NTSTATUS st=dx->DxgkCbGetDeviceInformation(dx->DeviceHandle,&dev);
     if (st) return leave(a,st);
     const CM_RESOURCE_LIST *list=dev.TranslatedResourceList;
-    if (!list || list->Count!=1 || !list->List[0].PartialResourceList.Count)
+    if (list && list->Count>1)
         return leave(a,STATUS_DEVICE_CONFIGURATION_ERROR);
-    st=A730PostAcquireChecked(&a->post,dx,&list->List[0].PartialResourceList);
+    st=A730PostAcquireChecked(&a->post,dx,list && list->Count?&list->List[0].PartialResourceList:NULL);
     if (st) return leave(a,st);
     a->query=dx->DxgkCbQueryVidPnInterface;
     a->target=a->post.info.TargetId;
@@ -82,6 +102,7 @@ static NTSTATUS removeDevice(IN_CONST_PVOID h)
     PANEL *a=h;
     LOCK(a);
     if (a->started || a->post.screen.pixels) return leave(a,STATUS_DEVICE_BUSY);
+    leave(a,0);
     ExFreePoolWithTag(a,TAG);
     return STATUS_SUCCESS;
 }
