@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = Win11WifiAcpi
+  FILE_GUID                      = A98FE85F-C825-4069-B22B-55EE718F6A17
+  MODULE_TYPE                    = USER_DEFINED
+  VERSION_STRING                 = 1.0
+
+[Sources]
+  Win11Wifi.asl
+
+[Packages]
+  MdePkg/MdePkg.dec

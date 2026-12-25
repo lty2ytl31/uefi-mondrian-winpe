@@ -1,0 +1,19 @@
+driver table count, (role,length,offset) 32 [('MHI', 2, 0), ('CE', 9, 2), ('DP', 21, 11)]
+driver table count, (role,length,offset) 16 [('MHI', 2, 0), ('CE', 9, 2), ('DP', 5, 11)]
+driver table count, (role,length,offset) 8 [('MHI', 2, 0), ('CE', 1, 2), ('DP', 5, 3)]
+driver table count, (role,length,offset) 1 [('MHI', 1, 0), ('CE', 1, 0), ('DP', 1, 0)]
+no interrupt    D0 c0000001 create calls  0  MSI request [8]  status 00000000  unexpected=0
+INTx            D0 c0000001 create calls  0  MSI request [8]  status 00000000  unexpected=1
+MSI 1           D0 c0000001 create calls  0  MSI request [8]  status 00000000  unexpected=1
+MSI 2           D0 c0000001 create calls  0  MSI request [8]  status 00000000  unexpected=1
+MSI 4           D0 c0000001 create calls  0  MSI request [8]  status 00000000  unexpected=1
+MSI 7           D0 c0000001 create calls  0  MSI request [8]  status 00000000  unexpected=1
+MSI 8           D0 00000000 create calls  8  MSI request []   status 00000000  unexpected=0
+MSI 12          D0 skipped  create calls  0  MSI request []   status c0000182  unexpected=0
+MSI 16          D0 00000000 create calls 16  MSI request []   status 00000000  unexpected=0
+MSI 32          D0 skipped  create calls  0  MSI request []   status c0000182  unexpected=0
+MSI-X 8         D0 c0000001 create calls  0  MSI request [8]  status 00000000  unexpected=8
+MSI-X 16        D0 c0000001 create calls  0  MSI request [8]  status 00000000  unexpected=16
+WDF failure     D0 skipped  create calls  1  MSI request []   status c000009a  unexpected=0
+no MEM          D0 skipped  create calls  8  MSI request []   status c0000182  unexpected=0
+two MEM         D0 skipped  create calls  0  MSI request []   status c0000182  unexpected=0

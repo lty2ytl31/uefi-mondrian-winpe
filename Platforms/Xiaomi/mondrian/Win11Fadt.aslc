@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Hardware-reduced ARM64. No legacy reset GAS and no unimplemented S0ix.
+// The ACPI table protocol supplies the DSDT address and final checksum.
+#include <IndustryStandard/Acpi.h>
+#include <Library/PcdLib.h>
+
+EFI_ACPI_6_5_FIXED_ACPI_DESCRIPTION_TABLE Fadt = {
+  .Header = {
+    .Signature = EFI_ACPI_6_5_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE,
+    .Length = sizeof (Fadt),
+    .Revision = EFI_ACPI_6_5_FIXED_ACPI_DESCRIPTION_TABLE_REVISION,
+    // Validate even the pre-relocation template. Rechecked by verify-winpe-hw.
+    .Checksum = 0xd8,
+    .OemId = { 'Q', 'C', 'O', 'M', ' ', ' ' },
+    .OemTableId = FixedPcdGet64 (PcdAcpiDefaultOemTableId),
+    .OemRevision = FixedPcdGet32 (PcdAcpiDefaultOemRevision),
+    .CreatorId = FixedPcdGet32 (PcdAcpiDefaultCreatorId),
+    .CreatorRevision = FixedPcdGet32 (PcdAcpiDefaultCreatorRevision),
+  },
+  .PreferredPmProfile = 8,
+  .Flags = EFI_ACPI_6_5_HW_REDUCED_ACPI,
+  .ArmBootArch = EFI_ACPI_6_5_ARM_PSCI_COMPLIANT,
+  .MinorVersion = EFI_ACPI_6_5_FIXED_ACPI_DESCRIPTION_TABLE_MINOR_REVISION
+};
+VOID *ReferenceAcpiTable = &Fadt;

@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+[Defines]
+  INF_VERSION = 0x00010005
+  BASE_NAME = MondrianWifiDxe
+  FILE_GUID = F9864BB7-6562-4E03-A01D-B8138AB39737
+  MODULE_TYPE = DXE_DRIVER
+  ENTRY_POINT = WifiEntry
+[Sources]
+  Wifi.c
+  Phase2.h
+  Capabilities.h
+  Identity.h
+  ItsSnapshot.h
+  Inventory.h
+  Power.h
+  Qmp.h
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DxeServicesLib
+  HobLib
+  MemoryAllocationLib
+  PrintLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+[Protocols]
+  gEfiCpuArchProtocolGuid
+  gEfiAcpiTableProtocolGuid
+[Depex]
+  gEfiAcpiTableProtocolGuid AND gEfiCpuArchProtocolGuid

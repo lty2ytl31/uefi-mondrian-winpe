@@ -1,0 +1,40 @@
+pending queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [] cached 0x160000 status 0x0
+ cleanup calls 1 framework []
+pendingfail queries ['0x130000'] callback(ctx,bus) [] derefs 0 calculate [] cached 0x0 status 0xc0000001
+ cleanup calls 0 framework []
+custom queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [] cached 0x160000 status 0x0
+ cleanup calls 1 framework []
+pci queries ['0x130000', '0x140000'] callback(ctx,bus) [(1376384, 1)] derefs 2 calculate [] cached 0x160000 status 0x0
+ cleanup calls 1 framework []
+queryfail queries ['0x130000'] callback(ctx,bus) [] derefs 0 calculate [] cached 0x0 status 0xc0000001
+ cleanup calls 0 framework []
+missing queries ['0x130000'] callback(ctx,bus) [] derefs 1 calculate [] cached 0x0 status 0xc0000001
+ cleanup calls 0 framework []
+null queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [] cached 0x0 status 0xc0000001
+ cleanup calls 0 framework []
+pci-null queries ['0x130000', '0x140000'] callback(ctx,bus) [(1376384, 1)] derefs 2 calculate [] cached 0x0 status 0xc0000001
+ cleanup calls 0 framework []
+sg queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [8392704] cached 0x160000 status 0x0
+ cleanup calls 1 framework []
+sgfail queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [8392704] cached 0x160000 status 0xc0000001
+ cleanup calls 1 framework []
+outer queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [8392704] cached 0x160000 status 0x0
+ cleanup calls 1 framework ['alignment', 'lookaside']
+outer-sgfail queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [8392704] cached 0x160000 status 0xc0000001
+ cleanup calls 1 framework []
+ WDF descriptor 2 version 3 width 32 length 8388608
+profile2 queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [8392704] cached 0x160000 status 0x0
+ WDF slot385 after bus dereference direction 1 adapter 0x160000
+ WDF slot385 after bus dereference direction 0 adapter 0x160000
+ cleanup calls 1 framework ['alignment', 'lookaside']
+ WDF descriptor 4 version 3 width 36 length 8388608
+profile4 queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [8392704] cached 0x160000 status 0x0
+ WDF slot385 after bus dereference direction 1 adapter 0x160000
+ WDF slot385 after bus dereference direction 0 adapter 0x160000
+ cleanup calls 1 framework ['alignment', 'lookaside']
+ WDF descriptor 2 version 3 width 32 length 8388608
+profile2-sgfail queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [8392704] cached 0x0 status 0xc0000001
+ cleanup calls 1 framework []
+ WDF descriptor 4 version 3 width 36 length 8388608
+profile4-sgfail queries ['0x130000'] callback(ctx,bus) [(1376256, 0)] derefs 1 calculate [8392704] cached 0x0 status 0xc0000001
+ cleanup calls 1 framework []

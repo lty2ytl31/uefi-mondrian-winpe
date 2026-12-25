@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = MondrianWinPeUsbDxe
+  FILE_GUID                      = 0726D0F7-CE28-4773-8B66-E8348B1FA281
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = MondrianWinPeUsbEntry
+
+[Sources]
+  AdspBoot.c
+  AdspBoot.h
+  AdspFirmware.c
+  ModemRead.h
+  AdspPower.c
+  AdspUcsi.c
+  MondrianWinPeUsbDxe.c
+  QcomGlink/QcomGlink.c
+  QcomGlink/QcomGlink.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  # Both MdeModulePkg and EmbeddedPkg provide PlatformBootManager.h.
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  QcomPkg/QcomPkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+  mondrianPkg/mondrian.dec
+
+[LibraryClasses]
+  ArmSmcLib
+  ArmSmmuDetachLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  DmaLib
+  DxeServicesLib
+  FileHandleLib
+  IoLib
+  K60SpmiLib
+  MemoryAllocationLib
+  MemoryMapHelperLib
+  MondrianAdspSmemLib
+  NonDiscoverableDeviceRegistrationLib
+  PrintLib
+  TimerLib
+  UefiBootManagerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Guids]
+  gEfiEventReadyToBootGuid
+  gMondrianWinPeUsbAcpiFileGuid
+  gSiliciumMondrianUfsControllerGuid
+
+[Protocols]
+  gEfiExtScsiPassThruProtocolGuid
+  gEdkiiPlatformBootManagerProtocolGuid
+  gEfiAcpiTableProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiPartitionInfoProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gMondrianUsbHostProtocolGuid
+
+[Depex]
+  gEfiAcpiTableProtocolGuid
+[FeaturePcd]
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat

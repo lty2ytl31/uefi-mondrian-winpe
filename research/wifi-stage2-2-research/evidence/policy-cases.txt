@@ -1,0 +1,25 @@
+service-opt-in None None [1] ext/ver/hal 0 0 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported DmaRemappingCompatible
+opt-in-no-controller None None [1] ext/ver/hal 0 0 0 saved 2 capcalls 1 bit0 0 read RemappingFlags RemappingSupported DmaRemappingCompatible
+device-opt-out 0 1 [1] ext/ver/hal 0 0 1 saved 1 capcalls 0 bit0 0 read RemappingFlags RemappingSupported
+device-opt-in 1 None [0] ext/ver/hal 0 0 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported
+internal-conditional 1 1 [1] ext/ver/hal 0 0 1 saved 0 capcalls 0 bit0 0 read RemappingFlags RemappingSupported
+external-conditional 1 1 [0] ext/ver/hal 1 0 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported
+verifier-conditional 1 1 [0] ext/ver/hal 0 1 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported
+other-flag-bit 1 2 [0] ext/ver/hal 0 0 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported
+invalid-support 2 0 [1] ext/ver/hal 0 0 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported DmaRemappingCompatible
+flags-only None 1 [1] ext/ver/hal 0 0 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported DmaRemappingCompatible
+unconfigured None None [None] ext/ver/hal 0 0 1 saved 0 capcalls 0 bit0 0 read RemappingFlags RemappingSupported DmaRemappingCompatible
+bad-service None None [4] ext/ver/hal 0 0 1 saved 0 capcalls 0 bit0 0 read RemappingFlags RemappingSupported DmaRemappingCompatible
+service-zero None None [0] ext/ver/hal 0 0 1 saved 1 capcalls 0 bit0 0 read RemappingFlags RemappingSupported DmaRemappingCompatible
+service-three None None [3] ext/ver/hal 0 0 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported DmaRemappingCompatible
+service-two-internal None None [2] ext/ver/hal 0 0 1 saved 0 capcalls 0 bit0 0 read RemappingFlags RemappingSupported DmaRemappingCompatible
+service-two-external None None [2] ext/ver/hal 1 0 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported DmaRemappingCompatible
+service-two-verifier None None [2] ext/ver/hal 0 1 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported DmaRemappingCompatible
+second-driver-veto None None [1, 0] ext/ver/hal 0 0 1 saved 1 capcalls 0 bit0 0 read RemappingFlags RemappingSupported DmaRemappingCompatible DmaRemappingCompatible
+second-driver-conditional None None [1, 2] ext/ver/hal 0 0 1 saved 0 capcalls 0 bit0 0 read RemappingFlags RemappingSupported DmaRemappingCompatible DmaRemappingCompatible
+other-unspecified None None [1, None] ext/ver/hal 0 0 1 saved 2 capcalls 1 bit0 1 read RemappingFlags RemappingSupported DmaRemappingCompatible DmaRemappingCompatible
+preclassified-deny 1 None [1] ext/ver/hal 0 0 1 saved 1 capcalls 0 bit0 0 read
+preclassified-opt 0 None [0] ext/ver/hal 0 0 1 saved 2 capcalls 1 bit0 1 read
+preclassified-dev 0 None [0] ext/ver/hal 0 0 1 saved 2 capcalls 1 bit0 1 read
+absent-extension 1 0 [1] ext/ver/hal 0 0 1 saved None capcalls 0 bit0 0 read
+PASS 24

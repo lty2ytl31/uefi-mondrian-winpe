@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = Win11PciAcpi
+  FILE_GUID                      = 07C6C248-C825-4069-B22B-55EE718F6A17
+  MODULE_TYPE                    = USER_DEFINED
+  VERSION_STRING                 = 1.0
+
+[Sources]
+  Win11Pci.asl
+
+[Packages]
+  MdePkg/MdePkg.dec

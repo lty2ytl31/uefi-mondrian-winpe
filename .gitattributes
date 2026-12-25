@@ -1,0 +1,6 @@
+# Preserve exact bytes for the Mu overlay, reference hashes and unified diffs.
+* -text
+*.patch diff
+*.md diff
+*.asl diff
+*.aslc diff

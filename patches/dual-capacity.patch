@@ -1,0 +1,300 @@
+--- a/Silicon/Silicium/SiliciumPkg/Include/Library/K60UfsLayout.h
++++ b/Silicon/Silicium/SiliciumPkg/Include/Library/K60UfsLayout.h
+@@ -20,7 +20,9 @@
+ #define K60_V2_NTFS        (K60_ESP_END + K60_MSR_BLOCKS)
+ #define K60_V2_COUNT       (128u * 262144u)
+ #define K60_V2_BLOCKS      (K60_V2_NTFS + K60_V2_COUNT + 256u)
+-#if K60_WINDOW + K60_V2_BLOCKS > K60_LAST + 1
++#define K60_LARGE_COUNT    (461u * 262144u)
++#define K60_LARGE_BLOCKS   (K60_V2_NTFS + K60_LARGE_COUNT + 256u)
++#if K60_WINDOW + K60_LARGE_BLOCKS > K60_LAST + 1
+ #error K60 v2 disk exceeds userdata
+ #endif
+ #define K60_PROBE_BYTES    (10u * K60_BLOCK)
+@@ -82,14 +84,30 @@
+   return 1;
+ }
+ 
++// Internal selectors only. Both system layouts use the K60UFS02 seal.
++enum { K60_DATA = 1, K60_SYSTEM128 = 2, K60_SYSTEM461 = 3 };
++static inline k60_u32 k60_blocks(unsigned profile)
++{
++  switch (profile) {
++  case K60_DATA: return K60_DISK_BLOCKS;
++  case K60_SYSTEM128: return K60_V2_BLOCKS;
++  case K60_SYSTEM461: return K60_LARGE_BLOCKS;
++  default: return 0;
++  }
++}
++static inline int k60_system_last(k60_u64 last)
++{
++  return last == K60_V2_BLOCKS-1 || last == K60_LARGE_BLOCKS-1;
++}
++
+ static inline int k60_map(unsigned version, k60_u64 start, k60_u32 count,
+                           int write, k60_u32 *physical)
+ {
+   if (version == 1) return k60_translate(start,count,write,physical);
+-  if (version != 2 || !physical || !count || start >= K60_V2_BLOCKS ||
+-      count > K60_V2_BLOCKS-start) return 0;
++  k60_u32 disk = k60_blocks(version);
++  if (!physical || !count || start >= disk || count > disk-start) return 0;
+   if (write && !((start >= 256 && start+count <= K60_ESP_END) ||
+-                 (start >= K60_V2_NTFS && start+count <= K60_V2_NTFS+K60_V2_COUNT))) return 0;
++                 (start >= K60_V2_NTFS && start+count <= disk-256u))) return 0;
+   *physical = K60_WINDOW + (k60_u32)start;
+   return 1;
+ }
+@@ -133,7 +151,7 @@
+ // Validate both copies byte-for-byte. No address read from the disk controls
+ // a raw read or changes the allowed write window.
+ static inline int k60_gpt(void *ctx, k60_reader read_blocks, k60_byte *tmp,
+-                          int inner)
++                          int inner, k60_u32 system_blocks)
+ {
+   static const k60_byte android[16] = {
+     0xe6,0xe7,0x81,0x1b,0x0d,0xf5,0x9b,0x41,0xa7,0x39,0x2a,0xee,0xf8,0xda,0x33,0x35
+@@ -153,7 +171,7 @@
+   };
+   int boot = inner == 2, system = inner == 3;
+   k60_u32 base = boot ? K60_USER : inner ? K60_WINDOW : 0;
+-  k60_u32 end = (system ? K60_V2_BLOCKS : boot ? K60_BOOT_BLOCKS : inner ? K60_DISK_BLOCKS : K60_LU_BLOCKS)-1;
++  k60_u32 end = (system ? system_blocks : boot ? K60_BOOT_BLOCKS : inner ? K60_DISK_BLOCKS : K60_LU_BLOCKS)-1;
+   k60_u32 last = inner ? end - 5 : K60_LAST;
+   k60_u32 blocks = inner ? 4 : 2;
+   k60_byte *other = tmp + K60_BLOCK;
+@@ -191,7 +209,7 @@
+           !k60_equal(e,i == 0 ? esp : i == 1 ? msr : msdata,16) ||
+           !k60_equal(e+16,i == 0 ? k60_esp_guid : i == 1 ? msr_id : k60_ntfs_guid,16) ||
+           lo != (i == 0 ? 256u : i == 1 ? K60_ESP_END : K60_V2_NTFS) ||
+-          hi+1 != (i == 0 ? K60_ESP_END : i == 1 ? K60_V2_NTFS : K60_V2_NTFS+K60_V2_COUNT) ||
++          hi+1 != (i == 0 ? K60_ESP_END : i == 1 ? K60_V2_NTFS : system_blocks-256u) ||
+           (!i && !k60_equal(e+56,boot_name,sizeof(boot_name)))) return 0;
+       match++;
+     } else if (boot) {
+@@ -227,12 +245,20 @@
+   *version = 0;
+   if (!read_blocks || !t || blocks != K60_LU_BLOCKS || size != K60_BLOCK)
+     return K60_BAD_CAPACITY;
+-  if (!k60_gpt(ctx,read_blocks,t,0)) return K60_BAD_OUTER;
++  if (!k60_gpt(ctx,read_blocks,t,0,0)) return K60_BAD_OUTER;
+   if (!read_blocks(ctx,K60_WINDOW-1,1,t)) return K60_BAD_SEAL;
+   int v2 = k60_equal(t,(const k60_byte *)"K60UFS02",8);
+-  k60_u32 disk = v2 ? K60_V2_BLOCKS : K60_DISK_BLOCKS;
++  unsigned profile = K60_DATA;
++  if (v2) {
++    switch (k60_le32(t+24)) {
++    case K60_V2_COUNT: profile = K60_SYSTEM128; break;
++    case K60_LARGE_COUNT: profile = K60_SYSTEM461; break;
++    default: return K60_BAD_SEAL;
++    }
++  }
++  k60_u32 disk = k60_blocks(profile);
+   k60_u32 ntfs = v2 ? K60_V2_NTFS : K60_NTFS;
+-  k60_u32 count = v2 ? K60_V2_COUNT : K60_NTFS_BLOCKS;
++  k60_u32 count = v2 ? disk-K60_V2_NTFS-256u : K60_NTFS_BLOCKS;
+   if ((!v2 && !k60_equal(t,(const k60_byte *)"K60UFS01",8)) ||
+       k60_le32(t+8) != K60_USER || k60_le32(t+12) != K60_WINDOW ||
+       k60_le32(t+16) != disk || k60_le32(t+20) != ntfs ||
+@@ -242,18 +268,18 @@
+   if (!read_blocks(ctx,K60_WINDOW,1,t) || t[446] != 0 || t[450] != 0xee ||
+       k60_le32(t+454) != 1 || k60_le32(t+458) != disk - 1 ||
+       !k60_zero(t+462,48) || t[510] != 0x55 || t[511] != 0xaa) return K60_BAD_MBR;
+-  if (!k60_gpt(ctx,read_blocks,t,v2 ? 3 : 1)) return K60_BAD_INNER;
++  if (!k60_gpt(ctx,read_blocks,t,v2 ? 3 : 1,disk)) return K60_BAD_INNER;
+   if (!read_blocks(ctx,K60_WINDOW+ntfs,1,t) ||
+       !k60_equal(t+3,(const k60_byte *)"NTFS    ",8) ||
+       t[11] != 0 || t[12] != 16 || t[13] != 1 ||
+       k60_le64(t+40) != count-1 ||
+       t[510] != 0x55 || t[511] != 0xaa) return K60_BAD_NTFS;
+-  if ((!v2 && !k60_gpt(ctx,read_blocks,t,2)) ||
++  if ((!v2 && !k60_gpt(ctx,read_blocks,t,2,0)) ||
+       !read_blocks(ctx,(v2 ? K60_WINDOW : K60_USER)+256,1,t) || t[11] || t[12] != 16 ||
+       k60_le32(t+32) != K60_BOOT_BLOCKS-512 ||
+       !k60_equal(t+82,(const k60_byte *)"FAT32   ",8) ||
+       t[510] != 0x55 || t[511] != 0xaa) return K60_BAD_BOOT;
+-  *version = v2 ? 2 : 1;
++  *version = profile;
+   return K60_VALID;
+ }
+ 
+--- a/Mu_Basecore/MdePkg/Include/Library/K60PrivateRead.h
++++ b/Mu_Basecore/MdePkg/Include/Library/K60PrivateRead.h
+@@ -12,7 +12,7 @@
+ }
+ STATIC inline BOOLEAN K60PayloadAllowed (UINT32 Lba, UINT32 Count) {
+   return Count && Count<=256 && Lba>=3115520 &&
+-         (UINT64)Lba+Count<=3115520ULL+81920+256+81920+4096+33554432;
++         (UINT64)Lba+Count<=3115520ULL+81920+256+81920+4096+120848384;
+ }
+ #ifndef K60_HCI_FILTER
+ STATIC EFI_GUID mK60ReadGuid = {0xdfd67deb,0x419f,0x4ed4,{0xb4,0xed,0x55,0x20,0xe8,0x42,0xa7,0x24}};
+--- a/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
++++ b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/BootManager.c
+@@ -225,7 +225,7 @@
+     if (EFI_ERROR (gBS->HandleProtocol (Disk, &gEfiBlockIoProtocolGuid, (VOID **)&Root)) ||
+         !Root || !Root->Media || !Root->Media->ReadOnly || Root->Media->BlockSize != K60_BLOCK)
+       return EFI_COMPROMISED_DATA;
+-    SystemDisk = Root->Media->LastBlock == K60_V2_BLOCKS-1;
++    SystemDisk = k60_system_last (Root->Media->LastBlock);
+     if (!SystemDisk && Root->Media->LastBlock != K60_BOOT_BLOCKS-1) return EFI_COMPROMISED_DATA;
+   }
+   if (FeaturePcdGet (PcdMondrianUfsFlat) && !SystemDisk) {
+--- a/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianUfsDxe/UfsBlockIo.c
++++ b/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianUfsDxe/UfsBlockIo.c
+@@ -291,10 +291,10 @@
+     DEBUG ((DEBUG_ERROR, "K60 UFS: invalid private layout %d\n", Error));
+     return EFI_COMPROMISED_DATA;
+   }
+-  if (Version == 2) {
++  if (Version == K60_SYSTEM128 || Version == K60_SYSTEM461) {
+     if (DataView) return EFI_COMPROMISED_DATA;
+     Disk->BaseLba = K60_WINDOW;
+-    Media->LastBlock = K60_V2_BLOCKS - 1;
++    Media->LastBlock = k60_blocks (Version) - 1;
+     return EFI_SUCCESS;
+   }
+   Disk->BaseLba = DataView ? K60_WINDOW : K60_USER;
+@@ -454,7 +454,7 @@
+     }
+     Status = CreateDisk (This, Scsi, Target, Lun, FALSE);
+     if (!EFI_ERROR (Status) && FeaturePcdGet (PcdMondrianUfsFlat) &&
+-        mDisks[0].Media.LastBlock != K60_V2_BLOCKS - 1) {
++        !k60_system_last (mDisks[0].Media.LastBlock)) {
+       Status = CreateDisk (This, Scsi, Target, Lun, TRUE);
+       if (EFI_ERROR (Status)) {
+         EFI_STATUS Undo=RemoveDisk (This, &mDisks[0]);
+--- a/scripts/test-win11-storage.py
++++ b/scripts/test-win11-storage.py
+@@ -22,7 +22,7 @@
+     a.uc.reg_write(PC,a.uc.reg_read(LR))
+ a=load('UfsPassThruDxe')
+ pkt,cdb=0x300000,0x301000
+-limit=3115520+81920+256+81920+4096+128*262144
++limit=3115520+81920+256+81920+4096+461*262144
+ for lun,op,start,n,expected in [
+     (0,0x28,3115520,1,1),(0,0x28,limit-1,1,1),(0,0x28,limit-1,2,0),
+     (0,0x28,3115519,2,0),(0,0x28,0,1,0),(0,0x28,124212223,1,0),
+@@ -220,6 +220,6 @@
+             assert len(installed)==1 and alloc[-1] not in freed
+             media=int.from_bytes(a.read(installed[0]+8,8),'little')
+             assert media and a.read(media+5,3)==bytes([int(not rollback),0,1])
+-            expected=limit-3115520-81920-256 if version==2 else (16*262144+512 if view else 81920)
++            expected=81920+4096+128*262144 if version==2 else (16*262144+512 if view else 81920)
+             assert int.from_bytes(a.read(media+24,8),'little')==expected-1
+         print('PASS UEFI CreateDisk seal/view/rollback',version,view,rollback)
+--- a/drivers/k60-ufs/README.md
++++ b/drivers/k60-ufs/README.md
+@@ -1,4 +1,4 @@
+-# K60Ufs 0.2.0.0 与安装版 UEFI
++# K60Ufs 0.3.0.0 与安装版 UEFI
+ 
+ 仅适配已核验的 mondrian 512 GB 机型。LU0 必须为 124212224 个 4096 字节逻辑块。
+ UEFI 和 Storport 使用同一个 K60UfsLayout.h 校验外层主备 GPT、userdata
+@@ -8,7 +8,7 @@
+ | 封条 | 固件只读视图 | Windows 可写区 |
+ |---|---|---|
+ | K60UFS01 | 私有启动盘和单卷数据盘 | 仅 16 GiB NTFS |
+-| K60UFS02 | 一个含 ESP、MSR、Windows 的虚拟盘 | 仅 ESP 和 128 GiB NTFS |
++| K60UFS02 | 一个含 ESP、MSR、Windows 的虚拟盘 | 仅 ESP 和 128 或 461 GiB NTFS |
+ 
+ ## 离线预置条件
+ 
+@@ -18,7 +18,7 @@
+ 
+ 在本目录运行以下命令，需要事先准备好两个**普通文件**。文件名仅为示例。
+ 
+-    python3 layout.py system esp.fat windows.ntfs new-userdata-prefix.bin
++    python3 layout.py system esp.fat windows.ntfs new-userdata-prefix.bin --gib 461
+ 
+ - 文件起点对应 userdata 内部的相对块 0。虚拟系统盘从相对块 82176 开始，
+   封条在前一块。程序先写内部双 GPT 和两个卷，数据同步后才写封条。
+@@ -26,7 +26,9 @@
+   固件从 K60BOOT 的 EFI/BOOT/BOOTAA64.EFI 进入。需要可用的 ARM64 启动器、
+   Microsoft 引导目录和针对新虚拟盘与目标 Windows 分区 GUID 的 BCD。
+   不得直接复用旧 PE 的 BCD。内部 MSR 为 4096 块。
+-- NTFS 为 33554432 块、4 KiB 每簇，卷头扇区计数为 33554431。
++- NTFS 每扇区和每簇均为 4096 字节。默认 128 GiB 为 33554432 块，卷头扇区计数为 33554431。
++  选择 --gib 461 时为 120848384 块，卷头扇区计数为 120848383。其他容量均拒绝。
++  461 GiB 需要匹配的双容量 UEFI 和 K60Ufs 0.3.0.0，不能使用旧版固件或驱动。
+   程序检查卷头及长度，不能验证文件系统一致性、文件内容或启动配置。
+   应另行离线验证文件系统、BCD 和已部署的 ARM64 系统。
+ - 虚拟盘磁盘 GUID 为 3b7fcdfd-83fc-4071-b47f-d6c06ba652b4，
+--- a/drivers/k60-ufs/K60Ufs.inf
++++ b/drivers/k60-ufs/K60Ufs.inf
+@@ -5,7 +5,7 @@
+ ClassGuid={4d36e97b-e325-11ce-bfc1-08002be10318}
+ Provider=%Vendor%
+ CatalogFile=K60Ufs.cat
+-DriverVer=12/17/2026,0.2.0.0
++DriverVer=12/23/2026,0.3.0.0
+ PnpLockdown=1
+ 
+ [Manufacturer]
+--- a/drivers/k60-ufs/layout.py
++++ b/drivers/k60-ufs/layout.py
+@@ -160,6 +160,13 @@
+ V2_DISK = V2_START + V2_COUNT + GAP
+ 
+ 
++def system_size(gib):
++    global V2_COUNT, V2_DISK
++    check(type(gib) is int and gib in (128,461), 'unsupported volume size')
++    V2_COUNT = gib * 262144
++    V2_DISK = V2_START + V2_COUNT + GAP
++    check(WINDOW + V2_DISK <= LAST + 1, 'userdata boundary')
++
+ def system_tables():
+     parts = [entry(ESP, EFI_ID, GAP, BOOT-GAP-1, 'K60BOOT'),
+              entry('e3c9e316-0b5c-4db8-817d-f92df00215ae',
+@@ -177,6 +184,7 @@
+ def build(args):
+     if args.action == 'bcd':
+         return bcd(args.source, args.output)
++    if args.action == "system": system_size(args.gib)
+     with args.output.open('xb') as f:
+         if args.action == 'system':
+             # New userdata-relative regular file only. Leave seal absent on failure.
+@@ -234,6 +242,8 @@
+         cmd = sub.add_parser(name)
+         for arg in inputs:
+             cmd.add_argument(arg, type=Path)
++        if name == 'system':
++            cmd.add_argument('--gib',type=int,choices=(128,461),default=128)
+         if name == 'model':
+             cmd.add_argument('--record', type=Path)
+         cmd.add_argument('output', type=Path)
+--- a/drivers/k60-ufs/transport.h
++++ b/drivers/k60-ufs/transport.h
+@@ -328,8 +328,8 @@
+     unsigned version;
+     int error = k60_detect(h,h_probe_read,scratch,
+                              (k60_u64)h_be(capacity)+1,h_be(capacity+4),&version);
++    if (error || !k60_blocks(version)) return h_latch(h,0x100 + error);
+     h->layout=(k60_byte)version;
+-    if (error) return h_latch(h,0x100 + error);
+     return H_OK;
+ }
+ #endif
+--- a/drivers/k60-ufs/scsi.h
++++ b/drivers/k60-ufs/scsi.h
+@@ -45,7 +45,7 @@
+ static inline void k60_scsi(unsigned version, struct k60_command *r, const k60_byte *c,
+                             unsigned length, unsigned bytes, unsigned direction)
+ {
+-    unsigned blocks = version == 2 ? K60_V2_BLOCKS : K60_DISK_BLOCKS;
++    unsigned blocks = k60_blocks(version);
+     k60_byte *d = r->response;
+     for (unsigned i=0; i<sizeof(*r); i++) ((k60_byte *)r)[i] = 0;
+     k60_reject(r,5,0x24);
+--- a/drivers/k60-ufs/tests/check_package.py
++++ b/drivers/k60-ufs/tests/check_package.py
+@@ -14,7 +14,7 @@
+ c=configparser.ConfigParser(interpolation=None,allow_no_value=True)
+ c.read_string(data.decode('utf-16'))
+ assert c['Version']['Class']=='SCSIAdapter' and c['Version']['CatalogFile']=='K60Ufs.cat'
+-assert c['Version']['DriverVer'].endswith(',0.2.0.0')
++assert c['Version']['DriverVer'].endswith(',0.3.0.0')
+ assert c['K60.NTarm64.10.0...22000']['%Device%']==r'Install,ACPI\K60U0001'
+ assert c['Install.NT.Services']['AddService']=='K60Ufs,0x00000002,DriverService'
+ assert c['Install.NT']['CopyFiles']=='DriverCopy' and c['DestinationDirs']['DriverCopy']=='12'

@@ -1,0 +1,43 @@
+## @file
+#  Xiaomi Phone (2) (Mondrian, SM8475) platform package.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+##
+
+[Defines]
+  DEC_SPECIFICATION                   = 0x00010005
+  PACKAGE_NAME                        = mondrianPkg
+  PACKAGE_GUID                        = B1604F78-DF37-4803-8BC0-BEF397B882B9
+  PACKAGE_VERSION                     = 0.1
+
+[Includes]
+  Include                              # Root Include for the Package
+
+[LibraryClasses]
+  MondrianAdspSmemLib|Include/Library/MondrianAdspSmemLib.h
+
+[Guids]
+  gMondrianPanelLeaseHobGuid = {0x63045b62,0x80e1,0x47a3,{0xaa,0xd8,0x63,0x7a,0x62,0x04,0xe9,0xf7}}
+  gMondrianGpuLeaseHobGuid = {0x7daa8251,0xf622,0x4847,{0x94,0x39,0xe3,0xff,0x9d,0x61,0x0a,0x50}}
+  gMondrianDdrMapHobGuid                 = { 0x3488320a, 0x77ad, 0x4c72, { 0xb2, 0x15, 0xdf, 0xf3, 0x6a, 0x2d, 0xd6, 0xf8 } }
+  ## Package token space. Same value as PLATFORM_GUID in mondrian.dsc.
+  gMondrianPkgTokenSpaceGuid              = { 0xB1604F78, 0xDF37, 0x4803, { 0x8B, 0xC0, 0xBE, 0xF3, 0x97, 0xB8, 0x82, 0xB9 } }
+  gMondrianWinPeUsbAcpiFileGuid           = { 0xAF315CA8, 0x369C, 0x491A, { 0xB8, 0xEF, 0x82, 0x63, 0x5C, 0xB8, 0xFE, 0x40 } }
+
+[Protocols]
+  gMondrianGpuOwnerProtocolGuid = {0x3700084b,0xb6ba,0x4af2,{0xab,0x3c,0xb2,0x23,0xbb,0x3f,0xd0,0x61}}
+
+[PcdsFeatureFlag]
+  gMondrianPkgTokenSpaceGuid.PcdGpuLease|FALSE|BOOLEAN|0x0000000A
+  gMondrianPkgTokenSpaceGuid.PcdMondrianTouch|FALSE|BOOLEAN|0x00000009
+  gMondrianPkgTokenSpaceGuid.PcdA730Resources|FALSE|BOOLEAN|0x00000007
+  gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration|FALSE|BOOLEAN|0x00000008
+  gMondrianPkgTokenSpaceGuid.PcdWinPeDdr16|FALSE|BOOLEAN|0x00000006
+  gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat|FALSE|BOOLEAN|0x00000005
+  gMondrianPkgTokenSpaceGuid.PcdWinPeUsb|FALSE|BOOLEAN|0x00000001
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi|FALSE|BOOLEAN|0x00000003
+
+[PcdsFixedAtBuild]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeCpuCount|1|UINT32|0x00000002
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHighGiB|5|UINT32|0x00000004

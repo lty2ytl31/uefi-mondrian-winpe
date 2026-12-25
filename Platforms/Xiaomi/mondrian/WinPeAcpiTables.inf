@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WinPeAcpiTables
+  FILE_GUID                      = 7E374E25-8E01-4FEE-87F2-390C23C606CD
+  MODULE_TYPE                    = USER_DEFINED
+  VERSION_STRING                 = 1.0
+
+[Sources]
+  WinPeDsdt.asl
+  WinPeMadt.aslc
+  WinPeSrat.aslc| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat
+  WinPePptt.aslc| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi
+  WinPeGpu.asl| | | |gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration
+  WinPeGpuLease.asl| | | |gMondrianPkgTokenSpaceGuid.PcdGpuLease
+  WinPeGpuResources.asl| | | |gMondrianPkgTokenSpaceGuid.PcdA730Resources
+  WinPeUfs.asl| | | |gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
+  UserdataUfs.asl| | | |gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat
+  WinPeTouchLease.asl| | | |gMondrianPkgTokenSpaceGuid.PcdGpuLease
+  WinPeTouch.asl| | | |gMondrianPkgTokenSpaceGuid.PcdMondrianTouch
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+  mondrianPkg/mondrian.dec
+
+[FeaturePcd]
+  gMondrianPkgTokenSpaceGuid.PcdGpuLease
+  gMondrianPkgTokenSpaceGuid.PcdMondrianTouch
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianUfsFlat
+  gMondrianPkgTokenSpaceGuid.PcdWinPeGpuEnumeration
+  gMondrianPkgTokenSpaceGuid.PcdA730Resources
+  gMondrianPkgTokenSpaceGuid.PcdWinPeStaticSrat
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHardwareAcpi
+  gSiliciumPkgTokenSpaceGuid.PcdMondrianWinPeUfs
+
+[FixedPcd]
+  gMondrianPkgTokenSpaceGuid.PcdWinPeCpuCount
+  gMondrianPkgTokenSpaceGuid.PcdWinPeHighGiB
+  gArmTokenSpaceGuid.PcdGicDistributorBase
+  gArmTokenSpaceGuid.PcdGicRedistributorsBase
+  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemTableId
+  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultOemRevision
+  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorId
+  gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorRevision
+
+[Binaries]
+  ASL|Palima/FACP.aml
+  ASL|Palima/GTDT.aml

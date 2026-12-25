@@ -1,0 +1,22 @@
+Replay positive
+Replay qc
+Replay qc-bad
+Replay generic
+Replay model
+Replay qc-model
+Replay qc-model-s1
+Replay qc-model-fw
+Replay qc-model-fw-adopt
+Replay qc-model-fw-legacy
+Replay qc-model-fw-plain-adopt
+Replay qc-model-fw-type1-scan
+Replay qc-model-fw-type1
+Replay qc-model-fw-type1-adopt
+Replay qc-model-fw-mix
+Replay qc-model-fw-mix-fresh
+Replay qc-model-fw-mix-dma
+Replay qc-model-fw-mix-dma-retain
+Replay raw-model-s1-retain
+ACPI binary parsing/checksums PASS. No ITS node. Exact 4 display SIDs, 1 UFS, 1 PCI.
+19 cases including negative controls {'MSI16': 18, 'stores': 12221, 'explicit': 15, 'resume4': 14, 'cold4': 13, 'trajectories': 14, 'orderedChain': 3}
+PASS reproducibility and expected-negative checks. Hardware gate NO-GO.

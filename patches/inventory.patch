@@ -1,0 +1,1561 @@
+--- a/Platforms/Xiaomi/mondrianPkg/mondrian.dsc
++++ b/Platforms/Xiaomi/mondrianPkg/mondrian.dsc
+@@ -37,11 +37,17 @@
+   DEFINE MONDRIAN_WIFI_ITS_DIAG = 0
+   DEFINE MONDRIAN_WIFI_MBI_PREFLIGHT = 0
+   DEFINE MONDRIAN_WIFI_MSI16 = 0
++  DEFINE MONDRIAN_SMMU_INVENTORY = 0
+   DEFINE MONDRIAN_WIFI_EP_ONLY  = 0
+   DEFINE MONDRIAN_WIFI          = 0
+   DEFINE MONDRIAN_TOUCH         = 0
+   DEFINE MONDRIAN_KPRB          = 0
+   DEFINE MONDRIAN_K9GP          = 0
++!if $(MONDRIAN_SMMU_INVENTORY) != 0
++!if $(MONDRIAN_SMMU_INVENTORY) != 1 || $(MONDRIAN_WIFI_MSI16) != 1
++  !error SMMU inventory requires MSI16
++!endif
++!endif
+ !if $(MONDRIAN_WIFI_MSI16) != 0
+ !if $(MONDRIAN_WIFI_MSI16) != 1 || $(MONDRIAN_WIFI_MBI_PREFLIGHT) != 1 || $(MONDRIAN_WIN11_INSTALL) != 1 || $(MONDRIAN_UEFI_UFS) != 1
+   !error MSI16 MADT test requires the BUS1 no-IORT preflight installer
+@@ -214,7 +220,7 @@
+   *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_PROBE=1
+ !elseif $(MONDRIAN_WIN11_INSTALL) == 1
+ [BuildOptions]
+-  *_*_AARCH64_CC_FLAGS = -DMONDRIAN_WIN11_INSTALL=1 -DMONDRIAN_TOUCH=1 -DMONDRIAN_WIFI=$(MONDRIAN_WIFI) -DMONDRIAN_WIFI_P2=$(MONDRIAN_WIFI_P2) -DMONDRIAN_WIFI_ITS_DIAG=$(MONDRIAN_WIFI_ITS_DIAG) -DMONDRIAN_WIFI_MBI_PREFLIGHT=$(MONDRIAN_WIFI_MBI_PREFLIGHT)
++  *_*_AARCH64_CC_FLAGS = -DMONDRIAN_WIN11_INSTALL=1 -DMONDRIAN_TOUCH=1 -DMONDRIAN_WIFI=$(MONDRIAN_WIFI) -DMONDRIAN_WIFI_P2=$(MONDRIAN_WIFI_P2) -DMONDRIAN_WIFI_ITS_DIAG=$(MONDRIAN_WIFI_ITS_DIAG) -DMONDRIAN_WIFI_MBI_PREFLIGHT=$(MONDRIAN_WIFI_MBI_PREFLIGHT) -DMONDRIAN_SMMU_INVENTORY=$(MONDRIAN_SMMU_INVENTORY)
+ !elseif $(MONDRIAN_A730_RESOURCES) == 1
+ [BuildOptions]
+   *_*_AARCH64_CC_FLAGS = -DMONDRIAN_A730_RESOURCES=1 -DMONDRIAN_TOUCH=$(MONDRIAN_TOUCH) -DMONDRIAN_K9GP=$(MONDRIAN_K9GP) -DMONDRIAN_KPRB=$(MONDRIAN_KPRB)
+--- a/Mu_Basecore/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
++++ b/Mu_Basecore/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
+@@ -73,6 +73,9 @@
+ #include <Library/K60SmmuBanks.h>
+ STATIC K60_SMMU_BANKS mRcBanks;
+ STATIC BOOLEAN mRc4k;
++#if MONDRIAN_SMMU_INVENTORY
++STATIC UINTN mInvSlots;
++#endif
+ 
+ STATIC BOOLEAN RcStageOne (UINTN Bank)
+ {
+@@ -85,6 +88,18 @@
+ STATIC __attribute__((noinline)) UINTN ItsWidth (UINTN A)
+ {
+   if (!mRcActive) return 0;
++#if MONDRIAN_SMMU_INVENTORY
++  // Read-only dispatch. Restrict apertures using the successful RC preflight.
++  // No TTBR, TLBI, FSR, GIC alias or implementation-specific offsets.
++  if (A >= 0x15000000 && A < 0x15100000 && !(A & 3) && mRc4k) {
++    UINTN O = A - 0x15000000;
++    if (!O || O == 0x20 || O == 0x24 || O == 0x28 || O == 0x3c) return 4;
++    if (O-0x800 < mInvSlots*4 || O-0xc00 < mInvSlots*4) return 4;
++    if (O-0x1000 < mRcBanks.Count*4 || O-0x1800 < mRcBanks.Count*4) return 4;
++    if (O >= 0x80000 && !(O & 4095) && (O-0x80000)/4096 < mRcBanks.Count) return 4;
++    return 0;
++  }
++#endif
+   switch (A) {
+ #if MONDRIAN_WIFI_MBI_PREFLIGHT
+   // GICD INTIDs 800..831 only. Never allow the set-SPI or frame pages.
+@@ -200,6 +215,12 @@
+ #if MONDRIAN_WIFI_P2
+   // Do not issue any extra MMIO from the exception path. Restrict GR1
+   // and CB pages using only guarded ID reads from this dispatch.
++#if MONDRIAN_SMMU_INVENTORY
++  if (A == 0x15000020 && !Write) {
++    UINTN N = *V & 255;
++    mInvSlots = !mRcAbort && N <= 128 ? N : 0;
++  }
++#endif
+   if (A == 0x15000024) {
+     mRc4k = FALSE;
+     K60DecodeBanks (mRcAbort ? 0 : *V, &mRcBanks);
+--- a/Mu_Basecore/MdePkg/Include/Library/K60Perf.h
++++ b/Mu_Basecore/MdePkg/Include/Library/K60Perf.h
+@@ -12,6 +12,18 @@
+ // Boot services only. Single synchronous BDS transaction, no runtime write API.
+ typedef BOOLEAN (EFIAPI *K60_RC_IO)(UINTN, UINT32 *, BOOLEAN);
+ #if MONDRIAN_WIFI_ITS_DIAG
++#if MONDRIAN_SMMU_INVENTORY
++// Immutable, boot-only display data owned by the resident Wi-Fi DXE.
++#define K60_INV_ROWS 16
++#define K60_INV_PAGES 8
++typedef CHAR16 K60_INV_LINE[52];
++typedef struct {
++  UINT32 Pages;
++  K60_INV_LINE Status[K60_INV_PAGES];
++  K60_INV_LINE Details[3];
++  K60_INV_LINE Rows[K60_INV_ROWS*K60_INV_PAGES];
++} K60_INVENTORY;
++#endif
+ typedef BOOLEAN (EFIAPI *K60_ITS_READ)(UINTN, UINT64 *);
+ typedef VOID (EFIAPI *K60_RC_START)(K60_RC_IO, K60_ITS_READ);
+ #else
+@@ -29,6 +41,9 @@
+   volatile BOOLEAN WifiDirty; // TCS or failed RC0 handoff not yet confirmed clean
+ #if MONDRIAN_WIFI_ITS_DIAG
+   CHAR16 ItsLine[4][52];
++#if MONDRIAN_SMMU_INVENTORY
++  CONST K60_INVENTORY *Inventory;
++#endif
+ #endif
+ #endif
+ } K60_PERF;
+--- a/Mu_Basecore/MdeModulePkg/Application/BootManagerMenuApp/K60ModernMenu.h
++++ b/Mu_Basecore/MdeModulePkg/Application/BootManagerMenuApp/K60ModernMenu.h
+@@ -23,6 +23,18 @@
+ STATIC UINT32                         mK60CanvasWidth   = 0;
+ STATIC UINT32                         mK60CanvasHeight  = 0;
+ STATIC BOOLEAN                        mK60ModernActive  = FALSE;
++
++#if MONDRIAN_SMMU_INVENTORY
++STATIC UINTN mInventoryPage, mInventoryPages;
++STATIC BOOLEAN mSmallConsole;
++STATIC BOOLEAN mBrowse = TRUE; // multi-page snapshot until Power returns to cards
++
++STATIC __attribute__((noinline)) VOID InventoryScroll (BOOLEAN Next)
++{
++  if (mInventoryPages > 1)
++    mInventoryPage = (mInventoryPage + (Next ? 1 : mInventoryPages-1)) % mInventoryPages;
++}
++#endif
+ 
+ // ASCII 32..126, 5 vertical columns, bit 0 at top.
+ STATIC CONST UINT8 mK60Font[95][5] = {
+@@ -494,6 +506,9 @@
+   UINT32                        W;
+   UINT32                        H;
+ 
++#if MONDRIAN_SMMU_INVENTORY
++  mSmallConsole = FALSE;
++#endif
+   if (BootMenuData == NULL || BootMenuData->ItemCount == 0) {
+     return FALSE;
+   }
+@@ -509,7 +524,11 @@
+ 
+   W = Gop->Mode->Info->HorizontalResolution;
+   H = Gop->Mode->Info->VerticalResolution;
+-  if (W < 360 || H < 480) {
++#if MONDRIAN_SMMU_INVENTORY
++  // Only an initially unsupported small display may use the text path.
++  mSmallConsole = !mK60ModernActive && W && H && (W < 360 || H < 480);
++#endif
++  if (W < 360 || H < 480 || (UINTN)W > MAX_UINTN / sizeof (*mK60Canvas) / H) {
+     return FALSE;
+   }
+ 
+@@ -568,7 +587,7 @@
+     (INTN)W - MarginX
+     );
+ #if MONDRIAN_WIFI
+-  K60_PERF *Perf;
++  K60_PERF *Perf = NULL;
+   if (!EFI_ERROR (gBS->LocateProtocol (&mK60PerfGuid, NULL, (VOID **)&Perf)) &&
+       Perf && Perf->WifiLine[0] && DivTopY - HeaderY > TitleScale * 7 + SubScale * 21) {
+     K60DrawString (MarginX, DivTopY - SubScale * 9, Perf->WifiLine, SubScale, FALSE,
+@@ -592,6 +611,36 @@
+   // Card list geometry
+   INTN   ListTop   = DivTopY + (INTN)H * 4 / 100;
+   INTN   ListBot   = DivBotY - (INTN)H * 3 / 100;
++#if MONDRIAN_SMMU_INVENTORY
++  // Keep the original diagnostics and footer. Scroll the card viewport
++  // normally. Volume keys also cycle snapshots without extra MMIO reads.
++  mInventoryPages = 0;
++  CONST K60_INVENTORY *Inv = Perf ? Perf->Inventory : NULL;
++  INTN Step = SubScale * 11;
++  if (Inv && (mBrowse || Inv->Pages == 1) && Inv->Pages && Inv->Pages <= K60_INV_PAGES &&
++      CardW >= 51 * 6 * SubScale && ListBot - ListTop >= (K60_INV_ROWS + 7)*Step + 540) {
++    mInventoryPages = Inv->Pages;
++    mInventoryPage %= mInventoryPages;
++    INTN X = MarginX, Y = ListTop + SubScale * 2, Right = (INTN)W - MarginX;
++    K60DrawString (X,Y,Inv->Status[mInventoryPage],SubScale,FALSE,SelAccent,Right);
++    for (UINTN I=0; I<3; ++I)
++      K60DrawString (X,Y+(I+1)*Step,Inv->Details[I],SubScale,FALSE,LightText,Right);
++    Y += Step*4 + SubScale*3;
++    K60DrawString (X,Y,L"IDX UDRW SID  MASK TYPE CBAR     CBA2R    SCTLR",SubScale,FALSE,MutedText,Right);
++    Y += Step;
++    for (UINTN I=0; I<K60_INV_ROWS; ++I) {
++      CONST CHAR16 *Row = Inv->Rows[mInventoryPage*K60_INV_ROWS+I];
++      if (!Row[0]) break;
++      EFI_GRAPHICS_OUTPUT_BLT_PIXEL Ink =
++        Row[4]=='?' ? K60Rgb (255,184,92) : Row[4]=='U' ? K60Rgb (113,235,176) :
++        Row[5]=='D' ? K60Rgb (194,178,255) : (Row[6]=='R'||Row[7]=='W') ? SelAccent : WhiteText;
++      K60DrawString (X,Y,Row,SubScale,FALSE,Ink,Right);
++      Y += Step;
++    }
++    K60FillRect (X,Y,CardW,2,DividerColor);
++    ListTop = Y + Step;
++  }
++#endif
+   INTN   AvailH    = ListBot - ListTop;
+   INTN   CardH     = MAX (MIN ((INTN)H * 9 / 100, 240), 72);
+   INTN   Gap       = MAX (CardH / 6, 14);
+@@ -621,6 +670,13 @@
+     BOOLEAN        Selected = (ItemIdx == BootMenuData->SelectItem);
+     INTN           CyTop    = ListTop + (INTN)I * (CardH + Gap);
+     EFI_STRING     Label    = HiiGetString (gStringPackHandle, BootMenuData->PtrTokens[ItemIdx], NULL);
++#if MONDRIAN_SMMU_INVENTORY
++    // Do not confirm a candidate if even its label could not be painted.
++    if (!Label || !Label[0]) {
++      if (Label) FreePool (Label);
++      return FALSE;
++    }
++#endif
+     CONST CHAR16   *Sub     = NULL;
+     K60_MENU_ICON  Icon     = K60ClassifyItem (Label, &Sub);
+ 
+@@ -702,16 +758,24 @@
+   K60DrawCard (Fx, PillY, Pill1W, PillH, FootScale * 3, BgColor, CardBorder, BorderW, FALSE, BgColor, 0);
+   K60DrawString (Fx + FootScale * 4, TextY, L"Vol +/-", FootScale, FALSE, LightText, Fx + Pill1W);
+   Fx += Pill1W + GapSmall;
+-  K60DrawString (Fx, TextY, L"Move", FootScale, FALSE, MutedText, (INTN)W);
++  CONST CHAR16 *MoveLabel = L"Move", *SelectLabel = L"Select";
++#if MONDRIAN_SMMU_INVENTORY
++  if (mInventoryPages > 1) {
++    MoveLabel = L"Page";
++    SelectLabel = L"Menu";
++  }
++#endif
++  K60DrawString (Fx, TextY, MoveLabel, FootScale, FALSE, MutedText, (INTN)W);
+   Fx += FootScale * 6 * 4 + GapMid;
+ 
+   K60DrawCard (Fx, PillY, Pill2W, PillH, FootScale * 3, BgColor, CardBorder, BorderW, FALSE, BgColor, 0);
+   K60DrawString (Fx + FootScale * 4, TextY, L"Power", FootScale, FALSE, LightText, Fx + Pill2W);
+   Fx += Pill2W + GapSmall;
+-  K60DrawString (Fx, TextY, L"Select", FootScale, FALSE, MutedText, (INTN)W);
++  K60DrawString (Fx, TextY, SelectLabel, FootScale, FALSE, MutedText, (INTN)W);
+ 
+   // Single atomic blit to framebuffer (tear-free at 60 Hz)
+-  Gop->Blt (Gop, mK60Canvas, EfiBltBufferToVideo, 0, 0, 0, 0, W, H, 0);
++  if (!Gop->Blt || EFI_ERROR (Gop->Blt (Gop, mK60Canvas, EfiBltBufferToVideo, 0, 0, 0, 0, W, H, 0)))
++    return FALSE;
+   mK60ModernActive = TRUE;
+   return TRUE;
+ }
+--- a/Mu_Basecore/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
++++ b/Mu_Basecore/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
+@@ -651,6 +651,10 @@
+     return EFI_SUCCESS;
+   }
+ 
++#if MONDRIAN_SMMU_INVENTORY
++  // A failed Blt may have left any part of the old frame on screen.
++  if (ScaleMenu && !mSmallConsole) return EFI_DEVICE_ERROR;
++#endif
+   gST->ConOut->ClearScreen (gST->ConOut);
+ 
+   SavedAttribute = gST->ConOut->Mode->Attribute;
+@@ -1206,162 +1210,39 @@
+   return Status;
+ }
+ 
+-/**
+-  Display the boot popup menu and allow user select boot item.
+-
+-  @param   ImageHandle     The image handle.
+-  @param   SystemTable     The system table.
+-
+-  @retval  EFI_SUCCESS          Boot from selected boot option, and return success from boot option
+-  @retval  EFI_NOT_FOUND        User select to enter setup or can not find boot option
+-
+-**/
+-EFI_STATUS
+-EFIAPI
+-BootManagerMenuEntry (
+-  IN EFI_HANDLE        ImageHandle,
+-  IN EFI_SYSTEM_TABLE  *SystemTable
+-  )
+-{
+-  EFI_BOOT_MANAGER_LOAD_OPTION     *BootOption;
+-  UINTN                            BootOptionCount;
+-  EFI_STATUS                       Status;
+-  BOOT_MENU_POPUP_DATA             BootMenuData;
++// Keep the complete firmware input/timer loop separately replayable.
++// This function takes ownership of the arrays allocated by the entry point.
++STATIC __attribute__((used,noinline)) EFI_STATUS
++RunK60MenuLoop (
++  EFI_HANDLE ImageHandle, EFI_BOOT_MANAGER_LOAD_OPTION *BootOption, UINTN BootOptionCount,
++  BOOT_MENU_POPUP_DATA *Initial, MONDRIAN_USB_HOST_PROTOCOL *UsbHost,
++  BOOLEAN RefreshOnReturn, UINTN DefaultNumber
++  )
++{
++  BOOT_MENU_POPUP_DATA BootMenuData = *Initial;
++  EFI_STATUS Status;
+   UINTN                            Index;
+   EFI_INPUT_KEY                    Key;
+   BOOLEAN                          ExitApplication;
+   UINTN                            SelectItem;
+-  EFI_BOOT_LOGO_PROTOCOL           *BootLogo;
+-  EFI_GRAPHICS_OUTPUT_PROTOCOL     *GraphicsOutput;
+-  EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *SimpleTextOut;
+-  UINTN                            BootTextColumn;
+-  UINTN                            BootTextRow;
+   EFI_EVENT                        WaitEvents[3];
+   UINTN                            WaitCount;
+   EFI_EVENT                        UsbTimer;
+-  MONDRIAN_USB_HOST_PROTOCOL       *UsbHost;
+   EFI_EVENT                        Timer;
+-  BOOLEAN                          RefreshOnReturn;
+-  UINTN                            DefaultNumber;
+   EFI_BOOT_MANAGER_LOAD_OPTION     *DefaultOption;
+-
+-  //
+-  // Set Logo status invalid when boot manager menu is launched
+-  //
+-  BootLogo = NULL;
+-  Status   = gBS->LocateProtocol (&gEfiBootLogoProtocolGuid, NULL, (VOID **)&BootLogo);
+-  if (!EFI_ERROR (Status) && (BootLogo != NULL)) {
+-    Status = BootLogo->SetBootLogo (BootLogo, NULL, 0, 0, 0, 0);
+-    ASSERT_EFI_ERROR (Status);
+-  }
+-
+-  gBS->SetWatchdogTimer (0x0000, 0x0000, 0x0000, NULL);
+-
+-  gStringPackHandle = HiiAddPackages (
+-                        &gEfiCallerIdGuid,
+-                        gImageHandle,
+-                        BootManagerMenuAppStrings,
+-                        NULL
+-                        );
+-  ASSERT (gStringPackHandle != NULL);
+-
+-  //
+-  // Connect all prior to entering the platform setup menu.
+-  //
+-  EfiBootManagerConnectAll ();
+-  DefaultNumber   = LoadOptionNumberUnassigned;
+-  RefreshOnReturn = GetK60DefaultOption (ImageHandle, &DefaultNumber);
+-  UsbHost         = NULL;
+-  if (RefreshOnReturn &&
+-      !EFI_ERROR (gBS->LocateProtocol (&gMondrianUsbHostProtocolGuid, NULL, (VOID **)&UsbHost))) {
+-    // Connect xHCI before the first boot-option snapshot, not in a timer callback.
+-    UsbHost->Poll (UsbHost);
+-  }
+-
+-  EfiBootManagerRefreshAllBootOption ();
+-
+-  BootOption = EfiBootManagerGetLoadOptions (&BootOptionCount, LoadOptionTypeBoot);
+-
+-  if (!mModeInitialized) {
+-    //
+-    // After the console is ready, get current video resolution
+-    // and text mode before launching setup at first time.
+-    //
+-    Status = gBS->HandleProtocol (
+-                    gST->ConsoleOutHandle,
+-                    &gEfiGraphicsOutputProtocolGuid,
+-                    (VOID **)&GraphicsOutput
+-                    );
+-    if (EFI_ERROR (Status)) {
+-      GraphicsOutput = NULL;
+-    }
+-
+-    Status = gBS->HandleProtocol (
+-                    gST->ConsoleOutHandle,
+-                    &gEfiSimpleTextOutProtocolGuid,
+-                    (VOID **)&SimpleTextOut
+-                    );
+-    if (EFI_ERROR (Status)) {
+-      SimpleTextOut = NULL;
+-    }
+-
+-    if (GraphicsOutput != NULL) {
+-      //
+-      // Get current video resolution and text mode.
+-      //
+-      mBootHorizontalResolution = GraphicsOutput->Mode->Info->HorizontalResolution;
+-      mBootVerticalResolution   = GraphicsOutput->Mode->Info->VerticalResolution;
+-    }
+-
+-    if (SimpleTextOut != NULL) {
+-      Status = SimpleTextOut->QueryMode (
+-                                SimpleTextOut,
+-                                SimpleTextOut->Mode->Mode,
+-                                &BootTextColumn,
+-                                &BootTextRow
+-                                );
+-      mBootTextModeColumn = (UINT32)BootTextColumn;
+-      mBootTextModeRow    = (UINT32)BootTextRow;
+-    }
+-
+-    //
+-    // Get user defined text mode for setup.
+-    //
+-    mSetupHorizontalResolution = PcdGet32 (PcdSetupVideoHorizontalResolution);
+-    mSetupVerticalResolution   = PcdGet32 (PcdSetupVideoVerticalResolution);
+-    mSetupTextModeColumn       = PcdGet32 (PcdSetupConOutColumn);
+-    mSetupTextModeRow          = PcdGet32 (PcdSetupConOutRow);
+-    mModeInitialized           = TRUE;
+-  }
+-
+-  //
+-  // Set back to conventional setup resolution
+-  //
+-  BdsSetConsoleMode (TRUE);
+-
+-  //
+-  // Initialize Boot menu data
+-  //
+-  if (RefreshOnReturn) {
+-    PlaceK60UsbOptionsAfterRescan (BootOption, BootOptionCount);
+-  }
+-
+-  Status = InitializeBootMenuData (BootOption, BootOptionCount, &BootMenuData);
+-  if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "%a Failed InitializeBootMenuData %r\n", __func__, Status));
+-    EfiBootManagerFreeLoadOptions (BootOption, BootOptionCount);
+-    HiiRemovePackages (gStringPackHandle);
+-    return Status;
+-  }
+-
++  BOOLEAN FrameOk;
++#if MONDRIAN_SMMU_INVENTORY
++  mBrowse = TRUE;
++  mInventoryPage = 0;
++#endif
+   //
+   // According to boot menu data to draw boot popup menu
+   //
+-  DrawBootPopupMenu (&BootMenuData, RefreshOnReturn);
++  FrameOk = !EFI_ERROR (DrawBootPopupMenu (&BootMenuData, RefreshOnReturn));
+ 
+   Timer    = NULL;
+   UsbTimer = NULL;
+-  if (RefreshOnReturn && (DefaultNumber != LoadOptionNumberUnassigned) &&
++  if (FrameOk && RefreshOnReturn && (DefaultNumber != LoadOptionNumberUnassigned) &&
+       !EFI_ERROR (gBS->CreateEvent (EVT_TIMER, TPL_CALLBACK, NULL, NULL, &Timer))) {
+     if (EFI_ERROR (gBS->SetTimer (Timer, TimerRelative, EFI_TIMER_PERIOD_SECONDS (5)))) {
+       gBS->CloseEvent (Timer);
+@@ -1404,7 +1285,11 @@
+           break;
+         }
+ 
+-        DrawBootPopupMenu (&BootMenuData, TRUE);
++        FrameOk = !EFI_ERROR (DrawBootPopupMenu (&BootMenuData, TRUE));
++        if (!FrameOk && Timer != NULL) {
++          gBS->CloseEvent (Timer);
++          Timer = NULL;
++        }
+       }
+ 
+       continue;
+@@ -1432,7 +1317,7 @@
+       BdsSetConsoleMode (FALSE);
+       BootMenuOption (DefaultOption, UsbHost, DefaultNumber);
+       BdsSetConsoleMode (TRUE);
+-      DrawBootPopupMenu (&BootMenuData, RefreshOnReturn);
++      FrameOk = !EFI_ERROR (DrawBootPopupMenu (&BootMenuData, RefreshOnReturn));
+       continue;
+     }
+ 
+@@ -1443,25 +1328,49 @@
+         Timer = NULL;
+       }
+ 
++      // A retry consumes the entire key, including Power. Even an
++      // incomplete video transfer must never authorize an unseen item.
++      if (!FrameOk) {
++        FrameOk = !EFI_ERROR (DrawBootPopupMenu (&BootMenuData, RefreshOnReturn));
++        continue;
++      }
++#if MONDRIAN_SMMU_INVENTORY
++      if (RefreshOnReturn && mInventoryPages > 1 &&
++          (Key.UnicodeChar == CHAR_CARRIAGE_RETURN ||
++           (Key.UnicodeChar == CHAR_NULL && (Key.ScanCode == SCAN_UP || Key.ScanCode == SCAN_DOWN)))) {
++        UINTN Previous = mInventoryPage;
++        UINTN Pages = mInventoryPages;
++        if (Key.UnicodeChar == CHAR_CARRIAGE_RETURN)
++          mBrowse = FALSE;
++        else
++          InventoryScroll (Key.ScanCode == SCAN_DOWN);
++        FrameOk = !EFI_ERROR (DrawBootPopupMenu (&BootMenuData, TRUE));
++        if (!FrameOk) {
++          mBrowse = TRUE;
++          mInventoryPage = Previous;
++          mInventoryPages = Pages;
++        }
++        continue;
++      }
++#endif
+       switch (Key.UnicodeChar) {
+         case CHAR_NULL:
+           switch (Key.ScanCode) {
+             case SCAN_UP:
+-              SelectItem = BootMenuData.SelectItem == 0 ? BootMenuData.ItemCount - 1 : BootMenuData.SelectItem - 1;
+-              BootMenuSelectItem (SelectItem, &BootMenuData);
++            case SCAN_DOWN:
++              if (!BootMenuData.ItemCount) break;
++              if (Key.ScanCode == SCAN_UP)
++                SelectItem = BootMenuData.SelectItem == 0 ? BootMenuData.ItemCount - 1 : BootMenuData.SelectItem - 1;
++              else
++                SelectItem = BootMenuData.SelectItem == BootMenuData.ItemCount - 1 ? 0 : BootMenuData.SelectItem + 1;
+               if (RefreshOnReturn) {
+-                DrawBootPopupMenu (&BootMenuData, TRUE);
++                BOOT_MENU_POPUP_DATA Candidate = BootMenuData;
++                Candidate.SelectItem = SelectItem;
++                FrameOk = !EFI_ERROR (DrawBootPopupMenu (&Candidate, TRUE));
++                if (FrameOk) BootMenuData.SelectItem = SelectItem;
++              } else {
++                BootMenuSelectItem (SelectItem, &BootMenuData);
+               }
+-
+-              break;
+-
+-            case SCAN_DOWN:
+-              SelectItem = BootMenuData.SelectItem == BootMenuData.ItemCount - 1 ? 0 : BootMenuData.SelectItem + 1;
+-              BootMenuSelectItem (SelectItem, &BootMenuData);
+-              if (RefreshOnReturn) {
+-                DrawBootPopupMenu (&BootMenuData, TRUE);
+-              }
+-
+               break;
+ 
+             case SCAN_ESC:
+@@ -1498,7 +1407,7 @@
+             }
+           }
+ 
+-          DrawBootPopupMenu (&BootMenuData, RefreshOnReturn);
++          FrameOk = !EFI_ERROR (DrawBootPopupMenu (&BootMenuData, RefreshOnReturn));
+           break;
+ 
+         default:
+@@ -1526,3 +1435,146 @@
+ 
+   return Status;
+ }
++
++/**
++  Display the boot popup menu and allow user select boot item.
++
++  @param   ImageHandle     The image handle.
++  @param   SystemTable     The system table.
++
++  @retval  EFI_SUCCESS          Boot from selected boot option, and return success from boot option
++  @retval  EFI_NOT_FOUND        User select to enter setup or can not find boot option
++
++**/
++EFI_STATUS
++EFIAPI
++BootManagerMenuEntry (
++  IN EFI_HANDLE        ImageHandle,
++  IN EFI_SYSTEM_TABLE  *SystemTable
++  )
++{
++  EFI_BOOT_MANAGER_LOAD_OPTION     *BootOption;
++  UINTN                            BootOptionCount;
++  EFI_STATUS                       Status;
++  BOOT_MENU_POPUP_DATA             BootMenuData;
++  EFI_BOOT_LOGO_PROTOCOL           *BootLogo;
++  EFI_GRAPHICS_OUTPUT_PROTOCOL     *GraphicsOutput;
++  EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *SimpleTextOut;
++  UINTN                            BootTextColumn;
++  UINTN                            BootTextRow;
++  MONDRIAN_USB_HOST_PROTOCOL       *UsbHost;
++  BOOLEAN                          RefreshOnReturn;
++  UINTN                            DefaultNumber;
++
++  //
++  // Set Logo status invalid when boot manager menu is launched
++  //
++  BootLogo = NULL;
++  Status   = gBS->LocateProtocol (&gEfiBootLogoProtocolGuid, NULL, (VOID **)&BootLogo);
++  if (!EFI_ERROR (Status) && (BootLogo != NULL)) {
++    Status = BootLogo->SetBootLogo (BootLogo, NULL, 0, 0, 0, 0);
++    ASSERT_EFI_ERROR (Status);
++  }
++
++  gBS->SetWatchdogTimer (0x0000, 0x0000, 0x0000, NULL);
++
++  gStringPackHandle = HiiAddPackages (
++                        &gEfiCallerIdGuid,
++                        gImageHandle,
++                        BootManagerMenuAppStrings,
++                        NULL
++                        );
++  ASSERT (gStringPackHandle != NULL);
++
++  //
++  // Connect all prior to entering the platform setup menu.
++  //
++  EfiBootManagerConnectAll ();
++  DefaultNumber   = LoadOptionNumberUnassigned;
++  RefreshOnReturn = GetK60DefaultOption (ImageHandle, &DefaultNumber);
++  UsbHost         = NULL;
++  if (RefreshOnReturn &&
++      !EFI_ERROR (gBS->LocateProtocol (&gMondrianUsbHostProtocolGuid, NULL, (VOID **)&UsbHost))) {
++    // Connect xHCI before the first boot-option snapshot, not in a timer callback.
++    UsbHost->Poll (UsbHost);
++  }
++
++  EfiBootManagerRefreshAllBootOption ();
++
++  BootOption = EfiBootManagerGetLoadOptions (&BootOptionCount, LoadOptionTypeBoot);
++
++  if (!mModeInitialized) {
++    //
++    // After the console is ready, get current video resolution
++    // and text mode before launching setup at first time.
++    //
++    Status = gBS->HandleProtocol (
++                    gST->ConsoleOutHandle,
++                    &gEfiGraphicsOutputProtocolGuid,
++                    (VOID **)&GraphicsOutput
++                    );
++    if (EFI_ERROR (Status)) {
++      GraphicsOutput = NULL;
++    }
++
++    Status = gBS->HandleProtocol (
++                    gST->ConsoleOutHandle,
++                    &gEfiSimpleTextOutProtocolGuid,
++                    (VOID **)&SimpleTextOut
++                    );
++    if (EFI_ERROR (Status)) {
++      SimpleTextOut = NULL;
++    }
++
++    if (GraphicsOutput != NULL) {
++      //
++      // Get current video resolution and text mode.
++      //
++      mBootHorizontalResolution = GraphicsOutput->Mode->Info->HorizontalResolution;
++      mBootVerticalResolution   = GraphicsOutput->Mode->Info->VerticalResolution;
++    }
++
++    if (SimpleTextOut != NULL) {
++      Status = SimpleTextOut->QueryMode (
++                                SimpleTextOut,
++                                SimpleTextOut->Mode->Mode,
++                                &BootTextColumn,
++                                &BootTextRow
++                                );
++      mBootTextModeColumn = (UINT32)BootTextColumn;
++      mBootTextModeRow    = (UINT32)BootTextRow;
++    }
++
++    //
++    // Get user defined text mode for setup.
++    //
++    mSetupHorizontalResolution = PcdGet32 (PcdSetupVideoHorizontalResolution);
++    mSetupVerticalResolution   = PcdGet32 (PcdSetupVideoVerticalResolution);
++    mSetupTextModeColumn       = PcdGet32 (PcdSetupConOutColumn);
++    mSetupTextModeRow          = PcdGet32 (PcdSetupConOutRow);
++    mModeInitialized           = TRUE;
++  }
++
++  //
++  // Set back to conventional setup resolution
++  //
++  BdsSetConsoleMode (TRUE);
++
++  //
++  // Initialize Boot menu data
++  //
++  if (RefreshOnReturn) {
++    PlaceK60UsbOptionsAfterRescan (BootOption, BootOptionCount);
++  }
++
++  Status = InitializeBootMenuData (BootOption, BootOptionCount, &BootMenuData);
++  if (EFI_ERROR (Status)) {
++    DEBUG ((DEBUG_ERROR, "%a Failed InitializeBootMenuData %r\n", __func__, Status));
++    EfiBootManagerFreeLoadOptions (BootOption, BootOptionCount);
++    HiiRemovePackages (gStringPackHandle);
++    return Status;
++  }
++
++  return RunK60MenuLoop (ImageHandle, BootOption, BootOptionCount, &BootMenuData,
++                         UsbHost, RefreshOnReturn, DefaultNumber);
++}
+--- /dev/null
++++ b/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWifiDxe/Inventory.h
+@@ -0,0 +1,110 @@
++// SPDX-License-Identifier: GPL-2.0-only
++// Arm IHI 0062D.c sections 9, 10, 11 and 16. One snapshot after handoff.
++// Only use the guarded read-only callback, never RcIo or the RC error log.
++STATIC K60_INVENTORY mInventory;
++STATIC UINTN mMissed;
++#define ROW(B,...) UnicodeSPrint ((B),sizeof (B),__VA_ARGS__)
++
++STATIC UINT32 InventoryRead (K60_ITS_READ ReadOnly, UINTN Offset)
++{
++  UINT64 V;
++  if (ReadOnly (SMMU + Offset,&V)) return (UINT32)V;
++  ++mMissed;
++  return MAX_UINT32;
++}
++
++STATIC CONST CHAR16 *InventoryHex (CHAR16 *Text, UINT32 V)
++{
++  if (V == MAX_UINT32) return L"????????";
++  UnicodeSPrint (Text,18,L"%08x",V);
++  return Text;
++}
++
++// A one in SMR.MASK ignores the corresponding SID bit. A broad match can
++// cover multiple clients. Tags describe matches, never ownership claims.
++STATIC VOID InventoryTags (CHAR8 *Tags, UINT32 Smr)
++{
++  STATIC CONST UINT16 Targets[] = {0xe0,0x2800,0x2801,0x2803,0x2804,0x2c01,0x1c00,0x1c01};
++  STATIC CONST UINT8 Column[] = {0,1,1,1,1,1,2,3};
++  for (UINTN I=0; I<ARRAY_SIZE (Targets); ++I) {
++    if (!((Smr ^ Targets[I]) & 0x7fff & ~(Smr >> 16)))
++      Tags[Column[I]] = "UDRW"[Column[I]];
++  }
++}
++
++STATIC __attribute__((noinline)) VOID CaptureInventory (K60_ITS_READ ReadOnly)
++{
++  STATIC CHAR16 Banks[128][27];
++  K60_INVENTORY *Inv = &mInventory;
++  K60_SMMU_BANKS Layout;
++  UINT32 I0 = InventoryRead (ReadOnly,0x20);
++  UINT32 I1 = InventoryRead (ReadOnly,0x24);
++  UINT32 I2 = InventoryRead (ReadOnly,0x28);
++  UINT32 I7 = InventoryRead (ReadOnly,0x3c);
++  UINT32 Cr = InventoryRead (ReadOnly,0);
++  UINT32 Slots = I0 & 255;
++  UINT32 Rows = 0, Live = 0, WifiMatches = 0;
++  BOOLEAN Expected = FALSE;
++  CHAR16 A[9], B[9], C[9];
++  BOOLEAN Valid = I0 == Log.Id0 && Cr == Log.Sctl && (I0 & BIT27) &&
++                  I1 == Domain.Id1 && I2 == Domain.Id2 &&
++                  !(Cr & BIT3) && Slots && Slots <= 128 &&
++                  K60DecodeBanks (I1,&Layout) && K60Has4kTables (I2) &&
++                  !((I0 & BIT15) && (I2 & 0x07ff0000U));
++  ROW (Inv->Details[0],L"ID0 %s  ID1 %s  ID2 %s",
++       InventoryHex (A,I0),InventoryHex (B,I1),InventoryHex (C,I2));
++  if (I7 == MAX_UINT32) ROW (Inv->Details[1],L"ID7 ????????  V?    SMR %u  CB %u",Slots,I1 & 255);
++  else ROW (Inv->Details[1],L"ID7 %08x  V%u.%u  SMR %u  CB %u",I7,(I7>>4)&15,I7&15,Slots,I1&255);
++  if (I0 == MAX_UINT32 || I1 == MAX_UINT32) ROW (Inv->Details[1],L"ID7 %s  COUNTS UNKNOWN",InventoryHex (A,I7));
++  if (Cr == MAX_UINT32) ROW (Inv->Details[2],L"SCR0 ????????  POLICY UNKNOWN");
++  else ROW (Inv->Details[2],L"SCR0 %08x  PD%u  USF%u  UNMATCHED %a",Cr,Cr&1,(Cr>>10)&1,
++            (Cr & BIT0) ? "OFF" : (Cr & BIT10) ? "FAULT" : "PASS");
++
++  for (UINT32 I=0; Valid && I<Slots; ++I) {
++    UINT32 M = InventoryRead (ReadOnly,0x800+4*I);
++    if (!(M & BIT31)) continue;
++    UINT32 N = Rows++;
++    if (M == MAX_UINT32) {
++      ROW (Inv->Rows[N],L"%03u ???? SMR UNREADABLE",I);
++      continue;
++    }
++    ++Live;
++    CHAR8 Tags[] = "----";
++    InventoryTags (Tags,M);
++    if (Tags[3] == 'W') ++WifiMatches;
++    UINT32 R = InventoryRead (ReadOnly,0xc00+4*I);
++    UINT32 Sid = M & 0x7fff, Mask = (M>>16) & 0x7fff;
++    if (R == MAX_UINT32) {
++      ROW (Inv->Rows[N],L"%03u %a %04x %04x S2CR UNREADABLE",I,Tags,Sid,Mask);
++      continue;
++    }
++    UINT32 Type = (R>>16)&3, K = R&255;
++    if (I == Log.Slot && M == WIFI_SMR && Type == 0 && K == Log.Bank && K < Layout.Count)
++      Expected = TRUE;
++    CONST CHAR16 *Tail = L"";
++    if (Type == 3) { ++mMissed; Tail = L"RESERVED"; }
++    if (Type == 0) {
++      if (K >= Layout.Count) { ++mMissed; Tail = L"BAD CB"; }
++      else {
++        if (!Banks[K][0]) {
++          UINT32 Attr = InventoryRead (ReadOnly,0x1000+4*K);
++          UINT32 Mode = InventoryRead (ReadOnly,0x1800+4*K);
++          UINT32 Control = InventoryRead (ReadOnly,K60_SMMU_CB_OFFSET+4096*K);
++          ROW (Banks[K],L"%s %s %s",InventoryHex (A,Attr),InventoryHex (B,Mode),InventoryHex (C,Control));
++        }
++        Tail = Banks[K];
++      }
++    }
++    ROW (Inv->Rows[N],L"%03u %a %04x %04x %c%03u %s",I,Tags,Sid,Mask,"TBF?"[Type],K,Tail);
++  }
++  // A filtered table can return plausible zeroes without an abort.
++  // Require exactly the handoff match, including the selected slot.
++  if (Valid && (!Expected || WifiMatches != 1) && !mMissed) ++mMissed;
++  Inv->Pages = Rows ? (Rows+K60_INV_ROWS-1)/K60_INV_ROWS : 1;
++  for (UINT32 P=0; P<Inv->Pages; ++P)
++    ROW (Inv->Status[P],L"SMMU %a  %u/%u  LIVE %u  ERR %u%a",
++         !Valid ? "STOP" : mMissed ? "PART" : "OK",P+1,Inv->Pages,Live,(UINT32)mMissed,
++         Inv->Pages > 1 ? "  VOL PAGES" : "");
++  Perf->Inventory = Inv;
++}
++#undef ROW
+--- a/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWifiDxe/Identity.h
++++ b/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWifiDxe/Identity.h
+@@ -23,6 +23,8 @@
+ #define WIFI_TCR2_TBI (BIT6 | BIT5)
+ typedef struct {
+   UINT32 Ubs, ActiveTcr2, ActiveHint;
++  // Immutable reference for every live platform route, including UFS.
++  UINT32 Id0, Id1, Id2, Cr, Ufs, Match[128], Route[128];
+   UINT32 Smr, S2, Bank, Cb, Cbar, Cba2r;
+   UINT32 OldMatch, OldRoute, OldAttr, OldMode, OldSctlr, OldTcr, OldTcr2, OldMair;
+   EFI_PHYSICAL_ADDRESS Pool;
+@@ -112,11 +114,26 @@
+   if (D->Ubs > 5 && D->Ubs != 15) return FALSE;
+   // NUMSMRG and NUMCB are independent limits. A valid S2CR may use
+   // any implemented CB, including a stage-2-only one.
++  D->Id0 = Log.Id0;
++  D->Id1 = Id1;
++  D->Id2 = Id2;
++  D->Cr = Log.Sctl;
++  if ((D->Id0 & BIT15) && (Id2 & 0x07ff0000U)) return FALSE;
+   UINT32 Count = Log.Id0 & 255;
+   for (I = 0; I < Count; ++I) {
+     UINT32 M, R;
+     if (!Read (SMMU+0x800+4*I,&M) || !Read (SMMU+0xc00+4*I,&R)) return FALSE;
++    D->Match[I] = M;
++    D->Route[I] = R;
+     if (M & BIT31) {
++      // SEC ArmSmmuSetIdentityStream(0xe0): exact UFS match with
++      // native bypass or a translated identity bank. An all-zero
++      // S2CR is indistinguishable from filtered reads; fail closed.
++      if (!((M ^ 0xe0U) & 0x7fff & ~(M >> 16))) {
++        if (D->Ufs || M != (BIT31|0xe0U) || !R || (R & BIT17)) return FALSE;
++        D->Ufs = SMMU+0x800+4*I;
++      }
++      if ((R & 0x30000) == 0x30000) return FALSE;
+       if (!((M ^ WIFI_SID) & 0x7fff & ~(M >> 16))) return FALSE;
+       if (!(R & 0x30000)) {
+         if ((R & 255) >= Banks.Count) return FALSE;
+@@ -129,7 +146,7 @@
+       D->OldRoute = R;
+     }
+   }
+-  if (!D->Smr) return FALSE;
++  if (!D->Smr || !D->Ufs) return FALSE;
+   // Require the SEC free-bank marker, an empty context, and no other
+   // translation referencing it. Never commandeer an active/secure bank.
+   for (I = Banks.Count; I > Banks.First; ) {
+@@ -210,15 +227,26 @@
+     MicroSecondDelay (Delay);
+   }
+ }
++// Do not infer ownership from a negative scan: use a positive, stable
++// witness and pin the non-Wi-Fi matches through activation and teardown.
++STATIC BOOLEAN Visible (WIFI_DOMAIN *D)
++{
++  return D->Ufs && Is (SMMU,D->Cr) && Is (SMMU+0x20,D->Id0) &&
++         Is (SMMU+0x24,D->Id1) && Is (SMMU+0x28,D->Id2) &&
++         Is (D->Ufs,BIT31|0xe0U) &&
++         Is (D->Ufs+0x400,D->Route[(D->Ufs-SMMU-0x800)/4]);
++}
++
+ // No other live stream may point at this CB, even while M is clear.
+ // Never disable a bank taken over by a different stream during setup.
+ STATIC BOOLEAN Unreferenced (WIFI_DOMAIN *D)
+ {
+-  for (UINT32 I=0; I<(Log.Id0 & 255); ++I) {
++  if (!Visible (D)) return FALSE;
++  for (UINT32 I=0; I<(D->Id0 & 255); ++I) {
+     UINT32 M, R, A = SMMU+0x800+4*I;
+-    if (!Read (A,&M)) return FALSE;
++    if (!Read (A,&M) || M != D->Match[I]) return FALSE;
+     if (!(M & BIT31)) continue;
+-    if (!Read (A+0x400,&R) || (!(R & 0x30000) && (R & 255)==D->Bank))
++    if (!Read (A+0x400,&R) || R != D->Route[I] || (!(R & 0x30000) && (R & 255)==D->Bank))
+       return FALSE;
+   }
+   return TRUE;
+@@ -228,12 +256,13 @@
+ {
+   // Recheck the routing and translation regime after programming and just
+   // before publishing PCI0. SID 1c00 remains denied. No global bypass.
+-  for (UINT32 I=0; I<(Log.Id0 & 255); ++I) {
++  if (!Visible (D)) return FALSE;
++  for (UINT32 I=0; I<(D->Id0 & 255); ++I) {
+     UINT32 M, R, A = SMMU+0x800+4*I;
+-    if (!Read (A,&M)) return FALSE;
++    if (!Read (A,&M) || (A != D->Smr && M != D->Match[I])) return FALSE;
+     if (!(M & BIT31) || A==D->Smr) continue;
+     if (!((M ^ WIFI_SID) & 0x7fff & ~(M >> 16)) ||
+-        !Read (A+0x400,&R) ||
++        !Read (A+0x400,&R) || R != D->Route[I] ||
+         (!(R & 0x30000) && (R & 255)==D->Bank) ||
+         (!((M ^ 0x1c00) & 0x7fff & ~(M >> 16)) && (R & 0x30000)!=0x20000))
+       return FALSE;
+@@ -251,12 +280,15 @@
+   // all live stream references and the complete idle state before writing.
+   WIFI_DOMAIN Check = {0};
+   if (!SelectBank (D) || !BuildIdentity (D) || !SelectBank (&Check) ||
++      Check.Id0 != D->Id0 || Check.Id1 != D->Id1 || Check.Id2 != D->Id2 ||
++      Check.Cr != D->Cr || Check.Ufs != D->Ufs ||
+       Check.Ubs != D->Ubs || Check.Bank != D->Bank || Check.Smr != D->Smr ||
+       Check.OldMatch != D->OldMatch || Check.OldRoute != D->OldRoute ||
+       Check.OldAttr != D->OldAttr || Check.OldMode != D->OldMode ||
+       Check.OldTcr != D->OldTcr || Check.OldTcr2 != D->OldTcr2 ||
+       Check.OldMair != D->OldMair || !Unreferenced (D) ||
+-      !SavedControl (D) || !QuietBank (D->Cb)) return FALSE;
++      !SavedControl (D) || !QuietBank (D->Cb) ||
++      !Is (D->Smr,D->OldMatch) || !Is (D->S2,D->OldRoute) || !Visible (D)) return FALSE;
+   D->Prepared = TRUE;
+   UINT32 C = D->Cb;
+   // S1, 32-bit input/output, 4K granule, TTBR1 disabled. No fault IRQ.
+@@ -271,7 +303,7 @@
+       !Is (C+0x10,D->ActiveTcr2) ||
+       !Is (D->Smr,D->OldMatch) || !Is (D->S2,D->OldRoute)) return FALSE;
+   D->Routed = TRUE;
+-  if (!Set (D->S2,D->Bank)) return FALSE;
++  if (!Set (D->S2,D->Bank) || !Visible (D) || !Is (D->Smr,D->OldMatch)) return FALSE;
+   D->Valid = TRUE;
+   return Set (D->Smr,WIFI_SMR) && RouteIntact (D);
+ }
+@@ -279,9 +311,11 @@
+ {
+   UINT32 C = D->Cb, V;
+   // Do not overwrite a replacement SMR, even if an earlier store failed.
+-  if (D->Valid && (!Read (D->Smr,&V) ||
+-      (V != D->OldMatch && (V != WIFI_SMR || !Set (D->Smr,D->OldMatch)))))
+-    return FALSE;
++  // Even if OldMatch was zero, require the live nonzero match before
++  // detaching it. A refused store and a hidden live route look alike.
++  if (D->Prepared && !Visible (D)) return FALSE;
++  if (D->Valid && (!Is (D->Smr,WIFI_SMR) || !Is (D->S2,D->Bank) ||
++                   !Set (D->Smr,D->OldMatch))) return FALSE;
+   if (D->Routed && (!Is (D->Smr,D->OldMatch) || !Set (D->S2,D->OldRoute))) return FALSE;
+   // Detach, drain and confirm M=0 before clearing TTBR0. Restore SCTLR
+   // last in its original CBAR/CBA2R format, including the saved IRQ bits.
+@@ -299,6 +333,12 @@
+       !ProgramTcr2 (D,D->OldTcr2,&V) || !Set (C+0x30,D->OldTcr) ||
+       !Set (C+0x38,D->OldMair) || !QuietBank (C) ||
+       !Write (C,D->OldSctlr) || !SavedControl (D) ||
+-      !Is (C+0x10,V) || !QuietBank (C))) return FALSE;
++      !Is (C+0x10,V) || !QuietBank (C) ||
++      // Re-read after all format and control changes, not just per-store.
++      !Is (D->Cbar,D->OldAttr) || !Is (D->Cba2r,D->OldMode) ||
++      !Is (C+0x20,0) || !Is (C+0x24,0) || !Is (C+0x28,0) || !Is (C+0x2c,0) ||
++      !Is (C+0x30,D->OldTcr) || !Is (C+0x38,D->OldMair) ||
++      !SavedControl (D) || !Unreferenced (D) ||
++      !Is (D->Smr,D->OldMatch) || !Is (D->S2,D->OldRoute) || !Visible (D))) return FALSE;
+   return !D->Pool || !EFI_ERROR (gBS->FreePages (D->Pool,WIFI_PAGES));
+ }
+--- a/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWifiDxe/Phase2.h
++++ b/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWifiDxe/Phase2.h
+@@ -290,6 +290,7 @@
+       // STOP! must identify the failed teardown access, not an unrelated
+       // value saved before rollback. Preserve the first guarded abort.
+       Log.Cleanup |= BIT8;
++      Perf->WifiDirty = TRUE;
+       A = Log.Last;
+       V = Log.Value;
+     }
+--- a/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWifiDxe/Wifi.c
++++ b/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWifiDxe/Wifi.c
+@@ -392,6 +392,9 @@
+ 
+ #if MONDRIAN_WIFI_ITS_DIAG
+ #include "ItsSnapshot.h"
++#if MONDRIAN_SMMU_INVENTORY
++#include "Inventory.h"
++#endif
+ STATIC VOID EFIAPI Run (K60_RC_IO Accessor, K60_ITS_READ Probe)
+ #else
+ STATIC VOID EFIAPI Run (K60_RC_IO Accessor)
+@@ -458,8 +461,12 @@
+                    Log.Fault ? " ABT" : "", Log.Pending ? " TCS!" : (Perf->WifiDirty ? " STOP!" : ""), Published ? "" : " ACPI!");
+ #if MONDRIAN_WIFI_ITS_DIAG
+   // After KWFI, never let diagnostic results influence handoff or rollback.
+-  if (Published && !Log.Stage && (Log.Flags & BIT2) && !Perf->WifiDirty && Probe)
++  if (Published && !Log.Stage && (Log.Flags & BIT2) && !Perf->WifiDirty && Probe) {
+     ItsSnapshot (Probe);
++#if MONDRIAN_SMMU_INVENTORY
++    CaptureInventory (Probe);
++#endif
++  }
+ #endif
+ }
+ 
+--- a/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWifiDxe/MondrianWifiDxe.inf
++++ b/Platforms/Xiaomi/mondrianPkg/Drivers/MondrianWifiDxe/MondrianWifiDxe.inf
+@@ -10,6 +10,8 @@
+   Phase2.h
+   Capabilities.h
+   Identity.h
++  ItsSnapshot.h
++  Inventory.h
+   Power.h
+   Qmp.h
+ [Packages]
+--- a/scripts/test-win11-wifi.py
++++ b/scripts/test-win11-wifi.py
+@@ -142,7 +142,7 @@
+                 hint_s2_acpi=20,hint_tlbstatus=0,aborthint=19)
+ hint_cases.update(dict.fromkeys(hint_bad,19))
+ hint_rw=('hint_rw','hint_sync_rw','hint_restore_rw')
+-hint_stop=('hint_restore_bad','hint_timeout')
++hint_stop=('hint_restore_bad','hint_timeout','hint_smr','hint_s2_acpi')
+ # Model raw PCI Type 0 DWORDs, never a BAR probe or a PCI write.
+ cap_default={4:1<<20,0x10:4,0x3c:0x1ff,0x34:0x40,0x40:0x5001,0x44:0,
+              0x50:0x00887005,0x70:0x10}
+@@ -218,7 +218,12 @@
+             'MBI 800-831 EN:00000000 PD:00000000 AC:00000000',
+             'CFG 800:AAAAAAAA 816:AAAAAAAA BUSY:0000/0000']
+ screen_cases={}
+-def check(case,stage,probe='normal',idx=-1):
++inventory='--inventory' in sys.argv
++invrecords={}
++def check(case,stage,probe='normal',idx=-1,scenario='',inject=None,safety=''):
++    filtered=[]
++    captured=[]
++    invregs={}
+     observed=[]
+     model=dict(gic_model)
+     if probe=='active':model[I]=1
+@@ -296,6 +301,7 @@
+              id2ff=0xffffffff).get(case,0x1322)
+     if case in tbi_cases or case in hint_cases:
+         id2=0x1022|(tbi_ubs.get(case,15 if case=='tbi64_rw' else 5)<<8)
++    if scenario=='first':id1=0x6001004b
+     total=id1&255
+     first=(id1>>16)&255
+     chosen=dict(old128=127,skipref=73,skipbusy=73,skipttbr=73,skipfsr=73,
+@@ -368,6 +374,40 @@
+         if case=='hw903' or case in hint_cases:
+             regs.update({S+0xc00:74,S+0x808:0x80002800,S+0xc08:73,
+                          S+0x1128:0x100ff,S+0x1124:0x100ff})
++    if safety:
++        assert case=='hwbc' and inventory and chosen==5
++        if safety=='ufs-duplicate':regs.update({S+0x810:0x800000e0,S+0xc10:74})
++        if safety=='ufs-fault':regs[S+0xc00]=0x20000
++        if safety=='ufs-mask':regs[S+0x800]=0x800100e0
++        if safety=='late-s2':regs[S+0xc04]=0x200ff
++        if safety=='late-smr':regs[S+0x804]=0x1c01
++    if scenario:
++        assert inventory and case=='hwbc' and probe=='hw'
++        if scenario=='dense':
++            regs[S+32]=0x4c017e80
++        elif scenario=='real':
++            regs[S+32]=0x4c017e78
++        invregs.update({S+60:0x23,S+0x808:0x84022800,S+0x80c:0x80001c00,S+0xc0c:0x20000,
++                        S+0x810:0x80001234,S+0xc10:0x100ff,S+0x814:0x80002801,S+0xc14:73})
++        if scenario=='dense':
++            for ix in range(128):
++                if ix==1:continue
++                invregs[S+0x800+4*ix]=0x80000000|ix
++                invregs[S+0xc00+4*ix]=ix%75
++        if scenario=='no-live':invregs.update({S+0x800+4*i:0 for i in range(24)})
++        if scenario=='missing':invregs[S+0x804]=0
++        if scenario=='wifi-bypass':invregs[S+0xc04]=0x10005
++        if scenario=='wrong-bank':invregs[S+0xc04]=4
++        if scenario=='badcb':invregs[S+0xc00]=75
++        if scenario=='reserved':invregs[S+0xc00]=0x30000
++        if scenario=='broad':invregs[S+0x810]=0xffff1234
++        if scenario=='changed':invregs[S+32]=0x4c017e81
++        if scenario=='ext':invregs[S]=regs[S]|8
++        if scenario=='badlayout':invregs[S+36]=0x7000004b
++        if scenario=='first':invregs[S+36]=0x6001004b;invregs[S+0xc00]=0
++        if scenario=='drift1':invregs[S+36]=0x6000004a
++        if scenario=='drift2':invregs[S+40]=id2^1
++        if scenario=='bad4k':invregs[S+40]=0
+     saved={p:regs.get(p,0) for p in (bank,cbar,mode,bank+0x10,bank+0x20,bank+0x24,
+                                      bank+0x28,bank+0x2c,bank+0x30,bank+0x38,bank+0x58)}
+     if case in pins:
+@@ -399,6 +439,8 @@
+             if phase2:
+                 if (case=='mcfg' and data[:4]==b'MCFG' or case=='iort' and data[:4]==b'IORT'
+                     or case in ('pci','uninstall','rollbackpci','sctl_rollback','sctl_ro','sctl_disable','sctl_restore','abortrestore','fmt_rollback','fmt_restore32','fsr_drain','fsr_postsync') and data==pci):return ret(1<<63)
++                if data==pci and safety.startswith('late-'):
++                    return ret(1<<63)
+                 if data==pci:
+                     # Simulated protocol notification after installing PCI0.
+                     changes={'cb_mse':(D+4,0),'cb_bme':(F+4,4),'cb_status':(F+4,0x80000),
+@@ -490,7 +532,9 @@
+                  case=='abortlast' and p==F+0xffffc)
+         if S+0x1000<=p<S+0x2000 or S+0x80000<=p<S+0x100000:
+             ix=(p-S-0x80000)//4096 if p>=S+0x80000 else ((p-S)&0x7ff)//4
+-            assert id1>>28==6 and first<=ix<total<=128 and id2&4096 and id2!=0xffffffff
++            # Diagnostic reads include referenced S2-only banks. RC access still requires a stage-1 bank.
++            assert id1>>28==6 and 0<=ix<total<=128 and id2&4096 and id2!=0xffffffff
++            if ix<first:assert inventory and pc==sym["ItsLoad32"] and not wr and tables[-1][:4]==b"KWFI"
+         badread |= case=='aborthint' and p==bank and not wr and regs[bank]==0x27
+         badread |= p==fsr and (case=='abortfsr' or case=='abortfsrlate' and (D+4,2) in writes)
+         badread |= p==tcr2 and wr and ((case=='aborttbi' and v==0x38010) or
+@@ -502,7 +546,16 @@
+         if diag and F<=p<F+4096:
+             assert not wr and not p%4 and p<F+256
+         badread |= case in cap_abort and p==F+cap_abort[case]
+-        if its and pc in (sym['ItsLoad32'],sym['ItsLoad64']):
++        if inventory and pc==sym['ItsLoad32'] and S<=p<S+0x100000:
++            assert not wr and tables[-1][:4]==b'KWFI' and not p%4
++            off=p-S
++            assert off in (0,32,36,40,60) or any(0<=off-b<4*(regs[S+32]&255) for b in (0x800,0xc00)) or any(0<=off-b<4*total for b in (0x1000,0x1800)) or (off>=0x80000 and not off%4096 and off<0x80000+4096*total)
++            captured.append(off)
++            if inject==off:
++                if scenario=='ones':return ret(0xffffffff)
++                badread=True
++            else:return ret(invregs.get(p,regs.get(p,0)))
++        elif its and pc in (sym['ItsLoad32'],sym['ItsLoad64']):
+             assert tables[-1][:4]==b'KWFI'
+             n=len(observed)
+             assert seqg[n]==p and pc==sym['ItsLoad32' if p in g32 else 'ItsLoad64'],(case,n,hex(p))
+@@ -519,6 +572,24 @@
+             mu.reg_write(LR,END+28);mu.reg_write(X0,0);mu.reg_write(X0+1,ctx)
+             mu.reg_write(PC,sym['CommonCExceptionHandler'])
+             return
++        if safety and not wr:
++            # Reads can silently return zero while the MMIO write hook
++            # below continues to program the backing register file.
++            smr=S+0x800<=p<S+0xa00
++            bound=(S+0x804,0x80001c01) in writes
++            restored=(bank,IDLE) in writes
++            if ((safety=='zero-all' and smr) or
++                (safety=='zero-ufs' and p==S+0x800) or
++                (safety=='zero-ufs-route' and p==S+0xc00) or
++                (safety=='zero-second' and cache and smr) or
++                (safety=='s2-zero' and (S+0xc04,5) in writes and smr) or
++                (safety=='bound-zero' and bound and smr) or
++                (safety=='bound-slot' and bound and p==S+0x804) or
++                (safety=='late-all' and restored and smr) or
++                (restored and p=={'late-smr':S+0x804,'late-s2':S+0xc04,'late-cbar':cbar,
++                 'late-mode':mode,'late-sctl':bank,'late-tcr2':tcr2}.get(safety))):
++                filtered.append((p,regs.get(p,0)))
++                return ret(0)
+         if not wr:
+             if case=='slow_sync' and p==bank+0x7f4 and reads.count(p)<120:
+                 reads.append(p)
+@@ -650,6 +721,8 @@
+             assert regs.get(D+0x8bc,0)&1
+             if case=='bridge':v=0
+         regs[p]=v
++        if safety=='late-ttbr' and p==bank and v==IDLE:regs[bank+0x20]=pool
++        if safety=='late-mair' and p==bank and v==IDLE:regs[bank+0x38]=0x77
+         if case=='xo-owner-failed' and p==pin(204):regs[p]&=~0x1000
+         if p==G+4 and case!='gdsc':regs[p]=1<<31
+         if p in [G+0x64,G+0x48] and case!='clock':regs[p]=0
+@@ -687,8 +760,51 @@
+     fields=struct.unpack_from('<20I',t,36)
+     msg=a.read(perf+368,104).decode('utf-16le').split('\0')[0]
+     print(case,msg,'writes',len(writes))
+-    assert fields[0]==stage and fields[18]==dict(sync=256,uninstall=512,cb_drop=512,reverr=1024,sctl_disable=256,sctl_restore=256,abortrestore=256,sctl_takeover=256,fmt_stuckmair=256).get(case,256 if case in quarantine or case in tbi_stop or case in hint_stop else 0),(case,[hex(x) for x in fields])
+-    assert bool(aborts)==(case.startswith('abort') or probe=='abort')
++    if safety:
++        dirty=safety.startswith(('bound-','late-','s2-'))
++        assert fields[0]==stage and fields[18]==256*dirty,(safety,fields)
++        assert bool(a.read(perf+472,1)[0])==dirty and ('STOP!' in msg)==dirty
++        assert not captured and list(live.values())==[ssdt,t]
++        assert not regs.get(D+4,0)&7 and not regs[pin(94)+4]&2
++        protected={S+0x800,S+0xc00,S+0x1128,S+0x1928}
++        assert not any(p in protected or S+0xca000<=p<S+0xcb000 for p,v in writes)
++        if dirty:
++            assert not freed and ((S+0x804,0x80001c01) in writes)==(safety!='s2-zero')
++            if safety=='s2-zero':
++                assert regs.get(S+0x804,0)==0 and regs[S+0xc04]==5
++            elif safety.startswith('bound-'):
++                assert regs[S+0x804]==0x80001c01 and regs[S+0xc04]==5 and (bank,0) not in writes
++            else:assert (bank,IDLE) in writes
++        else:
++            assert not any(S<=p<S+0x200000 for p,v in writes)
++            assert freed==([pool] if safety=='zero-second' else [])
++        if not safety.startswith('ufs-') and safety not in ('late-mair','late-ttbr'):
++            assert filtered and any(v for p,v in filtered),(safety,filtered)
++        print('PASS H1',safety,'stage',stage,'dirty',dirty,'pool retained' if dirty else 'zero SMMU writes')
++        return
++    assert fields[0]==stage and fields[18]==dict(slot=256,sync=256,uninstall=512,cb_drop=512,reverr=1024,sctl_disable=256,sctl_restore=256,abortrestore=256,sctl_takeover=256,fmt_stuckmair=256).get(case,256 if case=='late-sid' or case in quarantine or case in tbi_stop or case in hint_stop else 0),(case,[hex(x) for x in fields])
++    assert bool(aborts)==(case.startswith('abort') or probe=='abort' or scenario=='invabort')
++    if inventory:
++        ptr=int.from_bytes(a.read(perf+896,8),'little')
++        if stage:
++            assert not ptr and not captured
++        else:
++            assert ptr and len(captured)==len(set(captured))
++            assert not captured or captured[:5]==[32,36,40,60,0]
++            inv=a.read(ptr,4+139*104)
++            pages=int.from_bytes(inv[:4],'little')
++            assert 1<=pages<=8
++            lines=[inv[4+i*104:4+(i+1)*104].decode('utf16').split(chr(0))[0] for i in range(139)]
++            assert max(map(len,lines))<=51
++            if scenario:
++                assert len(writes)==615 and regs[D+4]&7==2 and not regs.get(F+4,0)&7
++                assert not a.read(perf+472,1)[0] and [k[:4] for k in tables]==[b'SSDT',b'MCFG',b'SSDT',b'KWFI']
++                assert inject==None or inject in captured
++                if inject!=None:
++                    assert 'ERR 1' in lines[0] and ('STOP' in lines[0] or 'PART' in lines[0])
++                invrecords[scenario]=(captured,lines,inv)
++                print('INV',scenario,inject,len(captured),lines[0])
++                if scenario in ['real','badcb']: print(*[x for x in lines[8:19] if x],sep=chr(10))
+     if its:
+         def row(i):return a.read(perf+474+i*104,104).decode('utf-16le').split('\0')[0]
+         rows=[row(i) for i in range(4)]
+@@ -742,8 +858,22 @@
+                 a.run(sym[key],END,*args)
+                 return a.arg(0)
+             assert not invoke('ItsWidth',I)
++            if inventory:
++                assert not invoke('ItsWidth',S) and not invoke('ItsWidth',S+0x3c)
+             if mbi:assert all(not invoke('ItsWidth',addr) for addr in mbi_addr)
+             a.write(sym['mRcActive'],b'\1')
++            if inventory:
++                accepted={0,32,36,40,60}
++                for j in range(24):accepted.update((0x800+j*4,0xc00+j*4))
++                for j in range(75):accepted.update((0x1000+j*4,0x1800+j*4,0x80000+j*4096))
++                for off in (*range(0,0x2000,4),*(0x80000+4096*j+k for j in range(128) for k in (0,4,8,16,32,40,48,88,0x610,0x7f0))):
++                    assert invoke('ItsWidth',S+off)==(4 if off in accepted else 0)
++                for off in accepted:
++                    assert all(not invoke('ItsWidth',S+off+i) for i in (1,2,3))
++                for addr in range(0x17110000,0x17111000):
++                    assert not invoke('ItsWidth',addr) and not invoke('RcAllowed',addr,1) and not invoke('RcAllowed',addr,0)
++                assert not invoke('RcAllowed',S+60,1) and not invoke('RcAllowed',S+60,0)
++                print('PASS 3328 aligned SMMU guard cases, unaligned denials, 4096 MBI alias bytes forbidden')
+             for addr in set(seqg):
+                 assert invoke('ItsWidth',addr)==(4 if addr in g32 else 8)
+                 assert not invoke('RcAllowed',addr,1) and not invoke('RcAllowed',addr,0)
+@@ -853,7 +983,11 @@
+                 print('PASS CB5 15085000 request 1027 read 27, TLBIASID 5, S2CR 5, SMR 80001c01,', 'WRC0 only' if hold else 'PCI0')
+         elif case in hint_stop:
+             assert not freed and fields[18]==256
+-            assert fields[2]==(bank if case=='hint_restore_bad' else bank+0x7f4)
++            assert fields[2]==dict(hint_smr=S+0x804,hint_s2_acpi=S+0xc04,hint_restore_bad=bank).get(case,bank+0x7f4)
++            if case in ('hint_smr','hint_s2_acpi'):
++                assert (bank,0) not in writes and (S+0x804,0) not in writes
++                assert regs[S+0xc04]==(5 if case=='hint_smr' else 4)
++                assert regs[S+0x804]==(0 if case=='hint_smr' else 0x80001c01)
+         else:
+             assert freed==[pool] and all(regs.get(p,0)==v for p,v in saved.items())
+             if stage==19 and case not in ('hint_bound','hint_smr'):
+@@ -975,7 +1109,7 @@
+         assert list(live.values())==(tables[1:] if case=='cb_drop' else [tables[1 if no_iort else 2],ssdt,t] if case=='uninstall' else [ssdt,t])
+         assert not regs.get(D+4,0)&7
+         if case=='racebank':original[S+0xc08]=chosen
+-        assert all(regs.get(x,0)==y for x,y in original.items())
++        assert all(regs.get(x,0)==y for x,y in original.items() if case not in ('slot','hint_smr','hint_s2_acpi') or x not in (S+0x804,S+0xc04))
+         if case in ('allstage2','badstage2','empty','largelayout','wrongpage','wrongshift',
+                     'id1ff','layout','otherfmt','nofmt','id2ff','badref','racebank','racecb',
+                     'bankbusy','nofree','bankref','abortid2','abortcbar'):
+@@ -998,6 +1132,10 @@
+         if case not in ('blocked','own','reverr'):
+             assert not regs[A+4] and not regs.get(A+0x204,0) and not regs[P]&(1<<26)
+         if case in ('mcfg','iort','pci','abortcb','s2refuse'):assert freed==[pool] and not regs[bank]
++        if case=='late-sid':assert not freed and (bank,0) not in writes and fields[2]==S+0x80c
++        if case=='slot':
++            assert not freed and regs[S+0x804]==0 and regs[S+0xc04]==chosen
++            assert (bank,0) not in writes and fields[2]==S+0x804
+         if case=='sync':assert not freed
+     a.uc.reg_write(LR,END)
+     a.run(sym['K60WifiDispatch'],END,a.addr['Run'])
+@@ -1074,7 +1212,7 @@
+ 
+ # Render the actual 1440x3200 dark card menu twice. Only GOP and HII/BS
+ # boundaries are stubbed. The Wi-Fi line must not hide a card or the header.
+-def menu_frame(msg,extra=()):
++def menu_frame(msg,extra=(),inventory_data=None,page=0):
+     a=Arm(next(root.rglob('DEBUG/BootManagerMenuApp.dll')))
+     st,bs,gop,perf,menu,mode,info,label=range(0x301000,0x309000,4096)
+     canvas=0x2000000
+@@ -1089,6 +1227,10 @@
+     a.ptr(gop+24,mode)
+     a.ptr(mode+8,info)
+     a.write(info+4,struct.pack('<II',w,h))
++    if inventory_data:
++        a.ptr(perf+896,0x350000)
++        a.write(0x350000,inventory_data)
++        a.ptr(a.addr['mInventoryPage'],page)
+     a.ptr(menu+8,1)
+     a.ptr(menu+16,menu+256)
+     a.ptr(menu+256,1)
+--- /dev/null
++++ b/scripts/test-smmu-inventory.py
+@@ -0,0 +1,68 @@
++from pathlib import Path
++p=Path('scripts/test-win11-wifi.py')
++exec(p.read_text().split('for name,stage in cases.items():check(name,stage)')[0])
++check('hwbc',0,'hw',scenario='real')
++assert inventory and mbi and ep_only and no_iort
++for case in ('dense','badcb','reserved','broad','changed','ext','badlayout','first','bad4k','sample'):
++    check('hwbc',0,'hw',scenario=case)
++def output(name):
++    reads,lines,data=invrecords[name]
++    return reads,lines[0],lines[11:]
++for case in ('sample','real','dense'):
++    reads,status,lines=output(case)
++    n={'sample':24,'real':120,'dense':128}[case]
++    assert [p for p in reads if 0x800<=p<0xa00]==[0x800+4*i for i in range(n)]
++    assert len(reads)==(486 if n==128 else n+20),(case,len(reads))
++    assert 'SMMU OK' in status
++    assert len([t for t in lines if t])==(128 if n==128 else 6)
++    assert '---W 1C01 0000 T005 0001F300 00000001 00000027' in lines[1]
++    if n==128:
++        assert all(s.startswith('%03d '%i) for i,s in enumerate(lines))
++        assert all(f'{j+1}/8' in t for j,t in enumerate(invrecords[case][1][:8]))
++    else:
++        assert 'U--- 00E0 0000 T074' in lines[0] and '-D-- 2800 0402 T073' in lines[2]
++        assert '--R- 1C00 0000 F000' in lines[3] and '---- 1234 0000 B255' in lines[4]
++        assert '-D-- 2801 0000 T073' in lines[5]
++assert 'UDRW 1234 7FFF' in output('broad')[2][4]
++assert 'BAD CB' in output('badcb')[2][0]
++assert 'RESERVED' in output('reserved')[2][0]
++for k in ['changed','badlayout','ext','bad4k']:
++    reads,status,lines=output(k)
++    assert 'STOP' in status and len(reads)==5 and not any(lines)
++assert 'T000' in output('first')[2][0] and 0x80000 in output('first')[0]
++for k in ['real','dense','badcb','broad','changed']:
++    (work/'checks'/('inventory-'+k+'.bin')).write_bytes(invrecords[k][2])
++sites=output('sample')[0]
++for mode in ('invabort','ones'):
++    for off in sites:
++        check('hwbc',0,'hw',scenario=mode,inject=off)
++        reads,status,lines=output(mode)
++        if off in [32,36,40,0]:
++            assert len(reads)==5 and 'STOP' in status
++        if off in [0x800,0xc00]:assert 'UNREADABLE' in lines[0]
++        if off in [0x1000+74*4,0x1800+74*4,0x80000+74*4096]:
++            assert '????????' in lines[0]
++        if off==0xc04 and mode=='invabort':
++            (work/'checks/inventory-fault.bin').write_bytes(invrecords[mode][2])
++print('PASS inventory: 11 profiles,',len(sites),'precise aborts and',len(sites),'all-ones injections; 615 stores each, no rollback, no EBS veto')
++
++for fault in ['zero-all','zero-ufs','zero-ufs-route','zero-second','ufs-duplicate','ufs-fault','ufs-mask',
++              's2-zero','bound-zero','bound-slot','late-all','late-smr','late-s2','late-cbar','late-mode',
++              'late-sctl','late-tcr2','late-ttbr','late-mair']:
++    check('hwbc',20 if fault.startswith('late-') else 19,'hw',safety=fault)
++for fault in ['no-live','missing','wifi-bypass','wrong-bank']:
++    check('hwbc',0,'hw',scenario=fault)
++    _,status,lines=output(fault)
++    assert 'SMMU PART' in status and 'ERR 1' in status and 'SMMU OK' not in status
++    if fault=='no-live':assert 'LIVE 0 ' in status and not any(lines)
++    if fault=='missing':assert not any('---W' in t for t in lines)
++    if fault=='wifi-bypass':assert 'B005' in lines[1]
++    if fault=='wrong-bank':assert 'T004' in lines[1]
++    (work/'checks'/('inventory-'+fault+'.bin')).write_bytes(invrecords[fault][2])
++    print('PASS M1',fault,status)
++
++for fault in ('drift1','drift2'):
++    check('hwbc',0,'hw',scenario=fault)
++    reads,status,lines=output(fault)
++    assert len(reads)==5 and 'SMMU STOP' in status and not any(lines)
++    print('PASS M1',fault,status)
+--- /dev/null
++++ b/scripts/inventory-gop.py
+@@ -0,0 +1,107 @@
++"""Render actual linked ARM64 boot menu, check pixel bounds against independent font layout."""
++from pathlib import Path
++import runpy,sys,struct,re,zlib
++import unicorn as uc
++from unicorn.arm64_const import UC_ARM64_REG_PC as PC, UC_ARM64_REG_X30 as LR, UC_ARM64_REG_X0 as X0
++work=Path(sys.argv[1]);c=work/'checks'
++emu=runpy.run_path('scripts/test-winpe-ddr16.py')
++Arm,END=emu['Arm'],emu['END']
++root=Path('Build/mondrianWin11InstallPkg/DEBUG_CLANGPDB/AARCH64')
++src=Path('scripts/test-win11-wifi.py').read_text()
++exec(src[src.index('def menu_frame('):src.index('plain=menu_frame(')])
++a=Arm(next(root.rglob('DEBUG/BootManagerMenuApp.dll')))
++for pages in (0,1,2,8):
++    a.ptr(a.addr['mInventoryPages'],pages)
++    pos=0
++    for inc in [False,True]+[True]*9+[False]*9:
++        a.uc.reg_write(LR,END)
++        a.run(a.addr['InventoryScroll'],END,int(inc))
++        pos=(pos+(1 if inc else -1))%max(1,pages)
++        assert int.from_bytes(a.read(a.addr['mInventoryPage'],8),'little')==pos
++    assert pos==0
++print('PASS linked InventoryScroll 80 transitions')
++msg='Wi-Fi M32/1/32- X- B64:00000004 P0 D0 C0002'
++extra=['GIC D016B001F L1 M1 N31 ITS C80000000','ID 47000070 P30 T000000150003E731 D32 E8',
++       'MBI 800-831 EN:00000000 PD:00000000 AC:00000000','CFG 800:00000000 816:00000000 BUSY:0000/0000']
++font=Path('Mu_Basecore/MdeModulePkg/Application/BootManagerMenuApp/K60ModernMenu.h').read_text().split('mK60Font[95][5] = {')[1].split('};')[0]
++cols=[int(x) for x in re.findall(r'\d+',font)]
++assert len(cols)==475
++def png(name,frame):
++    def chunk(k,b):return struct.pack('>I',len(b))+k+b+struct.pack('>I',zlib.crc32(k+b))
++    def line(row):
++        rgb=bytearray(4320);rgb[::3]=row[2::4];rgb[1::3]=row[1::4];rgb[2::3]=row[::4]
++        return b'\0'+rgb
++    data=b''.join(line(frame[y*5760:(y+1)*5760]) for y in range(3200))
++    (c/name).write_bytes(bytes.fromhex('89504e470d0a1a0a')+chunk(b'IHDR',struct.pack('>2I5B',1440,3200,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b''))
++base=menu_frame(msg,extra)
++def footer(multi):
++    buf=bytearray(base[2912*5760:])
++    if multi:
++        # Exact glyph raster of only the two altered labels. The rest must match.
++        for x,n,text in ((600,4,'Page'),(912,6,'Menu')):
++            for y in range(28):
++                for dx in range(24*n):
++                    i,j=divmod(dx,24)
++                    bit=i<len(text) and j<20 and cols[(ord(text[i])-32)*5+j//4]>>(y//4)&1
++                    k=(3042-2912+y)*5760+(x+dx)*4
++                    buf[k:k+4]=bytes((158,148,139,0) if bit else (20,14,11,0))
++    return bytes(buf)
++for name in ('real','dense','broad','changed','fault','badcb','no-live','missing','wifi-bypass','wrong-bank'):
++    data=(c/f'inventory-{name}.bin').read_bytes()
++    count=int.from_bytes(data[:4],'little')
++    lines=[data[4+i*104:4+(i+1)*104].decode('utf16').split(chr(0))[0] for i in range(139)]
++    for page in range(count):
++        frame=menu_frame(msg,extra,data,page)
++        assert frame[:546*5760]==base[:546*5760] and frame[2912*5760:]==footer(count>1)
++        expected=bytearray()
++        def rgb(r,g,b):return bytes([b,g,r,0])
++        accent=rgb(34,211,238)
++        def row(text,color):
++            assert len(text)<=51 and text.isascii()
++            layer=bytearray(rgb(11,14,20)*(1440*44))
++            for i,ch in enumerate(text):
++                for j in range(5):
++                    for k in range(7):
++                        if cols[5*(ord(ch)-32)+j]>>k&1:
++                            for dy in range(4):
++                                off=5760*(4*k+dy)+4*(100+24*i+4*j)
++                                layer[off:off+16]=color*4
++            expected.extend(layer)
++        row(lines[page],accent)
++        for t in lines[8:11]:row(t,rgb(230,237,243))
++        expected+=rgb(11,14,20)*(12*1440)
++        row('IDX UDRW SID  MASK TYPE CBAR     CBA2R    SCTLR',rgb(139,148,158))
++        for s in lines[11+16*page:27+16*page]:
++            if not s:break
++            ink=rgb(255,184,92) if s[4]=='?' else rgb(113,235,176) if s[4]=='U' else rgb(194,178,255) if s[5]=='D' else accent if s[6]=='R' or s[7]=='W' else rgb(255,255,255)
++            row(s,ink)
++        y=554+len(expected)//5760
++        assert frame[554*5760:y*5760]==expected
++        assert frame[y*5760+400:y*5760+5360]==rgb(33,38,45)*1240
++        start=(y+44)*5760
++        assert frame[start:start+240*5760]==base[546*5760:786*5760]
++        print('PASS',name,page+1,'of',count,'exact panel pixels, untouched header, shifted card, exact mode footer')
++        if name in ('real','dense','fault') and page==0:png('menu-'+name+'.png',frame)
++# Drive the very same linked menu using a realistic list and a long list.
++# HII string IDs are UINT16 and SelectItem is at byte 32 on this ABI.
++drawer=src[src.index('def menu_frame('):src.index('plain=menu_frame(')]
++drawer=drawer.replace('a.ptr(menu+8,1)','a.ptr(menu+8,len(labels));a.ptr(menu+32,selected)')
++drawer=drawer.replace('    a.ptr(menu+256,1)',"""    for i,text in enumerate(labels):
++        a.write(menu+256+i*2,struct.pack('<H',i+1))
++        a.write(label+i*128,(text+chr(0)).encode('utf-16le'))""")
++drawer=drawer.replace('label if pc==','label+(a.arg(1)-1)*128 if pc==')
++drawer=drawer.replace("    a.write(label,'USB boot: K60'.encode('utf-16le'))", '')
++exec(drawer)
++for case,selected,n in [('real',0,4),('dense',0,4),('dense',9,10),('changed',1,4),('fault',2,4)]:
++    labels=['Windows Boot Manager','Fastboot','Restart','Power off']+['UFS EFI Boot']*(n-4)
++    snap=(c/f'inventory-{case}.bin').read_bytes()
++    frame=menu_frame(msg,extra,snap,0)
++    nrows=sum(snap[4+104*(11+i)]!=0 for i in range(16))
++    y=554+12+44*(6+nrows)
++    visible=min(n,(2816-y+40)//280)
++    assert visible>=4 and frame[2912*5760:]==footer(case=="dense")
++    for i in range(visible):
++        off=(y+i*280+90)*5760+4*1240
++        assert frame[off:off+4]==(rgb(29,78,216) if i==min(selected,visible-1) else rgb(22,27,34))
++    print('PASS linked card viewport',case,'count',n,'selected',selected,'visible',visible)
++    if case in ('real','dense') and not selected:png('preview-'+('sample' if case=='real' else 'maximum')+'.png',frame)
+--- /dev/null
++++ b/scripts/inventory-loop.py
+@@ -0,0 +1,121 @@
++"""Run the linked, unmodified ARM64 event loop AND renderer, with mock UEFI protocols."""
++from pathlib import Path
++import runpy,sys,struct
++import unicorn as uc
++from unicorn.arm64_const import UC_ARM64_REG_PC as PC, UC_ARM64_REG_X30 as LR, UC_ARM64_REG_X0 as X0
++c=Path(sys.argv[1])/'checks'
++emu=runpy.run_path('scripts/test-winpe-ddr16.py')
++Arm,END=emu['Arm'],emu['END']
++root=Path('Build/mondrianWin11InstallPkg/DEBUG_CLANGPDB/AARCH64')
++labels=['Windows Boot Manager','Fastboot','Restart','Power off']
++err=0x8000000000000007
++def exercise(name,profile,events,want,failed=(),unavailable=(),pages=None,hot=False):
++    a=Arm(next(root.rglob('DEBUG/BootManagerMenuApp.dll')))
++    u=a.uc
++    st,bs,gop,perf,menu,mode,info,label,con,out,options,host=range(0x301000,0x30d000,4096)
++    canvas=0x2000000
++    u.mem_map(canvas,1440*3200*4)
++    for k,val in dict(gST=st,gBS=bs,mK60Canvas=canvas).items():a.ptr(a.addr[k],val)
++    for k,v in [('Width',1440),('Height',3200)]:a.write(a.addr['mK60Canvas'+k],struct.pack('<I',v))
++    for off,val in [(st+48,con),(st+64,out),(con+16,0x800),(gop+24,mode),(mode+8,info),
++                    (menu+8,4),(menu+16,menu+256),(perf+896,0x350000)]:
++        a.ptr(off,val)
++    a.write(info+4,struct.pack('<II',1440,3200))
++    for i,s in enumerate(labels):
++        a.write(menu+256+i*2,struct.pack('<H',i+1))
++        a.write(label+128*i,(s+chr(0)).encode('utf-16le'))
++        a.ptr(options+88*i,10+i)
++        a.ptr(options+88*i+16,label+128*i)
++    data=(c/f'inventory-{profile}.bin').read_bytes()
++    a.write(0x350000,data)
++    signals=list(events)
++    boots=[];blits=[];frames=[];armed={};closed=[];created=[];actions=[];draws=[]
++    def read(p):return int.from_bytes(a.read(p,8),'little')
++    def link(pc,fn):
++        def stub(mu,ip,size,unused):
++            result=fn()
++            mu.reg_write(X0,0 if result is None else result)
++            mu.reg_write(PC,mu.reg_read(LR))
++        u.hook_add(uc.UC_HOOK_CODE,stub,begin=pc,end=pc)
++    def protocol(where,fn):
++        pc=END+4+4*len(interfaces)
++        interfaces.append(pc)
++        a.ptr(where,pc);link(pc,fn)
++    interfaces=[]
++    def frame(mu,pc,size,unused):
++        draws.append(read(a.arg(0)+32))
++    u.hook_add(uc.UC_HOOK_CODE,frame,begin=a.addr['DrawBootPopupMenu'],end=a.addr['DrawBootPopupMenu'])
++    def lookup():
++        if a.arg(0)==a.addr['mK60PerfGuid']:a.ptr(a.arg(2),perf)
++        elif len(draws) in unavailable:return err
++        else:a.ptr(a.arg(2),gop)
++    def handle():
++        if len(draws) in unavailable:return err
++        a.ptr(a.arg(2),gop)
++    def blit():
++        assert (a.arg(0),a.arg(1),a.arg(2),a.arg(7))==(gop,canvas,2,1440)
++        pg=read(a.addr['mInventoryPage'])
++        cnt=read(a.addr['mInventoryPages'])
++        y=(554+12+44*(6+(16 if cnt==8 else 6))) if cnt else 546
++        highlighted=[j for j in range(4) if a.read(canvas+((y+90+280*j)*1440+1240)*4,4)==bytes((216,78,29,0))]
++        assert highlighted==[draws[-1]],(name,draws,highlighted,y)
++        blits.append((pg,cnt,draws[-1]))
++        if len(draws) in failed:return err
++        frames.append(blits[-1])
++    def create():
++        assert a.arg(0)==0x80000000
++        created.append(0x900+len(created))
++        a.ptr(a.arg(4),created[-1])
++    def timer():
++        ticks=a.arg(2)
++        assert (a.arg(1),ticks) in [(2,50000000),(1,5000000)]
++        armed[a.arg(0)]=ticks
++    def close():
++        closed.append(armed.pop(a.arg(0)))
++    def wait():
++        assert signals,(name,actions,draws)
++        ev=[read(a.arg(1)+8*i) for i in range(a.arg(0))]
++        assert ev[0]==0x800 and set(ev[1:])==set(armed)
++        e=signals.pop(0);actions.append(e)
++        if len(actions)>1 and any(z in 'UDPE' for z in actions[:-1]):assert 50000000 not in armed.values()
++        if e in 'TX':
++            tick=50000000 if e=='T' else 5000000
++            index=ev.index(next(k for k,v in armed.items() if v==tick))
++        else:index=0
++        a.ptr(a.arg(2),index)
++    def key():
++        a.write(a.arg(1),struct.pack('<HH',*dict(U=(1,0),D=(2,0),P=(0,13),E=(23,0))[actions[-1]]))
++    def boot():
++        opt=(a.arg(0)-options)//88
++        assert frames and (actions[-1]=='T' and opt==0 or
++            actions[-1]=='P' and frames[-1][1]<=1 and frames[-1][2]==opt)
++        boots.append((len(actions),opt))
++    for off,fn in [(bs+80,create),(bs+88,timer),(bs+96,wait),(bs+112,close),(bs+152,handle),
++                   (bs+320,lookup),(gop+16,blit),(con+8,key),(out+48,lambda:0),(host+8,lambda:1)]:
++        protocol(off,fn)
++    for n in ('FreePool','BdsSetConsoleMode','EfiBootManagerFreeLoadOptions','HiiRemovePackages','IgnoreBootOption','RefreshK60BootMenu'):
++        link(a.addr[n],lambda:0)
++    link(a.addr['HiiGetString'],lambda:0 if name=='failed-label' and len(draws)==2 else label+128*(a.arg(1)-1))
++    link(a.addr['BootMenuOption'],boot)
++    for i,val in enumerate([1,options,4,menu,host if hot else 0,1,10]):u.reg_write(X0+i,val)
++    try:u.emu_start(a.addr['RunK60MenuLoop'],END,timeout=30000000)
++    except Exception:
++        print('failed',name,hex(u.reg_read(PC)),actions,draws,blits,armed,closed);raise
++    assert u.reg_read(PC)==END and not signals and not armed and boots==want,(name,boots,frames)
++    assert closed.count(50000000)==(0 if 1 in (*failed,*unavailable) else 1)
++    assert closed.count(5000000)==int(hot)
++    if pages is not None:assert [pg for pg,n,sel in frames if n>1]==pages,(name,frames)
++    print('PASS M2',name,events,'attempts',draws,'shown',frames,'boot',boots,'timers',closed)
++exercise('default','dense','TE',[(1,0)])
++exercise('wrap-and-exit','dense','UDDPDPE',[(6,1)],pages=[0,7,0,1])
++exercise('power-menu','dense','PPE',[(2,0)],pages=[0])
++exercise('one-page','real','UPE',[(2,3)])
++exercise('failed-page','dense','DPPPE',[(4,0)],failed=[2],pages=[0,0])
++exercise('failed-mode','dense','PPPPE',[(4,0)],failed=[2],pages=[0,0])
++exercise('failed-selection','real','DPPE',[(3,0)],failed=[2])
++exercise('missing-gop','real','DPPE',[(3,0)],unavailable=[2])
++exercise('failed-initial','dense','PPPE',[(3,0)],failed=[1],pages=[0])
++exercise('persistent-failure','real','DPPPUEE',[],failed=[2,3,4,5,6])
++exercise('failed-refresh','real','XPPE',[(3,0)],failed=[2],hot=True)
++exercise('failed-after-return','real','PPPE',[(1,0),(3,0)],failed=[2])
++exercise('failed-label','real','DPPE',[(3,0)])

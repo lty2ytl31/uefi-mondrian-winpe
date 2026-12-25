@@ -1,0 +1,32 @@
+/** @file
+  Single-domain memory and processor affinity for the K60 WinPE profile.
+  See ACPI 6.5 section 5.2.16 and mondrianPkg/Library/MemoryMapLib.
+
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+
+#include <IndustryStandard/Acpi.h>
+#include <Library/PcdLib.h>
+#include <MondrianDdr.h>
+
+#if FixedPcdGet32 (PcdWinPeCpuCount) != 8
+#error SRAT requires the eight-core WinPE MADT
+#endif
+
+#define MONDRIAN_SRAT_CAPACITY  5
+#include <MondrianSrat.h>
+
+MONDRIAN_SRAT Srat = {
+  MONDRIAN_SRAT_FIXED_FIELDS
+  .Memory = {
+    // Boot services regions, split around Info Blk and Log Buffer.
+    // The EFI memory map continues to control actual page availability.
+    DDR_AFFINITY (0xA7400000, 0x00501000),
+    DDR_AFFINITY (0xA7902000, 0x00003000),
+    DDR_AFFINITY (0xA790D000, 0x009F3000),
+    DDR_AFFINITY (MONDRIAN_DXE_BASE, MONDRIAN_DXE_LENGTH),
+    DDR_AFFINITY (MONDRIAN_HIGH_BASE, MONDRIAN_HIGH_LENGTH),
+  },
+};
+
+VOID *ReferenceAcpiTable = &Srat;

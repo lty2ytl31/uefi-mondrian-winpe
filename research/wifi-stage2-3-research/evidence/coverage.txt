@@ -1,0 +1,18 @@
+lifecycle 69 unique instruction hook addresses incl stub entries 5448 4K page instances in software oracle 9825
+entry boundary counts Counter({'return': 307, 'slice': 60})
+distinct entry/stop Counter({'return': 41, 'slice': 33})
+static x runtime 38 Counter({'IoFreeMdl': 8, 'IoAllocateMdl': 5, 'MmBuildMdlForNonPagedPool': 5, 'MmUnlockPages': 3, 'MmUnmapLockedPages': 3, 'FreeCommonBuffer': 2, 'MmFreeContiguousMemorySpecifyCache': 2, 'WdfDmaEnablerCreate': 2, 'MmGetSystemRoutineAddress': 2, 'AllocateCommonBufferWithBounds': 1, 'MmAllocateContiguousMemorySpecifyCache': 1, 'MmGetPhysicalAddress': 1, 'WdfDmaEnablerWdmGetDmaAdapter': 1, 'MmMapLockedPagesSpecifyCache': 1, 'KeFlushIoBuffers': 1})
+0x8440 1 of 1
+0x8720 2 of 2
+0x8d58 14 of 14
+0x8fc0 23 of 23
+0x77f8 2 of 8
+0x7970 1 of 20
+0x77f0 1 of 3
+0x7968 1 of 9
+offset overlaps (not calls by identity) Counter({'unknown': 610, 'WDF': 8, 'WDM': 3})
+offset review Counter({'unproven': 603, 'different-in-replay': 6, 'other-WDF': 5, 'FreeCommonBuffer': 2, 'WdfDmaEnablerCreate': 2, 'AllocateCommonBufferWithBounds': 1, 'other-global-30dcb0': 1, 'WdfDmaEnablerWdmGetDmaAdapter': 1})
+dma 13
+irq 15
+bus 16
+PASS consistency checks. No complete path or physical safety claim.
